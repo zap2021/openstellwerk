@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { randomInt } from "node:crypto";
 import { setting } from "./env.js";
 import {
-  buildReadRequest, buildWriteIpRequest, checkIpSettings, MAINTENANCE_PORT, MAINTENANCE_REFUSED, MaintenanceLength, MaintenanceRead, parseMaintenanceResponse, parseNetworkSettings,
+  buildHandshakeRequest, buildReadRequest, buildWriteIpRequest, checkIpSettings, MAINTENANCE_PORT, MAINTENANCE_REFUSED, MaintenanceLength, MaintenanceRead, parseMaintenanceResponse, parseNetworkSettings,
   type IpSettings, type NetworkSettings,
 } from "@openstellwerk/protocol";
 
@@ -108,13 +108,22 @@ export async function writeNetworkSettings(
   const current = await readNetworkSettings(host, { port, timeoutMs });
   if (current.verifiedOrder !== "asIs") throw fail(409, "Die gelesene IP passt nicht zur Verbindungsadresse; geschrieben wird nur, wenn der Stand der Zentrale eindeutig gelesen werden konnte.");
   if (current.asIs.ip === wanted.ip && current.asIs.mask === wanted.mask && current.asIs.gateway === wanted.gateway) throw fail(409, "Die Werte entsprechen schon denen der Zentrale; es gibt nichts zu ändern.");
-  const seq = randomInt(0x10000);
+  const hsSeq = randomInt(0x10000), seq = randomInt(0x10000);
   let acknowledged = false;
+  let handshaken = false;
   try {
-    const res = parseMaintenanceResponse(await serial(() => exchange(host, port, buildWriteIpRequest(wanted, seq), seq, timeoutMs)));
+    // Like the original tool: handshake 0x201 (mode 3) first, then the write, both in one go so that nothing else interleaves.
+    // The write is only sent after the station has answered the handshake with result 0.
+    const res = await serial(async () => {
+      const hs = parseMaintenanceResponse(await exchange(host, port, buildHandshakeRequest(3, hsSeq), hsSeq, timeoutMs));
+      if (hs.result !== 0) throw fail(422, `Die Zentrale hat den Handshake (0x201) abgelehnt (Fehlercode 0x${hs.result.toString(16)}). Es wurde nichts geschrieben.`);
+      handshaken = true;
+      return parseMaintenanceResponse(await exchange(host, port, buildWriteIpRequest(wanted, seq), seq, timeoutMs));
+    });
     if (res.result !== 0) throw fail(422, `Die Zentrale hat das Schreiben abgelehnt (Fehlercode 0x${res.result.toString(16)}). Es wurde nichts geändert.`);
     acknowledged = true;
   } catch (e) {
+    if (!handshaken && (e as { statusCode?: number }).statusCode === 504) throw fail(504, "Die Zentrale hat den Handshake (0x201) nicht beantwortet. Es wurde nichts geschrieben.");
     // After a successful change the station may switch addresses before it answers: a timeout is not proof of failure.
     if ((e as { statusCode?: number }).statusCode !== 504) throw e;
   }

@@ -2,18 +2,19 @@ import socket,struct,random,sys
 M=0xffffffff
 rol=lambda x,n:((x<<n)|(x>>(32-n)))&M
 def init(key): return ((key^0x731b)&0xffff)|((((key^0xc57a)&0xffff))<<16)
+# Chiffre korrigiert 2026-11-28 (Issue #28): s0 fest, Kette ueber das vorherige Chiffrat, Start c[-1]=s0.
 def enc(buf,key):
-    b=bytearray(buf); s=init(key)
+    b=bytearray(buf); s0=init(key); prev=s0
     for i in range(0,len(b)&~3,4):
         d=struct.unpack_from('<I',b,i)[0]
-        c=rol(d^s,19)^s; struct.pack_into('<I',b,i,c); s=c
+        c=rol(d^s0,19)^prev; struct.pack_into('<I',b,i,c); prev=c
     return bytes(b)
 def dec(buf,key):
-    b=bytearray(buf); s=init(key)
+    b=bytearray(buf); s0=init(key); prev=s0
     for i in range(0,len(b)&~3,4):
         c=struct.unpack_from('<I',b,i)[0]
-        d=rol(c^s,13)^s  # ror19 == rol13
-        struct.pack_into('<I',b,i,d); s=c
+        d=rol(c^prev,13)^s0  # ror19 == rol13
+        struct.pack_into('<I',b,i,d); prev=c
     return bytes(b)
 def frame(cmd,datalen,data=b'',write=False,seq=None):
     seq=random.randrange(0x10000) if seq is None else seq

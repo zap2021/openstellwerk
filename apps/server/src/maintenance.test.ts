@@ -1,6 +1,6 @@
 import dgram from "node:dgram";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildReadRequest, buildWriteIpRequest, checkIpSettings, decryptWords, encryptWords, MAINTENANCE_PORT, MAINTENANCE_REFUSED, MaintenanceLength, MaintenanceRead, parseMaintenanceResponse, parseNetworkSettings } from "@openstellwerk/protocol";
+import { buildHandshakeRequest, buildReadRequest, buildWriteIpRequest, checkIpSettings, decryptWords, encryptWords, MAINTENANCE_PORT, MAINTENANCE_REFUSED, MaintenanceLength, MaintenanceRead, parseMaintenanceResponse, parseNetworkSettings } from "@openstellwerk/protocol";
 import Fastify from "fastify";
 import { readNetworkSettings, registerMaintenanceRoutes, writeNetworkSettings } from "./maintenance.js";
 
@@ -8,6 +8,33 @@ it("builds the read request in clear text, as measured on a z21 start", () => {
   expect(buildReadRequest(0x182, 12, 0x1234).toString("hex")).toBe("100082010000341200000000" + "0c000000");
   expect(buildReadRequest(0x181, MaintenanceLength.mac, 1).toString("hex")).toBe("10008101000001000000000006000000");
   expect(decryptWords(encryptWords(Uint8Array.from({ length: 16 }, (_, i) => i), 0x4711), 0x4711)).toEqual(Uint8Array.from({ length: 16 }, (_, i) => i));
+});
+
+// Reference frames recorded from the original tool and from the real station (2026-11-28, issue #28).
+const RECORDED_201_REPLY = "a880010200002dc66ab2c7f656a99f657212b6456ec18f4dd2dbff556fc14ffcd2dbff556fc14ffcd2dbff556fc14ffc47eef91305f3b1452de401aa90fe89032de421a090fe89193dc429b089ee20e0cebbf8495fdb4d600027bfcebc953061018f80c87e90f2922a9abb0505991bd0708f0e57c595befe778f6e46ca95deef778f6e46ca95deef778f6e46ca95deef778f6e46356a2110887091390d6a2190b4709139016a2190";
+const RECORDED_201_REQUEST = "308001022300d6c5a8b3dcb6cdb6b400574c2349cdb6b400574c2349cdb6b400574c2349cdb6b400574c2349cdb6b400";
+const RECORDED_192_REQUEST = "1c8092010000cfc779a115a4d4b4d502ec9473e2be862bbb869e8b5b";
+
+it("decrypts like the real station: the recorded answer to 0x201 contains MAC, serial number and IP block", () => {
+  const raw = Buffer.from(RECORDED_201_REPLY, "hex");
+  const plain = Buffer.from(decryptWords(raw.subarray(8), raw.readUInt16LE(6)));
+  expect(plain.subarray(0, 6).toString("hex")).toBe("842bbc035d27");
+  expect(plain.subarray(8, 18).toString("latin1")).toBe("3134144986");
+  expect(plain.includes(Buffer.from("c0a8b2c6ffffff00c0a8b201", "hex"))).toBe(true);
+  expect(Buffer.from(encryptWords(plain, raw.readUInt16LE(6)))).toEqual(raw.subarray(8));
+});
+
+it("builds the handshake 0x201 and the write 0x192 byte for byte like the original tool", () => {
+  // handshake: everything except the uninitialised result word (+4) is recorded; mode 3 = before writing
+  const hs = buildHandshakeRequest(3, 0xc5d6);
+  const rec = Buffer.from(RECORDED_201_REQUEST, "hex");
+  expect(hs.length).toBe(48);
+  expect(hs.subarray(0, 4)).toEqual(rec.subarray(0, 4));
+  expect(hs.subarray(6)).toEqual(rec.subarray(6));
+  expect(Buffer.from(decryptWords(hs.subarray(8), 0xc5d6)).toString("hex")).toBe("0300000000000000" + "ff".repeat(32));
+  expect(buildHandshakeRequest(1, 1)[2]).toBe(0x01);
+  // write: complete frame recorded (seq 0xc7cf, unchanged values 192.168.178.198 / 255.255.255.0 / 192.168.178.1)
+  expect(buildWriteIpRequest({ ip: "192.168.178.198", mask: "255.255.255.0", gateway: "192.168.178.1" }, 0xc7cf).toString("hex")).toBe(RECORDED_192_REQUEST);
 });
 
 it("parses the IP block the way the station sent it (network order, measured)", () => {
@@ -111,9 +138,11 @@ it("refuses the network query in demo mode with a clear message, and without a c
 
 // ---- IP-Adresse ändern (Issue #28): nichts wird gesendet, solange es nicht freigeschaltet und plausibel ist ----
 
-it("builds the write frame for the IP block (unverified frame, network order)", () => {
-  expect(buildWriteIpRequest({ ip: "192.168.178.198", mask: "255.255.255.0", gateway: "192.168.178.1" }, 0x1234).toString("hex"))
-    .toBe("1c009201000034120000000" + "00c000000c0a8b2c6ffffff00c0a8b201");
+it("the write frame is sealed: bit 15 of the length, readable only after decryption (network order inside)", () => {
+  const f = buildWriteIpRequest({ ip: "192.168.178.198", mask: "255.255.255.0", gateway: "192.168.178.1" }, 0x1234);
+  expect(f.readUInt16LE(0)).toBe(0x801c);
+  expect(f.readUInt16LE(2)).toBe(0x192);
+  expect(Buffer.from(decryptWords(f.subarray(8), 0x1234)).toString("hex")).toBe("000000000c000000" + "c0a8b2c6ffffff00c0a8b201");
 });
 
 it("accepts a plausible setting and names every problem of an implausible one", () => {
@@ -132,13 +161,19 @@ it("accepts a plausible setting and names every problem of an implausible one", 
 
 describe("writeNetworkSettings", () => {
   const got: Buffer[] = [];
+  let silentHandshake = false, refuseHandshake = false;
   const station = dgram.createSocket("udp4");
   beforeAll(() => new Promise<void>((r) => {
     station.on("message", (buf, rinfo) => {
       got.push(Buffer.from(buf));
       const cmd = buf.readUInt16LE(2), seq = buf.readUInt16LE(6);
       if (rinfo.port !== MAINTENANCE_PORT) return;
-      if (cmd === 0x192) return void station.send(answer(cmd, seq, 0, Buffer.alloc(0)), rinfo.port, rinfo.address);
+      if (cmd === 0x201 || cmd === 0x192) {
+        // the real station: handshake and write are answered with result 0 (unless the test switches the handshake off)
+        if (cmd === 0x201 && silentHandshake) return;
+        if (cmd === 0x201 && refuseHandshake) return void station.send(answer(cmd, seq, 0x1010, Buffer.alloc(0)), rinfo.port, rinfo.address);
+        return void station.send(answer(cmd, seq, 0, Buffer.alloc(0)), rinfo.port, rinfo.address);
+      }
       const block = cmd === MaintenanceRead.ip ? Buffer.from("7f000001ffffff007f000001", "hex") : Buffer.from([1, 2, 3, 4, 5, 6]);
       station.send(answer(cmd, seq, 0, block), rinfo.port, rinfo.address);
     });
@@ -170,9 +205,31 @@ describe("writeNetworkSettings", () => {
     expect(r.acknowledged).toBe(true);
     expect(r.message).toMatch(/zurückgelesen/);
     expect(writes()).toHaveLength(1);
-    expect(writes()[0]!.subarray(16).toString("hex")).toBe("c0a8b232ffffff00c0a8b201");
-    // the readings come first
-    expect(got[0]!.readUInt16LE(2)).not.toBe(0x192);
+    const w = writes()[0]!;
+    expect(w.readUInt16LE(0)).toBe(0x801c); // sealed like the original tool's frame
+    expect(Buffer.from(decryptWords(w.subarray(8), w.readUInt16LE(6))).subarray(8).toString("hex")).toBe("c0a8b232ffffff00c0a8b201");
+    // the readings come first, then the handshake (mode 3), then the write
+    const order = got.map((b) => b.readUInt16LE(2));
+    expect(order[0]).not.toBe(0x192);
+    expect(order.slice(-2)).toEqual([0x201, 0x192]);
+    const hs = got[got.length - 2]!;
+    expect(Buffer.from(decryptWords(hs.subarray(8), hs.readUInt16LE(6))).readUInt32LE(0)).toBe(3);
+  });
+
+  it("writes nothing when the station does not answer the handshake, and says so", async () => {
+    got.length = 0; silentHandshake = true;
+    try {
+      await expect(writeNetworkSettings("127.0.0.1", wanted, { port: 21790, enabled: true, timeoutMs: 300, readBack })).rejects.toMatchObject({ statusCode: 504, message: expect.stringMatching(/Handshake.*nichts geschrieben/) });
+    } finally { silentHandshake = false; }
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("writes nothing when the station refuses the handshake", async () => {
+    got.length = 0; refuseHandshake = true;
+    try {
+      await expect(writeNetworkSettings("127.0.0.1", wanted, { port: 21790, enabled: true, timeoutMs: 300, readBack })).rejects.toMatchObject({ statusCode: 422, message: expect.stringMatching(/Handshake.*abgelehnt/) });
+    } finally { refuseHandshake = false; }
+    expect(writes()).toHaveLength(0);
   });
 
   it("says plainly when the station cannot be read at the new address", async () => {

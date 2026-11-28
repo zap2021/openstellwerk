@@ -1,18 +1,21 @@
 /**
- * Z21 maintenance channel (UDP 34472), READ-ONLY subset.
- * Reconstructed from Z21_Maintenance.exe and confirmed on a z21 start (FW 1.43) from the LAN, see docs/maintenance-protocol-notes.md.
- * The only write command is the IP block (0x192); its frame is an UNVERIFIED reconstruction (see docs/maintenance-protocol-notes.md)
- * and nothing in the server sends it unless the operator switches it on explicitly.
+ * Z21 maintenance channel (UDP 34472). Reading is confirmed on a z21 start (FW 1.43) from the LAN, see docs/maintenance-protocol-notes.md.
+ * The only write command is the IP block (0x192). It is built the way the ORIGINAL TOOL sends it (recorded against a decoy on
+ * 2026-11-28, issue #28): a 0x201 handshake first, then the 0x192 frame, both encrypted. That the real station accepts this
+ * is NOT verified, and nothing in the server sends it unless the operator switches it on explicitly.
  *
- * Measured on hardware: the station listens on UDP 34472 and answers only when OUR source port is 34472 as well. Requests
- * go out in clear text (an encrypted frame is refused with result 0x1010). The expected length in the request must match
- * the block exactly, otherwise the station answers 0x1010 with an empty frame.
+ * Measured on hardware: the station listens on UDP 34472 and answers only when OUR source port is 34472 as well. A
+ * clear-text read works without handshake. The expected length in the request must match the block exactly, otherwise the
+ * station answers 0x1010 with an empty frame.
  */
 
 export const MAINTENANCE_PORT = 34472;
 
-/** Write command for the IP block (read + 0x10). Frame: header with the data length at +12, then ip, mask, gateway in network order. UNVERIFIED on hardware. */
+/** Write command for the IP block (read + 0x10). Plain frame: header with the data length at +12, then ip, mask, gateway in network order. Sent encrypted. */
 export const MaintenanceWriteIp = 0x192;
+
+/** Handshake the original tool sends before reading (mode 1) and before writing (mode 3). The station answers with result 0 and a 160-byte block (MAC, serial number, IP block, ...). */
+export const MaintenanceHandshake = 0x201;
 
 /** Exact data length per read command; a different expected length is refused by the station (result 0x1010). */
 export const MaintenanceLength = { mac: 6, ip: 12, controlBlock: 32 } as const;
@@ -26,15 +29,22 @@ export const MaintenanceRead = { mac: 0x181, ip: 0x182, description: 0x183, cont
 const rol = (x: number, n: number) => ((x << n) | (x >>> (32 - n))) >>> 0;
 const initState = (key: number) => ((((key ^ 0x731b) & 0xffff) | (((key ^ 0xc57a) & 0xffff) << 16)) >>> 0);
 
-/** Chained word cipher over the payload (bytes 8..), whole 32-bit words only, key = the frame's sequence word. */
+/**
+ * Word cipher over the payload (bytes 8..), whole 32-bit words only, key = the frame's sequence word.
+ * s0 is fixed per frame; each word is chained to the PREVIOUS CIPHERTEXT word (the first one to s0):
+ *   c[i] = rol19(d[i] ^ s0) ^ c[i-1],  c[-1] = s0.
+ * Verified on a z21 start (2026-11-28, issue #28): the recorded answer to 0x201 decrypts to MAC, serial number and IP block,
+ * and the original tool's 0x201 request decrypts to `03000000 00000000` + 32 x 0xFF. (An earlier version chained to s0 ^ c.)
+ */
 export function encryptWords(buf: Uint8Array, key: number): Uint8Array {
   const out = Uint8Array.from(buf);
   const v = new DataView(out.buffer);
-  let s = initState(key);
+  const s0 = initState(key);
+  let prev = s0;
   for (let i = 0; i + 4 <= out.length; i += 4) {
-    const c = (rol((v.getUint32(i, true) ^ s) >>> 0, 19) ^ s) >>> 0;
+    const c = (rol((v.getUint32(i, true) ^ s0) >>> 0, 19) ^ prev) >>> 0;
     v.setUint32(i, c, true);
-    s = c;
+    prev = c;
   }
   return out;
 }
@@ -42,12 +52,21 @@ export function encryptWords(buf: Uint8Array, key: number): Uint8Array {
 export function decryptWords(buf: Uint8Array, key: number): Uint8Array {
   const out = Uint8Array.from(buf);
   const v = new DataView(out.buffer);
-  let s = initState(key);
+  const s0 = initState(key);
+  let prev = s0;
   for (let i = 0; i + 4 <= out.length; i += 4) {
     const c = v.getUint32(i, true);
-    v.setUint32(i, (rol((c ^ s) >>> 0, 13) ^ s) >>> 0, true);
-    s = c;
+    v.setUint32(i, (rol((c ^ prev) >>> 0, 13) ^ s0) >>> 0, true);
+    prev = c;
   }
+  return out;
+}
+
+/** Seal a frame like the original tool: encrypt from byte 8, keep the length, set bit 15 of the length. */
+function seal(f: Buffer, seq: number): Buffer {
+  const out = Buffer.from(f);
+  out.set(encryptWords(out.subarray(8), seq), 8);
+  out.writeUInt16LE((out.length | 0x8000) & 0xffff, 0);
   return out;
 }
 
@@ -78,7 +97,11 @@ export function ipBlock(s: IpSettings): Buffer {
   return Buffer.from(parts.flatMap((p) => p!));
 }
 
-/** Request to write the IP block: len=0x1c cmd=0x192 result=0 seq param=0 datalen=12 data. UNVERIFIED frame. */
+/**
+ * Request to write the IP block, as the original tool sends it: plain frame len=0x1c cmd=0x192 result=0 seq param=0
+ * datalen=12 + ip, mask, gateway (network order), then sealed (encrypted from byte 8, bit 15 of the length set).
+ * Recorded from the tool; whether the real station takes it is not verified.
+ */
 export function buildWriteIpRequest(s: IpSettings, seq: number): Buffer {
   const f = Buffer.alloc(16 + 12);
   f.writeUInt16LE(16 + 12, 0);
@@ -86,7 +109,22 @@ export function buildWriteIpRequest(s: IpSettings, seq: number): Buffer {
   f.writeUInt16LE(seq & 0xffff, 6);
   f.writeUInt32LE(12, 12);
   ipBlock(s).copy(f, 16);
-  return f;
+  return seal(f, seq);
+}
+
+/**
+ * Handshake 0x201 as the original tool sends it: plain frame len=0x30 cmd=0x201 result=0 seq, then mode (1 = before reading,
+ * 3 = before writing), a zero DWORD and 32 x 0xFF; sealed like the write frame. The tool leaves the result word
+ * uninitialised; we send 0.
+ */
+export function buildHandshakeRequest(mode: 1 | 3, seq: number): Buffer {
+  const f = Buffer.alloc(0x30);
+  f.writeUInt16LE(0x30, 0);
+  f.writeUInt16LE(MaintenanceHandshake, 2);
+  f.writeUInt16LE(seq & 0xffff, 6);
+  f.writeUInt32LE(mode, 8);
+  f.fill(0xff, 16);
+  return seal(f, seq);
 }
 
 /**
