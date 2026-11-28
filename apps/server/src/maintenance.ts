@@ -1,9 +1,10 @@
 import dgram from "node:dgram";
 import type { FastifyInstance } from "fastify";
 import { randomInt } from "node:crypto";
+import { setting } from "./env.js";
 import {
-  buildReadRequest, MAINTENANCE_PORT, MAINTENANCE_REFUSED, MaintenanceLength, MaintenanceRead, parseMaintenanceResponse, parseNetworkSettings,
-  type NetworkSettings,
+  buildReadRequest, buildWriteIpRequest, checkIpSettings, MAINTENANCE_PORT, MAINTENANCE_REFUSED, MaintenanceLength, MaintenanceRead, parseMaintenanceResponse, parseNetworkSettings,
+  type IpSettings, type NetworkSettings,
 } from "@openstellwerk/protocol";
 
 /** A datagram that arrived while waiting but was not our answer (kept to explain a timeout). */
@@ -78,11 +79,70 @@ export async function readNetworkSettings(host: string, opts: { port?: number; t
   return { ...settings, mac, verifiedOrder };
 }
 
-/** GET /api/network. There is no maintenance channel without a real command station, so the demo says so plainly. */
+/** Writing is off unless the operator switches it on (OPENSTELLWERK_ALLOW_IP_WRITE=1): the write frame is not verified on hardware yet. */
+export const ipWriteEnabled = () => setting("ALLOW_IP_WRITE") === "1";
+
+export interface WriteResult {
+  /** the station acknowledged the write with result 0 */
+  acknowledged: boolean;
+  /** what it reports now, read from the new address; undefined = not reachable there (yet) */
+  readBack?: NetworkInfo;
+  message: string;
+}
+
+const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
+
+/**
+ * WRITES the IP block of the connected station. Refuses unless switched on, the values are plausible, and the current
+ * settings could be read and match the address we are connected to (so we know the byte order). Nothing is sent otherwise.
+ */
+export async function writeNetworkSettings(
+  host: string, wanted: IpSettings,
+  opts: { port?: number; timeoutMs?: number; enabled?: boolean; readBack?: (ip: string) => Promise<NetworkInfo> } = {},
+): Promise<WriteResult> {
+  if (!(opts.enabled ?? ipWriteEnabled())) throw fail(403, "Das Schreiben der IP-Adresse ist nicht freigeschaltet (Umgebungsvariable OPENSTELLWERK_ALLOW_IP_WRITE=1). Der Schreibbefehl ist an echter Hardware noch nicht geprüft.");
+  const problems = checkIpSettings(wanted);
+  if (problems.length) throw fail(400, problems.join("; "));
+  const port = opts.port ?? MAINTENANCE_PORT;
+  const timeoutMs = opts.timeoutMs ?? 2500;
+  const current = await readNetworkSettings(host, { port, timeoutMs });
+  if (current.verifiedOrder !== "asIs") throw fail(409, "Die gelesene IP passt nicht zur Verbindungsadresse; geschrieben wird nur, wenn der Stand der Zentrale eindeutig gelesen werden konnte.");
+  if (current.asIs.ip === wanted.ip && current.asIs.mask === wanted.mask && current.asIs.gateway === wanted.gateway) throw fail(409, "Die Werte entsprechen schon denen der Zentrale; es gibt nichts zu ändern.");
+  const seq = randomInt(0x10000);
+  let acknowledged = false;
+  try {
+    const res = parseMaintenanceResponse(await serial(() => exchange(host, port, buildWriteIpRequest(wanted, seq), seq, timeoutMs)));
+    if (res.result !== 0) throw fail(422, `Die Zentrale hat das Schreiben abgelehnt (Fehlercode 0x${res.result.toString(16)}). Es wurde nichts geändert.`);
+    acknowledged = true;
+  } catch (e) {
+    // After a successful change the station may switch addresses before it answers: a timeout is not proof of failure.
+    if ((e as { statusCode?: number }).statusCode !== 504) throw e;
+  }
+  const read = opts.readBack ?? ((ip: string) => readNetworkSettings(ip, { port, timeoutMs }));
+  const readBack = await read(wanted.ip).catch(() => undefined);
+  const same = readBack && readBack.asIs.ip === wanted.ip && readBack.asIs.mask === wanted.mask && readBack.asIs.gateway === wanted.gateway;
+  return {
+    acknowledged, readBack,
+    message: same ? "Geschrieben und unter der neuen Adresse zurückgelesen."
+      : acknowledged ? "Die Zentrale hat bestätigt, ist unter der neuen Adresse aber nicht oder mit anderen Werten erreichbar. Zentrale kurz stromlos machen und neu prüfen."
+      : "Keine Bestätigung und unter der neuen Adresse nicht erreichbar. Die Zentrale ist eventuell unverändert oder unter der neuen Adresse noch nicht bereit.",
+  };
+}
+
+/** GET/POST /api/network. There is no maintenance channel without a real command station, so the demo says so plainly. */
 export function registerMaintenanceRoutes(app: FastifyInstance, station: { demo: boolean; client: { host?: string } }) {
-  app.get("/api/network", async () => {
-    if (station.demo) throw Object.assign(new Error("Im Demo-Modus gibt es keine Zentrale mit Wartungsport; die Netzwerkabfrage geht nur an echter Hardware."), { statusCode: 409 });
-    if (!station.client.host) throw Object.assign(new Error("Keine Verbindung zur Zentrale"), { statusCode: 409 });
-    return readNetworkSettings(station.client.host);
+  const host = () => {
+    if (station.demo) throw fail(409, "Im Demo-Modus gibt es keine Zentrale mit Wartungsport; die Netzwerkabfrage geht nur an echter Hardware.");
+    if (!station.client.host) throw fail(409, "Keine Verbindung zur Zentrale");
+    return station.client.host;
+  };
+  app.get("/api/network", async () => ({ ...(await readNetworkSettings(host())), writeEnabled: ipWriteEnabled() }));
+  /** Admin only (the default for routes not listed in roles.ts). `confirm` must repeat the new IP so that nothing is written by accident. */
+  app.post<{ Body: Partial<IpSettings> & { confirm?: string } }>("/api/network", async (req) => {
+    const h = host();
+    const b = req.body ?? {};
+    const wanted = { ip: String(b.ip ?? "").trim(), mask: String(b.mask ?? "").trim(), gateway: String(b.gateway ?? "").trim() };
+    if (String(b.confirm ?? "").trim() !== wanted.ip) throw fail(400, "Zur Bestätigung die neue IP-Adresse noch einmal eintippen");
+    return writeNetworkSettings(h, wanted);
   });
 }

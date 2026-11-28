@@ -1,7 +1,8 @@
 /**
  * Z21 maintenance channel (UDP 34472), READ-ONLY subset.
  * Reconstructed from Z21_Maintenance.exe and confirmed on a z21 start (FW 1.43) from the LAN, see docs/maintenance-protocol-notes.md.
- * Deliberately contains no write commands.
+ * The only write command is the IP block (0x192); its frame is an UNVERIFIED reconstruction (see docs/maintenance-protocol-notes.md)
+ * and nothing in the server sends it unless the operator switches it on explicitly.
  *
  * Measured on hardware: the station listens on UDP 34472 and answers only when OUR source port is 34472 as well. Requests
  * go out in clear text (an encrypted frame is refused with result 0x1010). The expected length in the request must match
@@ -9,6 +10,9 @@
  */
 
 export const MAINTENANCE_PORT = 34472;
+
+/** Write command for the IP block (read + 0x10). Frame: header with the data length at +12, then ip, mask, gateway in network order. UNVERIFIED on hardware. */
+export const MaintenanceWriteIp = 0x192;
 
 /** Exact data length per read command; a different expected length is refused by the station (result 0x1010). */
 export const MaintenanceLength = { mac: 6, ip: 12, controlBlock: 32 } as const;
@@ -55,6 +59,68 @@ export function buildReadRequest(cmd: number, expectedLength: number, seq: numbe
   f.writeUInt16LE(seq & 0xffff, 6);
   f.writeUInt32LE(expectedLength, 12);
   return f;
+}
+
+export interface IpSettings { ip: string; mask: string; gateway: string }
+
+const octets = (v: string): number[] | undefined => {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(v.trim());
+  if (!m) return undefined;
+  const o = m.slice(1).map(Number);
+  return o.every((n) => n <= 255) ? o : undefined;
+};
+const num = (o: number[]) => ((o[0]! << 24) | (o[1]! << 16) | (o[2]! << 8) | o[3]!) >>> 0;
+
+/** The IP block as the station stores it: three DWORDs in network order. */
+export function ipBlock(s: IpSettings): Buffer {
+  const parts = [s.ip, s.mask, s.gateway].map((v) => octets(v));
+  if (parts.some((p) => !p)) throw new RangeError("IP-Adresse, Maske und Gateway müssen als vier Zahlen mit Punkten angegeben werden");
+  return Buffer.from(parts.flatMap((p) => p!));
+}
+
+/** Request to write the IP block: len=0x1c cmd=0x192 result=0 seq param=0 datalen=12 data. UNVERIFIED frame. */
+export function buildWriteIpRequest(s: IpSettings, seq: number): Buffer {
+  const f = Buffer.alloc(16 + 12);
+  f.writeUInt16LE(16 + 12, 0);
+  f.writeUInt16LE(MaintenanceWriteIp, 2);
+  f.writeUInt16LE(seq & 0xffff, 6);
+  f.writeUInt32LE(12, 12);
+  ipBlock(s).copy(f, 16);
+  return f;
+}
+
+/**
+ * Sanity checks before anything is written: a wrong address, mask or gateway makes the station unreachable.
+ * Returns a list of problems in plain German; empty = plausible. Does not know the real network, only the rules of IPv4.
+ */
+export function checkIpSettings(s: IpSettings): string[] {
+  const out: string[] = [];
+  const ip = octets(s.ip), mask = octets(s.mask), gw = octets(s.gateway);
+  if (!ip) out.push("IP-Adresse: vier Zahlen von 0 bis 255 mit Punkten erwartet");
+  if (!mask) out.push("Subnetz-Maske: vier Zahlen von 0 bis 255 mit Punkten erwartet");
+  if (!gw) out.push("Gateway: vier Zahlen von 0 bis 255 mit Punkten erwartet");
+  if (!ip || !mask || !gw) return out;
+  const m = num(mask);
+  const ones = m.toString(2).padStart(32, "0");
+  if (!/^1+0*$/.test(ones) || m === 0 || m === 0xffffffff) out.push("Subnetz-Maske: keine gültige Maske (zusammenhängende Einsen, Länge 8 bis 30)");
+  else {
+    const len = ones.indexOf("0") === -1 ? 32 : ones.indexOf("0");
+    if (len < 8 || len > 30) out.push("Subnetz-Maske: Länge 8 bis 30 erwartet");
+  }
+  const host = (a: number[], label: string) => {
+    if (a[0] === 0) out.push(`${label}: Adressen mit 0 am Anfang sind nicht zulässig`);
+    if (a[0] === 127) out.push(`${label}: 127.x.x.x ist die Adresse des eigenen Geräts`);
+    if (a[0]! >= 224) out.push(`${label}: Adressen ab 224 sind für Multicast und Reserviertes`);
+  };
+  host(ip, "IP-Adresse"); host(gw, "Gateway");
+  if (out.length) return out;
+  const a = num(ip), g = num(gw);
+  if (((a ^ g) & m) !== 0) out.push("Gateway: liegt nicht im selben Netz wie die IP-Adresse");
+  if (a === g) out.push("Gateway: darf nicht gleich der IP-Adresse sein");
+  if ((a & ~m) >>> 0 === 0) out.push("IP-Adresse: das ist die Netzadresse, nicht die eines Geräts");
+  if ((a & ~m) >>> 0 === (~m >>> 0)) out.push("IP-Adresse: das ist die Broadcast-Adresse des Netzes");
+  if ((g & ~m) >>> 0 === 0 || (g & ~m) >>> 0 === (~m >>> 0)) out.push("Gateway: Netz- oder Broadcast-Adresse ist nicht zulässig");
+  return out;
 }
 
 export interface MaintenanceResponse {
