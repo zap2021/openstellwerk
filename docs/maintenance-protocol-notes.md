@@ -53,3 +53,9 @@ Referenzimplementierung mit Selbsttest: `z21cfg-probe.py`.
 5. WLAN-Einstellungen (`TZLinkWifiConfigData`: SSID, Passwort, Modus, Region, Kanal, statische IP) gehören vermutlich zum zLink-/WLAN-Modul und laufen über einen anderen Pfad.
 
 Nächster Schritt: Lesezugriff (0x182) **im selben LAN** mit Wireshark-Mitschnitt des Originaltools daneben, danach erst Schreiben.
+
+## IP-Adresse schreiben (Issue #28), Stand: gebaut, **nicht an Hardware getestet**
+- Befehl 0x192, Rahmen **vermutet**: `len=0x1c, cmd=0x192, result=0, seq, param=0, datalen=12`, dann IP, Maske, Gateway in Netzwerk-Reihenfolge (wie beim Lesen), Klartext. Erwartete Antwort: Ergebnis 0. Nichts davon ist am Gerät bestätigt.
+- Der Server sendet den Befehl nur, wenn `OPENSTELLWERK_ALLOW_IP_WRITE=1` gesetzt ist (Standard: aus), nur für Administratoren (`POST /api/network`), nur mit plausiblen Werten (gleiches Netz, Maske, keine Netz-/Broadcast-Adresse), nur nach erfolgreichem Lesen des Ist-Stands (muss zur Verbindungsadresse passen) und nur, wenn die neue IP als Bestätigung noch einmal eingetippt wurde.
+- Nach dem Schreiben liest der Server unter der neuen Adresse zurück. Ein Timeout nach dem Senden ist kein Beweis für einen Fehler (die Zentrale kann die Adresse vor der Antwort wechseln).
+- Erster Test an der Z21 nur mit den **unveränderten** Werten. Warnung: Eine falsche IP, Maske oder ein falsches Gateway macht die Zentrale unerreichbar; Werks-IP laut Wartungsprogramm 192.168.0.111.
