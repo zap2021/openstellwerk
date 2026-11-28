@@ -18,8 +18,12 @@
   --bg: #dfe6ec; --fg: #0f1a24; --muted: #43566a; --line: #aab8c5; --surface: #e8eef3; --surface-2: #dbe4eb;
   --accent: #6d4e00; --danger: #b3141b; --ok: #1b6f33; --warn: #8f4700; --focus: #0f1a24;
   --field: #f5f8fa; --field-2: #dbe4eb; --field-fg: #0f1a24; --field-muted: #43566a; --field-line: #aab8c5; --field-key: #e8eef3;
-  --field-accent: #6d4e00; --field-danger: #b3141b; --field-ok: #1b6f33; --field-warn: #8f4700; --track: #0f1a24; --slot: #46596a;
+  --field-accent: #6d4e00; --field-danger: #b3141b; --field-ok: #1b6f33; --field-warn: #8f4700; --track: #0f1a24; --slot: #46596a; --on-lit: #0f1a24;
 }
+/* Tag: gewählt = gelb (wie bei Nacht und im Gleisbild), die Fläche allein hebt sich wenig ab; den Zustand tragen dunkler Rand und dunkler Streifen. */
+:root[data-theme="day"] :is(button.active, .areas button.active, .adminnav button.active) { background: var(--lit); border-color: var(--on-lit); color: var(--on-lit); box-shadow: inset 0 -4px 0 var(--on-lit); }
+:root[data-theme="day"] .loco-item.active small { color: var(--on-lit); opacity: .85; }
+:root[data-theme="day"] .palette .pal.active .trk { stroke: var(--on-lit); } :root[data-theme="day"] .palette .pal.active .lbl { fill: var(--on-lit); }
 /* Alles, was ein Tischfeld ist, bringt seine eigenen Farben mit; Inhalte darin nutzen dieselben Variablennamen wie auf dem Pult. */
 .panel, .card, .diagram, .route, .release-notes, .achievement-banner, .login {
   --fg: var(--field-fg); --muted: var(--field-muted); --line: var(--field-line); --surface: var(--field-key); --surface-2: var(--field-2);
