@@ -1,10 +1,20 @@
 /**
- * Z21 maintenance channel (UDP 21106), READ-ONLY subset.
- * Reconstructed by static analysis of Z21_Maintenance.exe, see docs/maintenance-protocol-notes.md.
- * NOT verified against hardware yet. Deliberately contains no write commands.
+ * Z21 maintenance channel (UDP 34472), READ-ONLY subset.
+ * Reconstructed from Z21_Maintenance.exe and confirmed on a z21 start (FW 1.43) from the LAN, see docs/maintenance-protocol-notes.md.
+ * Deliberately contains no write commands.
+ *
+ * Measured on hardware: the station listens on UDP 34472 and answers only when OUR source port is 34472 as well. Requests
+ * go out in clear text (an encrypted frame is refused with result 0x1010). The expected length in the request must match
+ * the block exactly, otherwise the station answers 0x1010 with an empty frame.
  */
 
-export const MAINTENANCE_PORT = 21106;
+export const MAINTENANCE_PORT = 34472;
+
+/** Exact data length per read command; a different expected length is refused by the station (result 0x1010). */
+export const MaintenanceLength = { mac: 6, ip: 12, controlBlock: 32 } as const;
+
+/** Result code of a refused request (wrong expected length, or a frame the station does not take). */
+export const MAINTENANCE_REFUSED = 0x1010;
 
 /** Read commands (write = +0x10, reset = +0x20 exist in the original tool and are intentionally not implemented). */
 export const MaintenanceRead = { mac: 0x181, ip: 0x182, description: 0x183, controlBlock: 0x184 } as const;
@@ -37,15 +47,13 @@ export function decryptWords(buf: Uint8Array, key: number): Uint8Array {
   return out;
 }
 
-/** Request header: len(2) cmd(2) reserved(2) seq(2) param(4)=0 expectedLen(4); bit 15 of len marks the encrypted tail. */
+/** Request header in clear text: len(2)=0x10 cmd(2) result(2)=0 seq(2) param(4)=0 expectedLen(4). */
 export function buildReadRequest(cmd: number, expectedLength: number, seq: number): Buffer {
   const f = Buffer.alloc(16);
   f.writeUInt16LE(0x10, 0);
   f.writeUInt16LE(cmd, 2);
   f.writeUInt16LE(seq & 0xffff, 6);
   f.writeUInt32LE(expectedLength, 12);
-  f.set(encryptWords(f.subarray(8, 16), seq), 8);
-  f.writeUInt16LE(0x10 | 0x8000, 0);
   return f;
 }
 
@@ -71,7 +79,7 @@ export function parseMaintenanceResponse(pkt: Buffer): MaintenanceResponse {
 export interface NetworkSettings {
   /** the 12 data bytes as received */
   raw: string;
-  /** bytes taken in wire order (a.b.c.d = byte0..3) */
+  /** bytes taken in wire order (a.b.c.d = byte0..3); this is what the station sends (measured) */
   asIs: { ip: string; mask: string; gateway: string };
   /** bytes reversed (little-endian DWORD printed high byte first) */
   reversed: { ip: string; mask: string; gateway: string };

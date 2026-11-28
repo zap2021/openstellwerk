@@ -1,7 +1,15 @@
 # Z21 Maintenance-Protokoll – Analysestand (statisch, aus `Z21_Maintenance.exe`)
 
 Quelle: Delphi-Binary (PE32, SHA-256 `1091ff5d…bb3f`), nur disassembliert, **nie ausgeführt**.
-Status: **nicht an Hardware verifiziert.** Die Z21 (z21 start, FW 1.43, per VPN) hat auf keine Testanfrage geantwortet.
+Status: **Lesen an Hardware bestätigt** (z21 start, FW 1.43, vom Raspberry Pi im selben LAN, 2026-11-28, Issue #28). Schreiben ist nicht implementiert und nicht geprüft.
+
+## Gemessen (maßgeblich, ersetzt die Annahmen weiter unten)
+- Port: die Z21 lauscht auf **UDP 34472** (nicht 21106) und antwortet nur, wenn der **lokale Quellport ebenfalls 34472** ist.
+- Rahmen im **Klartext** (Bit 15 der Länge nicht gesetzt). Verschlüsselte Rahmen werden mit Ergebnis `0x1010` abgelehnt.
+- Die **erwartete Länge** der Anfrage muss exakt zum Block passen (0x181: 6, 0x182: 12, 0x184: 32), sonst Antwort mit Ergebnis `0x1010` und leerem Rahmen. 0x183 antwortete mit Längen 1 bis 40 nicht; laut Original-Tool 63 Bytes (ungetestet).
+- Antwort: `len(2) cmd(2) result(2) seq(2) param(4) datalen(4) daten`. IP-Block in **Netzwerk-Reihenfolge** (c0a8b2c6 = 192.168.178.198).
+- Der Server braucht keine Rechte (Port über 1024); der Quellport 34472 darf lokal nicht belegt sein, parallele Abfragen laufen nacheinander.
+
 
 ## Wo die Funktion sitzt
 - UI: `BitBtnIpOverwriteClick` (0x834b0c) → `Send(IP, Subnetz, Gateway)` (0x7a5314) → `THWSettingsThread` (Execute 0x6f2884).
