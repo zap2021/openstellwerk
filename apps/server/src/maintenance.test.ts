@@ -10,18 +10,28 @@ it("builds the read request in clear text, as measured on a z21 start", () => {
   expect(decryptWords(encryptWords(Uint8Array.from({ length: 16 }, (_, i) => i), 0x4711), 0x4711)).toEqual(Uint8Array.from({ length: 16 }, (_, i) => i));
 });
 
-// Reference frames recorded from the original tool and from the real station (2026-11-28, issue #28).
-const RECORDED_201_REPLY = "a880010200002dc66ab2c7f656a99f657212b6456ec18f4dd2dbff556fc14ffcd2dbff556fc14ffcd2dbff556fc14ffc47eef91305f3b1452de401aa90fe89032de421a090fe89193dc429b089ee20e0cebbf8495fdb4d600027bfcebc953061018f80c87e90f2922a9abb0505991bd0708f0e57c595befe778f6e46ca95deef778f6e46ca95deef778f6e46ca95deef778f6e46356a2110887091390d6a2190b4709139016a2190";
+// Reference frames recorded from the original tool (2026-11-28, issue #28): its requests, which carry no device identifiers.
 const RECORDED_201_REQUEST = "308001022300d6c5a8b3dcb6cdb6b400574c2349cdb6b400574c2349cdb6b400574c2349cdb6b400574c2349cdb6b400";
 const RECORDED_192_REQUEST = "1c8092010000cfc779a115a4d4b4d502ec9473e2be862bbb869e8b5b";
 
-it("decrypts like the real station: the recorded answer to 0x201 contains MAC, serial number and IP block", () => {
-  const raw = Buffer.from(RECORDED_201_REPLY, "hex");
-  const plain = Buffer.from(decryptWords(raw.subarray(8), raw.readUInt16LE(6)));
-  expect(plain.subarray(0, 6).toString("hex")).toBe("842bbc035d27");
-  expect(plain.subarray(8, 18).toString("latin1")).toBe("3134144986");
-  expect(plain.includes(Buffer.from("c0a8b2c6ffffff00c0a8b201", "hex"))).toBe(true);
-  expect(Buffer.from(encryptWords(plain, raw.readUInt16LE(6)))).toEqual(raw.subarray(8));
+it("decrypts a 0x201 answer: MAC, serial number and IP block come out readable and the cipher round-trips", () => {
+  // Made-up answer (the real one carries the station's serial number and is not kept in the repository). Layout as measured on a z21 start:
+  // MAC at +0, serial number as ASCII digits at +8, the IP block somewhere in the rest.
+  const seq = 0x1234;
+  const plain = Buffer.alloc(160);
+  Buffer.from("021122334455", "hex").copy(plain, 0);
+  plain.write("0000000001", 8, "latin1");
+  Buffer.from("c0a8b2c6ffffff00c0a8b201", "hex").copy(plain, 40);
+  const head = Buffer.alloc(8);
+  head.writeUInt16LE(168 | 0x8000, 0); head.writeUInt16LE(0x201, 2); head.writeUInt16LE(0, 4); head.writeUInt16LE(seq, 6);
+  const raw = Buffer.concat([head, Buffer.from(encryptWords(plain, seq))]);
+  const back = Buffer.from(decryptWords(raw.subarray(8), raw.readUInt16LE(6)));
+  expect(back.subarray(0, 6).toString("hex")).toBe("021122334455");
+  expect(back.subarray(8, 18).toString("latin1")).toBe("0000000001");
+  expect(back.includes(Buffer.from("c0a8b2c6ffffff00c0a8b201", "hex"))).toBe(true);
+  expect(back).toEqual(plain);
+  // the cipher chains to the PREVIOUS CIPHERTEXT word (checked against the original tool's request below), so equal plaintext words do not give equal ciphertext words
+  expect(Buffer.from(encryptWords(Buffer.alloc(16), seq)).subarray(0, 4).equals(Buffer.from(encryptWords(Buffer.alloc(16), seq)).subarray(4, 8))).toBe(false);
 });
 
 it("builds the handshake 0x201 and the write 0x192 byte for byte like the original tool", () => {

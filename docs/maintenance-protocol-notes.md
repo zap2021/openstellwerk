@@ -43,7 +43,7 @@ s0 = ((key ^ 0x731B) & 0xFFFF) | (((key ^ 0xC57A) & 0xFFFF) << 16)      # key = 
 verschlüsseln:  c[i] = rol32(d[i] ^ s0, 19) ^ c[i-1]        c[-1] = s0
 entschlüsseln:  d[i] = ror32(c[i] ^ c[i-1], 19) ^ s0
 ```
-**Korrigiert am 2026-11-28** (Issue #28): Die Kette läuft über das vorherige **Chiffrat**, `s0` bleibt fest. Die frühere Fassung (`s = c` und `^ s` in jedem Schritt) war falsch. Belege: Die aufgezeichnete Antwort der Z21 auf 0x201 wird damit lesbar (MAC `842bbc035d27`, Seriennummer als ASCII, IP-Block), und die 0x201-Anfrage des Tools ergibt `03000000 00000000` + 32 × 0xFF. Referenzvektoren stehen in `apps/server/src/maintenance.test.ts`. (`z21cfg-probe.py` enthält noch die alte, falsche Chiffre.)
+**Korrigiert am 2026-11-28** (Issue #28): Die Kette läuft über das vorherige **Chiffrat**, `s0` bleibt fest. Die frühere Fassung (`s = c` und `^ s` in jedem Schritt) war falsch. Belege: Die aufgezeichnete Antwort der Z21 auf 0x201 wird damit lesbar (MAC-Adresse, Seriennummer als ASCII, IP-Block; die Werte der Z21 stehen bewusst nicht im Repo), und die 0x201-Anfrage des Tools ergibt `03000000 00000000` + 32 × 0xFF. Referenzvektoren stehen in `apps/server/src/maintenance.test.ts`. (`z21cfg-probe.py` enthält noch die alte, falsche Chiffre.)
 
 ## Offen / nicht belegt
 1. **Transport.** UDP-Port 21106 ist belegt (Meldungen „Waiting for UDP 21106…“, „Keine Kommunikation auf UDP Port 21106“). Unklar: Ziel- und Quellport, und ob die Z21 per **Broadcast** antwortet (würde das VPN erklären). Anfragen mit Quellport 21106 und Zielport 21105/21106, verschlüsselt und im Klartext, blieben ohne Antwort.
