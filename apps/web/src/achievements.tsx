@@ -5,7 +5,7 @@ import { Fireworks } from "./fireworks";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 
-export const SHOW_MS = 15_000;
+export const SHOW_MS = 8_000;
 
 /** Soll eine Einblendung laufen? Der erste gesehene Stand zählt nicht (kein Rückblick nach dem Laden der Seite). */
 export function nextAnnouncement(seen: number | undefined, view?: Pick<AchievementView, "seq" | "latest">): { seen: number | undefined; show?: NonNullable<AchievementView["latest"]> } {
@@ -15,32 +15,42 @@ export function nextAnnouncement(seen: number | undefined, view?: Pick<Achieveme
   return { seen };
 }
 
-/** Prominent eingeblendeter neuer Erfolg mit Feuerwerk, verschwindet nach einigen Sekunden. Einmal je Seitenaufruf und Erfolg, auf jeder Seite der Anwendung (auch der Abfahrtstafel). */
+/** Neuer Erfolg: Feuerwerk und eine kleine Meldung am unteren Rand (links), die Bedienelemente frei lässt. Sie verschwindet von allein; ein Klick zeigt die Einzelheiten. Einmal je Seitenaufruf und Erfolg, auf jeder Seite der Anwendung (auch der Abfahrtstafel). */
 export function AchievementBanner({ view }: { view?: AchievementView }) {
   const seen = useRef<number>();
   const [shown, setShown] = useState<AchievementView["latest"]>();
+  const [open, setOpen] = useState(false);
+  const close = () => { setShown(undefined); setOpen(false); };
   useEffect(() => {
     if (!shown) return;
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setShown(undefined); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [shown]);
   useEffect(() => {
     const r = nextAnnouncement(seen.current, view);
     seen.current = r.seen;
-    if (!r.show) return;
-    setShown(r.show);
-    const t = setTimeout(() => setShown(undefined), SHOW_MS);
-    return () => clearTimeout(t);
+    if (r.show) { setShown(r.show); setOpen(false); }
   }, [view?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Eigener Zeitgeber: ein späterer Wechsel von seq (z. B. Zurücksetzen) darf ihn nicht abbrechen. Wer die Einzelheiten liest, bekommt Ruhe.
+  useEffect(() => {
+    if (!shown || open) return;
+    const t = setTimeout(close, SHOW_MS);
+    return () => clearTimeout(t);
+  }, [shown, open]);
   if (!shown) return null;
   return (
     <>
       <Fireworks key={view?.seq} />
-      <div className="achievement-banner" role="status" onClick={() => setShown(undefined)} title="Klicken zum Schließen">
-        <span className="trophy" aria-hidden="true">🏆</span>
-        <div><strong>{shown.by ? `${shown.by}: ` : ""}Erfolg freigeschaltet: {shown.title}</strong><small>{shown.text} (+{shown.points} Punkte)</small></div>
-        <button type="button" className="close" aria-label="Schließen" onClick={() => setShown(undefined)}>×</button>
+      <div className={`achievement-banner${open ? " open" : ""}`} role="status">
+        <button type="button" className="ach-main" aria-expanded={open} onClick={() => setOpen(o => !o)} title={open ? "Einzelheiten ausblenden" : "Einzelheiten anzeigen"}>
+          <span className="trophy" aria-hidden="true">🏆</span>
+          <span className="ach-text">
+            <strong>{shown.by ? `${shown.by}: ` : ""}{shown.title}</strong>
+            {open ? <small>{shown.text} (+{shown.points} Punkte)</small> : <small>Erfolg freigeschaltet</small>}
+          </span>
+        </button>
+        <button type="button" className="close" aria-label="Schließen" onClick={close}>×</button>
       </div>
     </>
   );
