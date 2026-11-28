@@ -11,7 +11,7 @@ interface NetworkInfo {
   verifiedOrder?: "asIs" | "reversed";
 }
 
-/** Read-only view of the command station's network settings (maintenance channel, UDP 21106). */
+/** Read-only view of the command station's network settings (maintenance channel, UDP 34472). */
 export function NetworkTab({ state, run }: { state: StationState; run: Run }) {
   const [info, setInfo] = useState<NetworkInfo>();
   const [busy, setBusy] = useState(false);
@@ -55,8 +55,8 @@ export function NetworkTab({ state, run }: { state: StationState; run: Run }) {
         </>
       )}
       <p className="hint">
-        Nur Lesen: Das Ändern der Netzwerkdaten ist bewusst nicht enthalten. Die Abfrage nutzt den Wartungsport UDP 21106 und ist an echter Hardware noch ungeprüft.
-        Bei einer Verbindung über VPN kommt häufig keine Antwort, weil die Zentrale vermutlich per Broadcast antwortet – dann im Heimnetz erneut versuchen.
+        Nur Lesen: Das Ändern der Netzwerkdaten ist bewusst nicht enthalten. Die Abfrage nutzt den Wartungsport UDP 34472 und ist an einer z21 start (Firmware 1.43) im Heimnetz geprüft.
+        Die Zentrale antwortet nur auf Anfragen, die von genau diesem Port kommen. Ist der Port auf dem Rechner belegt, meldet die Abfrage das.
       </p>
     </section>
   );
