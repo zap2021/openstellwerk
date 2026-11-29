@@ -132,7 +132,7 @@ export function LocoSearch({ state, run }: { state: StationState; run: Run }) {
   );
 }
 
-export function DriveTab({ state, run, toAdmin }: { state: StationState; run: Run; toAdmin?: (page: string) => void }) {
+export function DriveTab({ state, run, toAdmin, canScan = true }: { state: StationState; run: Run; toAdmin?: (page: string) => void; canScan?: boolean }) {
   const candidates = useCandidates(state);
   const [selected, setSelected] = useState<number>(remembered);
   const [manual, setManual] = useState("");
@@ -141,13 +141,14 @@ export function DriveTab({ state, run, toAdmin }: { state: StationState; run: Ru
   const autoScanned = useRef<string>();
 
   // Discover automatically once per connection: ask the station about the usual address range and for RailCom data.
+  // Only for administrators: the search routes are admin-only, so for a "Benutzer" account the call would just show an error (#31).
   const sessionKey = state.connected ? `${state.host}/${state.serial}` : undefined;
   useEffect(() => {
-    if (!sessionKey || state.hw?.kind !== "z21" || autoScanned.current === sessionKey) return;
+    if (!canScan || !sessionKey || state.hw?.kind !== "z21" || autoScanned.current === sessionKey) return;
     autoScanned.current = sessionKey;
     void run(post("/api/railcom/poll", { addr: 0 }).then(() => post("/api/garage/scan", SCAN_DEFAULT)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionKey, state.hw?.kind]);
+  }, [sessionKey, state.hw?.kind, canScan]);
 
   // Preselect something useful.
   useEffect(() => {
