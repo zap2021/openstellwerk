@@ -284,10 +284,27 @@ function ModelClock({ clock, serverNow }: { clock: NonNullable<StationState["tim
   );
 }
 
-function Num({ label, value, set, min, max }: { label: string; value?: number; set: (n?: number) => void; min: number; max: number }) {
+/** Number field that keeps what is typed: a cleared field or a half-typed number is not forced to a default until the field is left.
+ * `optional` fields (e.g. an address) are unset as soon as they are cleared. */
+function Num({ label, value, set, min, max, optional }: { label: string; value?: number; set: (n?: number) => void; min: number; max: number; optional?: boolean }) {
+  const [text, setText] = useState(value === undefined ? "" : String(value));
+  useEffect(() => { setText((t) => (t !== "" && Number(t) === value) || (t === "" && value === undefined) ? t : value === undefined ? "" : String(value)); }, [value]);
+  const edit = (t: string) => {
+    setText(t);
+    if (t === "") { if (optional) set(undefined); return; }
+    const n = Number(t);
+    if (Number.isFinite(n) && n >= min && n <= max) set(n);
+  };
+  const leave = () => {
+    const n = Number(text);
+    if (text === "" || !Number.isFinite(n)) { if (!optional) { set(undefined); } setText(value === undefined ? "" : String(value)); return; }
+    const c = Math.max(min, Math.min(max, Math.round(n)));
+    setText(String(c));
+    set(c);
+  };
   return (
     <label>{label}
-      <input type="number" min={min} max={max} value={value ?? ""} onChange={(e) => set(e.target.value === "" ? undefined : Number(e.target.value))} />
+      <input type="number" min={min} max={max} value={text} onChange={(e) => edit(e.target.value)} onBlur={leave} />
     </label>
   );
 }
@@ -441,11 +458,11 @@ function Editor({ saved, state, run, close }: { saved: Layout; state: StationSta
                 )}
                 {isSwitchable(tile) && (
                   <>
-                    <Num label={needsSecondAddress(tile) ? "Adresse 1" : "Adresse"} value={tile.address} set={(n) => patch({ address: n })} min={1} max={tile.signalMode === "ext" ? 2044 : 16384} />
+                    <Num label={needsSecondAddress(tile) ? "Adresse 1" : "Adresse"} value={tile.address} set={(n) => patch({ address: n })} optional min={1} max={tile.signalMode === "ext" ? 2044 : 16384} />
                     {tile.signalMode !== "ext" && <label className="check"><input type="checkbox" checked={!!tile.invert} onChange={(e) => patch({ invert: e.target.checked || undefined })} /> Stellung tauschen</label>}
                     {needsSecondAddress(tile) && (
                       <>
-                        <Num label="Adresse 2" value={tile.address2} set={(n) => patch({ address2: n })} min={1} max={16384} />
+                        <Num label="Adresse 2" value={tile.address2} set={(n) => patch({ address2: n })} optional min={1} max={16384} />
                         <label className="check"><input type="checkbox" checked={!!tile.invert2} onChange={(e) => patch({ invert2: e.target.checked || undefined })} /> Stellung 2 tauschen</label>
                       </>
                     )}
