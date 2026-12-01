@@ -79,9 +79,17 @@ function TileView({ tile, state, occupied, selected, hint, wanted }: { tile: Til
   );
 }
 
-const ZOOMS = [1, 1.5, 2, 3, 4];
-function loadZoom(): number {
-  try { const z = Number(localStorage.getItem("os.zoom")); return ZOOMS.includes(z) ? z : 1; } catch { return 1; }
+/** Zoom steps relative to the tile grid's natural size (44 px per tile). */
+const ZOOMS = [0.25, 0.35, 0.5, 0.7, 1, 1.5, 2, 3, 4];
+/** "auto" = fill the width (never smaller than natural), "fit" = whole diagram into the width, number = fixed factor. */
+type Zoom = "auto" | "fit" | number;
+function loadZoom(): Zoom {
+  try {
+    const v = localStorage.getItem("os.zoom2");
+    if (v === "fit") return "fit";
+    const z = Number(v);
+    return ZOOMS.includes(z) ? z : "auto";
+  } catch { return "auto"; }
 }
 
 function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCell, zoomable = true }: {
@@ -95,13 +103,27 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
   onCell: (x: number, y: number, tile?: Tile) => void;
 }) {
   const ref = useRef<SVGSVGElement>(null);
-  const [zoom, setZoom] = useState(loadZoom);
-  const step = (d: number) => {
-    const z = ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, ZOOMS.indexOf(zoom) + d))]!;
-    setZoom(z);
-    try { localStorage.setItem("os.zoom", String(z)); } catch { /* optional */ }
+  const natural = layout.cols * S;
+  const [zoom, setZoomState] = useState<Zoom>(loadZoom);
+  const [shown, setShown] = useState(1); // factor actually on screen, whatever the mode
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setShown(el.getBoundingClientRect().width / natural));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [natural]);
+  const setZoom = (z: Zoom) => {
+    setZoomState(z);
+    try { localStorage.setItem("os.zoom2", String(z)); } catch { /* optional */ }
   };
-  const zoomed = zoomable && zoom !== 1;
+  const step = (d: 1 | -1) => {
+    const next = d > 0 ? ZOOMS.find((z) => z > shown * 1.02) : [...ZOOMS].reverse().find((z) => z < shown * 0.98);
+    if (next !== undefined) setZoom(next);
+  };
+  const zoomStyle: React.CSSProperties = !zoomable || zoom === "auto" ? {}
+    : zoom === "fit" ? { width: "100%", minWidth: 0, maxWidth: `${natural * 2}px` }
+    : { width: natural * zoom, minWidth: 0, maxWidth: "none" };
   const click = (e: React.MouseEvent) => {
     const r = ref.current!.getBoundingClientRect();
     const x = Math.floor(((e.clientX - r.left) / r.width) * layout.cols);
@@ -113,13 +135,14 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
     <div className="diagramwrap">
     {zoomable && (
       <div className="zoombar" role="group" aria-label="Zoom">
-        <button type="button" aria-label="Verkleinern" disabled={zoom === ZOOMS[0]} onClick={() => step(-1)}>−</button>
-        <span>{Math.round(zoom * 100)} %</span>
-        <button type="button" aria-label="Vergrößern" disabled={zoom === ZOOMS[ZOOMS.length - 1]} onClick={() => step(1)}>+</button>
+        <button type="button" className={zoom === "fit" ? "active" : ""} onClick={() => setZoom(zoom === "fit" ? "auto" : "fit")}>Einpassen</button>
+        <button type="button" aria-label="Verkleinern" disabled={shown <= ZOOMS[0]! * 1.02} onClick={() => step(-1)}>−</button>
+        <span>{Math.round(shown * 100)} %</span>
+        <button type="button" aria-label="Vergrößern" disabled={shown >= ZOOMS[ZOOMS.length - 1]! * 0.98} onClick={() => step(1)}>+</button>
       </div>
     )}
     <div className="diagram">
-      <svg ref={ref} width={layout.cols * S} height={layout.rows * S} style={{ "--natural": `${layout.cols * S}px`, ...(zoomed ? { width: layout.cols * S * zoom, maxWidth: "none", minWidth: 0 } : {}) } as React.CSSProperties} viewBox={`0 0 ${layout.cols * S} ${layout.rows * S}`} onClick={click}>
+      <svg ref={ref} width={layout.cols * S} height={layout.rows * S} style={{ "--natural": `${layout.cols * S}px`, ...zoomStyle } as React.CSSProperties} viewBox={`0 0 ${layout.cols * S} ${layout.rows * S}`} onClick={click}>
         {grid && (
           <>
             <defs><pattern id="grid" width={S} height={S} patternUnits="userSpaceOnUse"><path className="gridline" d={`M${S} 0 L0 0 0 ${S}`} /></pattern></defs>
