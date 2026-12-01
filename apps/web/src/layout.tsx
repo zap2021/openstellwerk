@@ -79,8 +79,15 @@ function TileView({ tile, state, occupied, selected, hint, wanted }: { tile: Til
   );
 }
 
-function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCell }: {
+const ZOOMS = [1, 1.5, 2, 3, 4];
+function loadZoom(): number {
+  try { const z = Number(localStorage.getItem("os.zoom")); return ZOOMS.includes(z) ? z : 1; } catch { return 1; }
+}
+
+function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCell, zoomable = true }: {
   layout: Layout; live: StationState; grid?: boolean; selected?: string; hint?: boolean;
+  /** show the zoom buttons (off for the read-only second screen) */
+  zoomable?: boolean;
   /** tiles to highlight (e.g. the members of the block being edited) */
   marked?: Set<string>;
   /** when a route is being edited: show its wanted positions instead of the live ones */
@@ -88,6 +95,13 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
   onCell: (x: number, y: number, tile?: Tile) => void;
 }) {
   const ref = useRef<SVGSVGElement>(null);
+  const [zoom, setZoom] = useState(loadZoom);
+  const step = (d: number) => {
+    const z = ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, ZOOMS.indexOf(zoom) + d))]!;
+    setZoom(z);
+    try { localStorage.setItem("os.zoom", String(z)); } catch { /* optional */ }
+  };
+  const zoomed = zoomable && zoom !== 1;
   const click = (e: React.MouseEvent) => {
     const r = ref.current!.getBoundingClientRect();
     const x = Math.floor(((e.clientX - r.left) / r.width) * layout.cols);
@@ -96,8 +110,16 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
     onCell(x, y, layout.tiles.find((t) => t.x === x && t.y === y));
   };
   return (
+    <>
+    {zoomable && (
+      <div className="zoombar" role="group" aria-label="Zoom">
+        <button type="button" aria-label="Verkleinern" disabled={zoom === ZOOMS[0]} onClick={() => step(-1)}>−</button>
+        <span>{Math.round(zoom * 100)} %</span>
+        <button type="button" aria-label="Vergrößern" disabled={zoom === ZOOMS[ZOOMS.length - 1]} onClick={() => step(1)}>+</button>
+      </div>
+    )}
     <div className="diagram">
-      <svg ref={ref} width={layout.cols * S} height={layout.rows * S} style={{ "--natural": `${layout.cols * S}px` } as React.CSSProperties} viewBox={`0 0 ${layout.cols * S} ${layout.rows * S}`} onClick={click}>
+      <svg ref={ref} width={layout.cols * S} height={layout.rows * S} style={{ "--natural": `${layout.cols * S}px`, ...(zoomed ? { width: layout.cols * S * zoom, maxWidth: "none", minWidth: 0 } : {}) } as React.CSSProperties} viewBox={`0 0 ${layout.cols * S} ${layout.rows * S}`} onClick={click}>
         {grid && (
           <>
             <defs><pattern id="grid" width={S} height={S} patternUnits="userSpaceOnUse"><path className="gridline" d={`M${S} 0 L0 0 0 ${S}`} /></pattern></defs>
@@ -117,6 +139,7 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
         ))}
       </svg>
     </div>
+    </>
   );
 }
 
@@ -219,7 +242,7 @@ export function DisplayView({ state }: { state?: StationState }) {
         <span className={`dot ${state?.connected ? "ok" : "bad"}`} title={state?.connected ? "mit Zentrale verbunden" : "keine Verbindung"} />
       </header>
       {layout && layout.tiles.length > 0
-        ? <Diagram layout={layout} live={state!} onCell={() => undefined} />
+        ? <Diagram layout={layout} live={state!} onCell={() => undefined} zoomable={false} />
         : <p className="muted">Noch kein Gleisbild vorhanden.</p>}
       {state && tt && <DepartureBoard state={state} />}
     </div>
