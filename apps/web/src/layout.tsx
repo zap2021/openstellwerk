@@ -110,7 +110,7 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
     onCell(x, y, layout.tiles.find((t) => t.x === x && t.y === y));
   };
   return (
-    <>
+    <div className="diagramwrap">
     {zoomable && (
       <div className="zoombar" role="group" aria-label="Zoom">
         <button type="button" aria-label="Verkleinern" disabled={zoom === ZOOMS[0]} onClick={() => step(-1)}>−</button>
@@ -139,7 +139,7 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
         ))}
       </svg>
     </div>
-    </>
+    </div>
   );
 }
 
