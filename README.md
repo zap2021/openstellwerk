@@ -104,7 +104,9 @@ Einstellungen in `/etc/openstellwerk.env` (danach `sudo systemctl restart openst
 | Variable | Bedeutung |
 |---|---|
 | `OPENSTELLWERK_UPDATE_REPO` | GitHub-Repository „besitzer/name“, Standard `zap2021/openstellwerk` (nur für einen eigenen Fork nötig). Ein alter Eintrag `sebastian/z21-web` wird ignoriert. |
-| `OPENSTELLWERK_UPDATE_TOKEN` | Optional. Für Update und Prüfung ist kein Token nötig, das Repository ist öffentlich; ein ungültiges (z. B. altes) Token wird dabei übergangen. Nur der Knopf „Problem melden“ braucht eins: ein GitHub-Token (fine-grained, nur dieses Repository, Berechtigung „Issues: Lesen und Schreiben“). |
+| `OPENSTELLWERK_UPDATE_TOKEN` | Optional und für Update und Prüfung nicht nötig, das Repository ist öffentlich; ein ungültiges (z. B. altes) Token wird dabei übergangen. |
+| `OPENSTELLWERK_FEEDBACK_TOKEN` | Zugriffstoken der Forgejo-Instanz für den Knopf „Problem melden“ (Berechtigung „Issue: Lesen und Schreiben“). Ohne Token bleibt nur „Text kopieren“. |
+| `OPENSTELLWERK_FEEDBACK_URL`, `OPENSTELLWERK_FEEDBACK_REPO` | Ziel der Meldungen, Standard `https://git.wuelfi.ng` und `sebastian/z21-web`. |
 | `OPENSTELLWERK_UPDATE_CHECK=0` | keine regelmäßige Prüfung (die Seite kann weiter von Hand prüfen) |
 
 **Zurück zur vorherigen Version**, falls die neue nach dem Neustart Ärger macht (über SSH):
@@ -199,7 +201,7 @@ Die Sicherung braucht Belegtmelder. Ohne sie lassen sich Fahrstraßen nicht eins
   Gibt es schon ein anderes Gleisbild, fragt die Oberfläche, ob das Beispiel es ersetzen soll. Züge und Fahrplan des Beispiels kommen nur in einen leeren Fahrplan.
 - **Automatik (Stufe 2), Lok fährt selbst:** Bei einer Fahrt stellst du unter „Lok fahren“ ein, ob der Server die Lok vorwärts oder rückwärts fährt. Er fährt erst an, wenn die Sicherung die Fahrstraße gestellt hat, bremst beim Einfahren in den Zielblock auf Kriechfahrt und hält dort an. Ein Pendelzug sind zwei Fahrten im Takt mit entgegengesetzter Richtung.
 
-**Problem melden.** In der Kopfzeile jeder Seite öffnet „Problem melden“ einen Dialog: Fehler oder Wunsch, Titel, Beschreibung, auf Wunsch der eigene Name als Absender. Die Vorschau zeigt genau den Text, der gesendet wird; es wird nichts automatisch erfasst. „Senden“ legt über den Server ein Issue im Update-Repository an (gleiches Token, höchstens eine Meldung je 20 s und Person; Label `bug` oder `enhancement`, wenn es existiert). Ohne Token oder ohne Schreibrecht erklärt der Dialog das, und „Text kopieren“ bleibt möglich.
+**Problem melden.** In der Kopfzeile jeder Seite öffnet „Problem melden“ einen Dialog: Fehler oder Wunsch, Titel, Beschreibung, auf Wunsch der eigene Name als Absender. Die Vorschau zeigt genau den Text, der gesendet wird; es wird nichts automatisch erfasst. „Senden“ legt über den Server ein Issue auf der Forgejo-Instanz des Projekts an (eigenes Token `OPENSTELLWERK_FEEDBACK_TOKEN`, höchstens eine Meldung je 20 s und Person; Label `bug` oder `enhancement`, wenn es existiert). Ohne Token oder ohne Schreibrecht erklärt der Dialog das, und „Text kopieren“ bleibt möglich.
 
 ### Selbst fahren: Fahrautomat, Zielfahrt, Einmessen
 

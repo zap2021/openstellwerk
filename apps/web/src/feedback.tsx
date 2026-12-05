@@ -65,7 +65,7 @@ export function ReportDialog({ by, close }: { by?: string; close: () => void }) 
             <label>Beschreibung <textarea value={description} rows={5} onChange={(e) => setDescription(e.target.value)} placeholder="Was hast du gemacht, was ist passiert, was hast du erwartet? Nenne bitte die Seite und die Version, falls es darauf ankommt." /></label>
             {by && <label className="check"><input type="checkbox" checked={withName} onChange={(e) => setWithName(e.target.checked)} /> Meinen Namen als Absender angeben</label>}
             <label>Vorschau: genau das wird gesendet <textarea className="preview" value={body} readOnly rows={5} /></label>
-            {status && !status.enabled && <p className="hint warn">Zum Senden fehlt ein Zugriffstoken (OPENSTELLWERK_UPDATE_TOKEN, siehe README). Du kannst den Text kopieren und selbst als Issue anlegen.</p>}
+            {status && !status.enabled && <p className="hint warn">Zum Senden fehlt ein Zugriffstoken (OPENSTELLWERK_FEEDBACK_TOKEN, siehe README). Du kannst den Text kopieren und selbst als Issue anlegen.</p>}
             {status?.enabled && <p className="hint">Wird als Issue in {status.repo} auf {status.baseUrl.replace(/^https?:\/\//, "")} angelegt.</p>}
             {error && <p className="hint warn" role="alert">{error}</p>}
             <div className="row">
