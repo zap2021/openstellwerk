@@ -305,10 +305,11 @@ registerBackupRoutes(app, new BackupService(station.garage, box, cameraStore, tr
 /* Repository auf GitHub. Ein Eintrag aus der Zeit vor dem Umzug (Forgejo, sebastian/…) wird ignoriert. */
 const updateRepo = (() => { const r = setting("UPDATE_REPO"); return r && !/^sebastian\/(z21-web|openstellwerk)$/.test(r) ? r : "zap2021/openstellwerk"; })();
 
-/* ---------- Problem melden: Issue auf GitHub, mit dem Zugriffstoken des Updates (issue #24) ---------- */
+/* ---------- Problem melden: Issue auf der Forgejo-Instanz des Projekts, eigenes Zugriffstoken (issue #24, #33) ---------- */
 registerFeedbackRoutes(app, new FeedbackService({
-  repo: updateRepo,
-  token: setting("UPDATE_TOKEN") || undefined,
+  baseUrl: setting("FEEDBACK_URL") || "https://git.wuelfi.ng",
+  repo: setting("FEEDBACK_REPO") || "sebastian/z21-web",
+  token: setting("FEEDBACK_TOKEN") || undefined,
 }));
 
 /* ---------- update: new versions from GitHub (issue #1) ---------- */
