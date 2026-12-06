@@ -54,6 +54,7 @@ describe("with a password", () => {
     for (const url of ["/api/state", "/api/camera/x/feed", "/api/state?x=1", "/ws"]) expect((await app.inject(url)).statusCode, url).toBe(401);
     expect((await app.inject("/")).statusCode).toBe(200);
     expect((await app.inject("/api/session")).json()).toEqual({ required: true, authenticated: false });
+    expect((await app.inject("/api/version")).statusCode, "version is open for the login page").not.toBe(401);
   });
 
   it("rejects a wrong password and accepts the right one", async () => {

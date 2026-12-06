@@ -24,6 +24,8 @@ export function Login({ onDone, usersMode }: { onDone: () => void; usersMode?: b
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [version, setVersion] = useState<string>();
+  useEffect(() => { api<{ version: string }>("GET", "/api/version").then((v) => setVersion(v.version), () => {}); }, []);
   const submit = (e: { preventDefault: () => void }) => {
     e.preventDefault();
     setBusy(true);
@@ -36,6 +38,7 @@ export function Login({ onDone, usersMode }: { onDone: () => void; usersMode?: b
   return (
     <form className="login" onSubmit={submit}>
       <h1>OpenStellwerk</h1>
+      {version && <small className="version" title="Installierte Version">v{version}</small>}
       {usersMode && <label>Benutzername
         <input value={name} onChange={(e) => setName(e.target.value)} autoFocus autoComplete="username" />
       </label>}

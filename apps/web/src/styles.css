@@ -455,3 +455,4 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
   background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
 .fn-pick-list button { min-height: 34px; padding: 4px; font-size: 11px; display: flex; align-items: center; justify-content: center; }
 .fn-pick-list button:nth-child(-n+2) { grid-column: span 3; }
+.login .version { color: var(--muted); font-size: 12px; margin-top: -8px; }

@@ -19,7 +19,7 @@ export interface AuthOptions {
 export interface LiveSocket { close(code?: number, reason?: string): void; on(event: "close", cb: () => void): unknown }
 
 const COOKIE = "openstellwerk_session";
-const OPEN_PATHS = new Set(["/api/login", "/api/logout", "/api/session"]);
+const OPEN_PATHS = new Set(["/api/login", "/api/logout", "/api/session", "/api/version"]);
 
 export const isLoopback = (host: string) => host === "localhost" || host === "::1" || host === "[::1]" || /^127\./.test(host) || /^::ffff:127\./.test(host);
 
