@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type BoosterSystemState, type DecoderState, type StationState } from "./api";
 import { ifSure, sure } from "./confirm";
 import { age, MonitorSwitch, useMonitor, useNow } from "./monitors";
+import { UiIcon } from "./ui-icon";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 const post = (url: string, body?: unknown) => api("POST", url, body);
@@ -27,40 +28,46 @@ export function SignalsTab({ state, run, toStellwerk }: { state: StationState; r
   return (
     <section>
       <ToStellwerkHint go={toStellwerk} />
-      <p className="hint">
-        Erweiterte Zubehördecoder nach RCN-213 (DCCext), Z21 ab Firmware 1.40: Signaldecoder 10837 (Signalbild) und Weichendecoder 10836 (Schaltzeit).
-        Die Adresse ist die angezeigte Adresse (ab 1).
-      </p>
-      <div className="row">
-        <label>Adresse <input type="number" min={1} max={2044} value={addr} onChange={(e) => setAddr(Number(e.target.value))} /></label>
-        <button onClick={() => run(api("GET", `/api/accessory/${addr}`))}>Zustand abfragen</button>
-        <span>Letzter Wert: {known ?? "–"}</span>
+      <div className="panel">
+        <h2>Zubehöradresse</h2>
+        <div className="row tight">
+          <label>Adresse <input type="number" min={1} max={2044} value={addr} onChange={(e) => setAddr(Number(e.target.value))} /></label>
+          <button type="button" className="labeled-icon" onClick={() => run(api("GET", `/api/accessory/${addr}`))}><UiIcon name="read" />Zustand abfragen</button>
+          <span className="pill">Letzter Wert: {known ?? "–"}</span>
+        </div>
+        <h3>Signalbild (10837)</h3>
+        <div className="row" role="group" aria-label="Signalbilder">
+          {([[0, "Halt"], [16, "Fahrt"], [4, "40 km/h"], [65, "Rangieren"], [66, "Dunkel"]] as const).map(([v, label]) => (
+            <button type="button" key={v} onClick={() => { setValue(v); run(post(`/api/accessory/${addr}`, { value: v })); }}>{label}</button>
+          ))}
+        </div>
+        <div className="row tight">
+          <label>Wert 0–255 <input type="number" min={0} max={255} value={value} onChange={(e) => setValue(Number(e.target.value))} /></label>
+          <button type="button" onClick={() => run(post(`/api/accessory/${addr}`, { value }))}>Signalbild senden</button>
+        </div>
+        <p className="hint">Gültige Werte hängen vom eingestellten Signaltyp ab (Liste: z21.eu → Signaldecoder → Signaltypen).</p>
       </div>
 
-      <h2>Signalbild (10837)</h2>
-      <div className="row">
-        <label>Wert 0–255 <input type="number" min={0} max={255} value={value} onChange={(e) => setValue(Number(e.target.value))} /></label>
-        <button onClick={() => run(post(`/api/accessory/${addr}`, { value }))}>Signalbild senden</button>
-        {[[0, "Halt"], [16, "Fahrt"], [4, "40 km/h"], [65, "Rangieren"], [66, "dunkel"]].map(([v, l]) => (
-          <button key={v} onClick={() => { setValue(v as number); run(post(`/api/accessory/${addr}`, { value: v })); }}>{l}</button>
-        ))}
-      </div>
-      <p className="hint">Gültige Werte hängen vom eingestellten Signaltyp ab (Liste: z21.eu → Signaldecoder → Signaltypen).</p>
-
-      <h2>Weiche mit Schaltzeit (10836)</h2>
-      <div className="row">
-        <select value={output} onChange={(e) => setOutput(e.target.value as "red" | "green")}>
-          <option value="green">grün (gerade)</option>
-          <option value="red">rot (abzweigend)</option>
-        </select>
-        <label>Einschaltzeit (×100 ms, 127 = dauernd) <input type="number" min={0} max={127} value={time} onChange={(e) => setTime(Number(e.target.value))} /></label>
-        <button onClick={() => run(post(`/api/accessory/${addr}`, { value: (output === "green" ? 0x80 : 0) | (time & 0x7f) }))}>Schalten</button>
+      <div className="panel">
+        <h2>Weiche mit Schaltzeit (10836)</h2>
+        <div className="row tight">
+          <label>Ausgang <select value={output} onChange={(e) => setOutput(e.target.value as "red" | "green")}>
+            <option value="green">grün (gerade)</option>
+            <option value="red">rot (abzweigend)</option>
+          </select></label>
+          <label>Einschaltzeit (×100 ms, 127 = dauernd) <input type="number" min={0} max={127} value={time} onChange={(e) => setTime(Number(e.target.value))} /></label>
+          <button type="button" onClick={() => run(post(`/api/accessory/${addr}`, { value: (output === "green" ? 0x80 : 0) | (time & 0x7f) }))}>Schalten</button>
+        </div>
       </div>
 
       <h2>Not-Halt für alle erweiterten Zubehördecoder</h2>
       <button className="danger" onClick={() => sure("RCN-213 Not-Halt an alle erweiterten Zubehördecoder senden?") && run(post("/api/accessory-estop"))}>
         Not-Halt Zubehör
       </button>
+      <details>
+        <summary>Technische Hinweise</summary>
+        <p className="hint">Erweiterte Zubehördecoder nach RCN-213 (DCCext), Z21 ab Firmware 1.40. Verwende die angezeigte Adresse ab 1, auch für den Weichendecoder 10836.</p>
+      </details>
     </section>
   );
 }

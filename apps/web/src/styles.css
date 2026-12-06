@@ -114,6 +114,9 @@ select { font: inherit; color: inherit; background: transparent; border: 1px sol
 .head input.name { flex: 1 1 180px; max-width: 260px; }
 .speedo { display: flex; align-items: baseline; gap: 12px; margin-top: 6px; } .speedo .big { font: 600 40px/1 var(--narrow); font-variant-numeric: tabular-nums; min-width: 80px; }
 .speedo .dir { color: var(--muted); }
+.throttle-actions { gap: 6px 12px; }
+.throttle-keys { display: flex; flex-wrap: wrap; gap: 4px; }
+.throttle-keys button { min-width: 44px; min-height: 44px; padding-inline: 5px; font-variant-numeric: tabular-nums; }
 .slider { width: 100%; height: 36px; padding: 0; margin: 8px 0; }
 .big-stop { min-width: 120px; padding: 12px 20px; font-weight: 600; }
 .fn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 6px; }
@@ -225,6 +228,7 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 .header-tools { gap: 4px; flex-wrap: wrap; margin-left: auto; }
 .ui-icon { display: block; flex: none; }
 .icon-button { display: inline-grid; place-items: center; padding: 0; min-width: 44px; min-height: 44px; }
+.labeled-icon, .split-nav button { display: inline-flex; align-items: center; gap: 6px; }
 .header-tools .icon-button:not(.active) { background: transparent; }
 .header-controls { padding-top: 8px; border-top: 1px solid var(--line); }
 .areas { display: inline-flex; gap: 4px; margin: 0; }
@@ -243,6 +247,8 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 }
 .subnav { display: flex; gap: 6px; margin-bottom: 10px; }
 .subnav button { padding: 4px 14px; }
+.loco-nav, .split-nav { flex-wrap: wrap; }
+.loco-nav button, .split-nav button { min-height: 44px; padding-inline: 9px; }
 .notready { max-width: 560px; margin: 40px auto; text-align: center; } .notready .row { justify-content: center; }
 .admin { display: grid; grid-template-columns: 220px 1fr; gap: 24px; margin-top: 14px; align-items: start; }
 .adminnav { position: sticky; top: calc(12px + env(safe-area-inset-top, 0px)); display: flex; flex-direction: column; gap: 14px; }
@@ -373,9 +379,9 @@ button.danger, .big-stop { font-weight: 600; }
 /* Ohne Kamera gehört die rechte Spalte den Bedienfeldern: breiter Inhalt, Fahrregler und Funktionen nebeneinander */
 .shell.nocam { grid-template-columns: minmax(0, 1400px); padding-right: 0; }
 @media (min-width: 1100px) {
-  .shell.nocam .controls:has(> .panel ~ .panel) { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 0 16px; align-items: start; }
-  .shell.nocam .controls:has(> .panel ~ .panel) > .subnav { grid-column: 1 / -1; }
-  .shell.nocam .controls:has(> .panel ~ .panel) > .panel { margin-top: 0; }
+  .shell.nocam .controls:not(.split *):has(> .panel ~ .panel) { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 0 16px; align-items: start; }
+  .shell.nocam .controls:not(.split *):has(> .panel ~ .panel) > .subnav { grid-column: 1 / -1; }
+  .shell.nocam .controls:not(.split *):has(> .panel ~ .panel) > .panel { margin-top: 0; }
 }
 
 /* iOS/iPadOS 26: Home-Screen-Web-Apps blenden unter der Statusleiste einen Liquid-Glass-Blur über den Seitenanfang.
@@ -406,6 +412,7 @@ dialog.report::backdrop { background: rgba(0, 0, 0, .55); }
 /* ---- Fahren + Stellwerk (#34): Lok schmal links, Stellwerk breit rechts; die Fahransicht stapelt sich in ihrer Spalte ---- */
 .split.wide { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(0, 1.7fr); gap: 16px; align-items: start; }
 .split.wide .split-drive, .split.wide .split-layout { min-width: 0; }
-.split.wide .drive { grid-template-columns: 1fr; }
-.split.wide .controls { display: block !important; }
-.split.wide .controls > .panel { margin-top: 6px; }
+.split .drive { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.split .throttle-heading { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.split .throttle-heading .head { min-width: 0; overflow-wrap: anywhere; }
+.split .loco-hero { flex: none; width: min(96px, 35%); height: 48px; margin: 0; object-fit: contain; }

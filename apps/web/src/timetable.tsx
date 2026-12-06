@@ -5,6 +5,7 @@ import { api, type StationState } from "./api";
 import { ifSure } from "./confirm";
 import { imageUrl } from "./loco-image";
 import { JourneyPanel } from "./journeys";
+import { UiIcon } from "./ui-icon";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 
@@ -272,9 +273,13 @@ export function TimetableOperate({ state, run, toAdmin }: { state: StationState;
           {!clock.running && <span className="pill">angehalten</span>}
         </div>
         <div className="row tight">
-          <button className={clock.running ? "danger" : "active"} onClick={() => void clockPost({ action: clock.running ? "stop" : "start" })}>{clock.running ? "Stopp" : "Start"}</button>
+          <button type="button" className={`labeled-icon ${clock.running ? "danger" : "active"}`} onClick={() => void clockPost({ action: clock.running ? "stop" : "start" })}>
+            <UiIcon name={clock.running ? "pause" : "play"} />{clock.running ? "Anhalten" : "Starten"}
+          </button>
+        </div>
+        <div className="row tight">
           <label>Faktor <input type="number" min={1} max={120} value={factor} onChange={(e) => setFactor(Number(e.target.value))} /></label>
-          <button disabled={!factorOk} onClick={() => void clockPost({ action: "set", time: hhmm, factor })}>Setzen</button>
+          <button type="button" disabled={!factorOk} onClick={() => void clockPost({ action: "set", time: hhmm, factor })}>Faktor setzen</button>
         </div>
         <div className="row tight">
           <label>Uhrzeit (HH:MM) <input value={time} placeholder="08:00" onChange={(e) => setTime(e.target.value)} /></label>

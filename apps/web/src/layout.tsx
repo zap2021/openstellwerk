@@ -8,6 +8,7 @@ import { api, type StationState } from "./api";
 import { AchievementBanner } from "./achievements";
 import { DepartureBoard, formatHMS, useModelTime } from "./timetable";
 import { sure } from "./confirm";
+import { UiIcon } from "./ui-icon";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 type Tool = "select" | "erase" | TileKind;
@@ -135,10 +136,11 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
     <div className="diagramwrap">
     {zoomable && (
       <div className="zoombar" role="group" aria-label="Zoom">
-        <button type="button" className={zoom === "fit" ? "active" : ""} onClick={() => setZoom(zoom === "fit" ? "auto" : "fit")}>Einpassen</button>
-        <button type="button" aria-label="Verkleinern" disabled={shown <= ZOOMS[0]! * 1.02} onClick={() => step(-1)}>−</button>
+        <button type="button" className={`icon-button${zoom === "fit" ? " active" : ""}`} aria-label="Gleisbild einpassen" title="Gleisbild einpassen"
+          aria-pressed={zoom === "fit"} onClick={() => setZoom(zoom === "fit" ? "auto" : "fit")}><UiIcon name="fit" /></button>
+        <button type="button" className="icon-button" aria-label="Verkleinern" title="Verkleinern" disabled={shown <= ZOOMS[0]! * 1.02} onClick={() => step(-1)}>−</button>
         <span>{Math.round(shown * 100)} %</span>
-        <button type="button" aria-label="Vergrößern" disabled={shown >= ZOOMS[ZOOMS.length - 1]! * 0.98} onClick={() => step(1)}>+</button>
+        <button type="button" className="icon-button" aria-label="Vergrößern" title="Vergrößern" disabled={shown >= ZOOMS[ZOOMS.length - 1]! * 0.98} onClick={() => step(1)}>+</button>
       </div>
     )}
     <div className="diagram">

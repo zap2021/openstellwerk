@@ -243,15 +243,24 @@ function TurnoutsTab({ state, run, toStellwerk }: { state: StationState; run: Ru
   return (
     <section>
       <ToStellwerkHint go={toStellwerk} />
-      <div className="row">
-        <label>Weichenadresse <input type="number" min={1} value={addr} onChange={(e) => setAddr(Number(e.target.value))} /></label>
-        <button onClick={() => run(post(`/api/turnout/${addr}`, { output: 0 }))}>Ausgang 1 (0)</button>
-        <button onClick={() => run(post(`/api/turnout/${addr}`, { output: 1 }))}>Ausgang 2 (1)</button>
-        <label>Format <ModeSelect value={addr >= 257 ? "dcc" : state.modes.turnout[addr]} onChange={(m) => run(put(`/api/turnout/${addr}/mode`, { mode: m }))} /></label>
-        <button onClick={() => run(api("GET", `/api/turnout/${addr}/mode`))}>Format lesen</button>
+      <div className="panel">
+        <h2>Weiche schalten</h2>
+        <div className="row tight">
+          <label>Weichenadresse <input type="number" min={1} value={addr} onChange={(e) => setAddr(Number(e.target.value))} /></label>
+          <span className="pill">Stand: {TURNOUT_POS[state.turnouts[addr] ?? ""] ?? "–"}</span>
+        </div>
+        <div className="row" role="group" aria-label="Ausgang schalten">
+          <button type="button" onClick={() => run(post(`/api/turnout/${addr}`, { output: 0 }))}>Ausgang 1 (0)</button>
+          <button type="button" onClick={() => run(post(`/api/turnout/${addr}`, { output: 1 }))}>Ausgang 2 (1)</button>
+        </div>
+        <p className="hint">Welcher Ausgang „gerade“ oder „abzweigend“ ist, hängt von der Verdrahtung ab.</p>
+        <h3>Decoderformat</h3>
+        <div className="row tight">
+          <label>Format <ModeSelect value={addr >= 257 ? "dcc" : state.modes.turnout[addr]} onChange={(m) => run(put(`/api/turnout/${addr}/mode`, { mode: m }))} /></label>
+          <button type="button" className="labeled-icon" onClick={() => run(api("GET", `/api/turnout/${addr}/mode`))}><UiIcon name="read" />Format lesen</button>
+        </div>
+        <p className="hint">Adressen ab 257 sind immer DCC.</p>
       </div>
-      <p>Letzter bekannter Stand: {TURNOUT_POS[state.turnouts[addr] ?? ""] ?? "–"}</p>
-      <p className="hint">Welcher Ausgang „gerade“ oder „abzweigend“ ist, hängt von der Verdrahtung ab – die Zentrale weiß das nicht. Adressen ab 257 sind immer DCC.</p>
     </section>
   );
 }

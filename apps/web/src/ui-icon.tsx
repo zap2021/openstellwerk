@@ -18,6 +18,14 @@ const paths = {
   program: "m8 6-6 6 6 6m8-12 6 6-6 6m-3-14-2 16",
   hardware: "M6 6h12v12H6Zm3 3h6v6H9ZM9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3",
   diagnostics: "M3 12h4l3-7 4 14 3-7h4",
+  add: "M12 5v14M5 12h14",
+  close: "m6 6 12 12M18 6 6 18",
+  backward: "M20 12H4m6-6-6 6 6 6",
+  forward: "M4 12h16m-6-6 6 6-6 6",
+  fit: "M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5M8 9h8v6H8Z",
+  play: "m8 5 12 7-12 7Z",
+  pause: "M9 5v14m6-14v14",
+  read: "M20 11a8 8 0 1 0-2 6m2-12v6h-6",
 } as const;
 
 export type IconName = keyof typeof paths;

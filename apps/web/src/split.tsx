@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { StationState } from "./api";
 import { DriveTab, useNarrow } from "./drive";
 import { LayoutTab } from "./layout";
+import { UiIcon } from "./ui-icon";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 type Side = "drive" | "layout";
@@ -16,14 +17,14 @@ export function SplitTab({ state, run, toAdmin, canScan }: { state: StationState
   const narrow = useNarrow("(max-width: 1099px)");
   const [side, setSide] = useState<Side>(read);
   const pick = (s: Side) => { setSide(s); try { localStorage.setItem(KEY, s); } catch { /* private mode */ } };
-  const drive = <DriveTab state={state} run={run} toAdmin={toAdmin} canScan={canScan} />;
+  const drive = <DriveTab state={state} run={run} toAdmin={toAdmin} canScan={canScan} compact />;
   const layout = <LayoutTab state={state} run={run} toAdmin={toAdmin} />;
   if (narrow) {
     return (
       <div className="split narrow">
-        <nav className="subnav" aria-label="Ansicht">
-          <button type="button" className={side === "drive" ? "active" : ""} aria-pressed={side === "drive"} onClick={() => pick("drive")}>Lok</button>
-          <button type="button" className={side === "layout" ? "active" : ""} aria-pressed={side === "layout"} onClick={() => pick("layout")}>Stellwerk</button>
+        <nav className="subnav split-nav" aria-label="Teilansicht">
+          <button type="button" className={side === "drive" ? "active" : ""} aria-pressed={side === "drive"} onClick={() => pick("drive")}><UiIcon name="drive" />Lok</button>
+          <button type="button" className={side === "layout" ? "active" : ""} aria-pressed={side === "layout"} onClick={() => pick("layout")}><UiIcon name="layout" />Stellwerk</button>
         </nav>
         {side === "drive" ? drive : layout}
       </div>

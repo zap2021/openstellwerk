@@ -6,6 +6,7 @@ import { api, type GarageLoco, type StationState } from "./api";
 import { Automations } from "./automations";
 import { sure } from "./confirm";
 import { LOCO_PRESETS, findPreset } from "./loco-presets";
+import { UiIcon } from "./ui-icon";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 const post = (url: string, body?: unknown) => api("POST", url, body);
@@ -132,13 +133,14 @@ export function LocoSearch({ state, run }: { state: StationState; run: Run }) {
   );
 }
 
-export function DriveTab({ state, run, toAdmin, canScan = true }: { state: StationState; run: Run; toAdmin?: (page: string) => void; canScan?: boolean }) {
+export function DriveTab({ state, run, toAdmin, canScan = true, compact = false }: { state: StationState; run: Run; toAdmin?: (page: string) => void; canScan?: boolean; compact?: boolean }) {
   const candidates = useCandidates(state);
   const [selected, setSelected] = useState<number>(remembered);
   const [manual, setManual] = useState("");
   /** What the right-hand side shows for the selected loco: the throttle with its functions, the loco's automations, or its settings. */
   const [view, setView] = useState<"drive" | "automation" | "settings">("drive");
   const autoScanned = useRef<string>();
+  const controlsRef = useRef<HTMLDivElement>(null);
 
   // Discover automatically once per connection: ask the station about the usual address range and for RailCom data.
   // Only for administrators: the search routes are admin-only, so for a "Benutzer" account the call would just show an error (#31).
@@ -161,77 +163,80 @@ export function DriveTab({ state, run, toAdmin, canScan = true }: { state: Stati
   const narrow = useNarrow();
   const select = (a: number) => {
     setSelected(a); remember(a);
-    if (narrow) setTimeout(() => document.querySelector(".controls")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    if (narrow || compact) requestAnimationFrame(() => controlsRef.current?.scrollIntoView({ block: "start" }));
   };
 
+  const locos = (
+    <aside className="panel locos">
+      <h2>Loks</h2>
+
+      <ul className="loco-list">
+        {candidates.length === 0 && (
+          <li className="empty">
+            Noch keine Lok erkannt.{" "}
+            {toAdmin ? <button type="button" className="linkish" onClick={() => toAdmin("locos")}>Loks suchen</button> : "Trage unten eine Adresse ein."}
+          </li>
+        )}
+        {candidates.map((c) => {
+          const st = status(c);
+          const live = state.locos.find((l) => l.address === c.address);
+          return (
+            <li key={c.address}>
+              <button className={`loco-item ${selected === c.address ? "active" : ""}`} aria-pressed={selected === c.address} onClick={() => select(c.address)}>
+                {c.imageVersion ? <img className="thumb" src={imageUrl(c.address, c.imageVersion)} alt="" loading="lazy" /> : null}
+                <span className="addr">{c.address}</span>
+                <span className="meta">
+                  <strong>{c.name || `Lok ${c.address}`}</strong>
+                  <small className={st.cls}>{st.text}</small>
+                </span>
+                {live && live.speed > 0 && <span className="speed">{live.forward ? "▶" : "◀"} {live.speed}</span>}
+              </button>
+              {c.saved && (
+                <button type="button" className="icon-button" aria-label={`Lok ${c.address} aus der Liste entfernen`} title="Aus der Liste entfernen"
+                  onClick={() => run(api("DELETE", `/api/garage/${c.address}`))}><UiIcon name="close" /></button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <form
+        className="row tight"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const a = Number(manual);
+          if (!Number.isInteger(a) || a < 1 || a > 9999) return;
+          void run(post("/api/garage", { address: a }).then(() => { select(a); setManual(""); }));
+        }}
+      >
+        <input type="number" min={1} max={9999} aria-label="Lokadresse" placeholder="Adresse" value={manual} onChange={(e) => setManual(e.target.value)} />
+        <button type="submit" className="icon-button" aria-label="Lok hinzufügen" title="Lok hinzufügen"><UiIcon name="add" /></button>
+      </form>
+    </aside>
+  );
+  const controls = selected ? (
+    <div className="controls" ref={controlsRef}>
+      <nav className="subnav loco-nav" aria-label="Ansicht der Lok">
+        <button className={view === "drive" ? "active" : ""} aria-current={view === "drive" ? "page" : undefined} onClick={() => setView("drive")}>Fahren</button>
+        <button className={view === "automation" ? "active" : ""} aria-current={view === "automation" ? "page" : undefined} onClick={() => setView("automation")}>Automatik</button>
+        <button className={view === "settings" ? "active" : ""} aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}>Einstellungen</button>
+      </nav>
+      {view === "drive" ? (
+        <>
+          <Throttle key={selected} addr={selected} state={state} run={run} garage={state.garage?.find((g) => g.address === selected)} />
+          <Functions key={`f${selected}`} addr={selected} state={state} run={run} garage={state.garage?.find((g) => g.address === selected)} />
+        </>
+      ) : view === "settings" ? (
+        <LocoSettings key={`s${selected}`} addr={selected} state={state} run={run} garage={state.garage?.find((g) => g.address === selected)} />
+      ) : (
+        <Automations key={`a${selected}`} addr={selected} names={{ ...DEFAULT_FN_NAMES, ...(state.garage?.find((g) => g.address === selected)?.functionNames ?? {}) }} run={run} />
+      )}
+    </div>
+  ) : (
+    <div className="panel"><p>Wähle eine Lok aus der Liste oder trage eine Adresse ein.</p></div>
+  );
   return (
     <section className="drive">
-      <aside className="panel locos">
-        <h2>Loks</h2>
-
-        <ul className="loco-list">
-          {candidates.length === 0 && (
-            <li className="empty">
-              Noch keine Lok erkannt.{" "}
-              {toAdmin ? <button type="button" className="linkish" onClick={() => toAdmin("locos")}>Loks suchen</button> : "Trage unten eine Adresse ein."}
-            </li>
-          )}
-          {candidates.map((c) => {
-            const st = status(c);
-            const live = state.locos.find((l) => l.address === c.address);
-            return (
-              <li key={c.address}>
-                <button className={`loco-item ${selected === c.address ? "active" : ""}`} onClick={() => select(c.address)}>
-                  {c.imageVersion ? <img className="thumb" src={imageUrl(c.address, c.imageVersion)} alt="" loading="lazy" /> : null}
-                  <span className="addr">{c.address}</span>
-                  <span className="meta">
-                    <strong>{c.name || `Lok ${c.address}`}</strong>
-                    <small className={st.cls}>{st.text}</small>
-                  </span>
-                  {live && live.speed > 0 && <span className="speed">{live.forward ? "▶" : "◀"} {live.speed}</span>}
-                </button>
-                {c.saved && (
-                  <button className="x" title="Aus der Liste entfernen" onClick={() => run(api("DELETE", `/api/garage/${c.address}`))}>×</button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-        <form
-          className="row tight"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const a = Number(manual);
-            if (!Number.isInteger(a) || a < 1 || a > 9999) return;
-            void run(post("/api/garage", { address: a }).then(() => { select(a); setManual(""); }));
-          }}
-        >
-          <input type="number" min={1} max={9999} placeholder="Adresse" value={manual} onChange={(e) => setManual(e.target.value)} />
-          <button type="submit">Hinzufügen</button>
-        </form>
-      </aside>
-
-      {selected ? (
-        <div className="controls">
-          <nav className="subnav" aria-label="Ansicht der Lok">
-            <button className={view === "drive" ? "active" : ""} onClick={() => setView("drive")}>Fahren</button>
-            <button className={view === "automation" ? "active" : ""} onClick={() => setView("automation")}>Automatik</button>
-            <button className={view === "settings" ? "active" : ""} onClick={() => setView("settings")}>Einstellungen</button>
-          </nav>
-          {view === "drive" ? (
-            <>
-              <Throttle key={selected} addr={selected} state={state} run={run} garage={state.garage?.find((g) => g.address === selected)} />
-              <Functions key={`f${selected}`} addr={selected} state={state} run={run} garage={state.garage?.find((g) => g.address === selected)} />
-            </>
-          ) : view === "settings" ? (
-            <LocoSettings key={`s${selected}`} addr={selected} state={state} run={run} garage={state.garage?.find((g) => g.address === selected)} />
-          ) : (
-            <Automations key={`a${selected}`} addr={selected} names={{ ...DEFAULT_FN_NAMES, ...(state.garage?.find((g) => g.address === selected)?.functionNames ?? {}) }} run={run} />
-          )}
-        </div>
-      ) : (
-        <div className="panel"><p>Wähle links eine Lok oder trage eine Adresse ein.</p></div>
-      )}
+      {compact && selected ? <>{controls}{locos}</> : <>{locos}{controls}</>}
     </section>
   );
 }
@@ -270,9 +275,11 @@ function Throttle({ addr, state, run, garage }: { addr: number; state: StationSt
 
   return (
     <div className="panel">
-      {garage?.imageVersion ? <img className="loco-hero" src={imageUrl(addr, garage.imageVersion)} alt={garage.name || `Lok ${addr}`} /> : null}
-      <div className="head">
-        <h2>{garage?.name || `Lok ${addr}`}{garage?.name ? <small>Lok {addr}</small> : null}</h2>
+      <div className="throttle-heading">
+        {garage?.imageVersion ? <img className="loco-hero" src={imageUrl(addr, garage.imageVersion)} alt="" /> : null}
+        <div className="head">
+          <h2>{garage?.name || `Lok ${addr}`}{garage?.name ? <small>Lok {addr}</small> : null}</h2>
+        </div>
       </div>
       <div className="speedo">
         <strong className="big">{speed}</strong>
@@ -280,6 +287,7 @@ function Throttle({ addr, state, run, garage }: { addr: number; state: StationSt
       </div>
       <input
         className="slider"
+        aria-label="Fahrstufe"
         style={{ "--p": speed / 126 } as React.CSSProperties}
         type="range"
         min={0}
@@ -290,17 +298,22 @@ function Throttle({ addr, state, run, garage }: { addr: number; state: StationSt
         onKeyUp={release}
         onBlur={release}
       />
-      <div className="row">
-        <button onClick={() => drive(speed - 10, forward)}>−10</button>
-        <button onClick={() => drive(speed - 1, forward)}>−1</button>
-        <button onClick={() => drive(speed + 1, forward)}>+1</button>
-        <button onClick={() => drive(speed + 10, forward)}>+10</button>
-        <span className="spacer" />
-        <button className={!forward ? "active" : ""} onClick={() => drive(speed, false)}>◀ rückwärts</button>
-        <button className={forward ? "active" : ""} onClick={() => drive(speed, true)}>vorwärts ▶</button>
+      <div className="row throttle-actions">
+        <div className="throttle-keys" role="group" aria-label="Fahrstufe ändern">
+          <button aria-label="Fahrstufe um 10 senken" onClick={() => drive(speed - 10, forward)}>−10</button>
+          <button aria-label="Fahrstufe um 1 senken" onClick={() => drive(speed - 1, forward)}>−1</button>
+          <button aria-label="Fahrstufe um 1 erhöhen" onClick={() => drive(speed + 1, forward)}>+1</button>
+          <button aria-label="Fahrstufe um 10 erhöhen" onClick={() => drive(speed + 10, forward)}>+10</button>
+        </div>
+        <div className="throttle-keys" role="group" aria-label="Fahrtrichtung">
+          <button className={`icon-button${!forward ? " active" : ""}`} aria-label="Rückwärts" aria-pressed={!forward} title="Rückwärts"
+            onClick={() => drive(speed, false)}><UiIcon name="backward" /></button>
+          <button className={`icon-button${forward ? " active" : ""}`} aria-label="Vorwärts" aria-pressed={forward} title="Vorwärts"
+            onClick={() => drive(speed, true)}><UiIcon name="forward" /></button>
+        </div>
       </div>
       <div className="row">
-        <button className="big-stop" onClick={() => drive(0, forward)}>Stopp</button>
+        <button className="big-stop" title="Lok anhalten (Fahrstufe 0)" onClick={() => drive(0, forward)}>Stopp</button>
         <button className="danger" onClick={() => run(post(`/api/loco/${addr}/estop`))} title="DCC-Not-Halt nur für diese Lok (Firmware ab 1.43)">Lok-Nothalt</button>
       </div>
     </div>
