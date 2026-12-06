@@ -9,6 +9,8 @@ export interface GarageLoco {
   sources: GarageSource[];
   /** user-defined function labels, F-number → text */
   functionNames: Record<number, string>;
+  /** chosen pictogram per function, F-number → symbol id ("none" = no pictogram); absent = suggestion from the name */
+  functionIcons?: Record<number, string>;
   lastSeen?: number;
   /** ms timestamp of the last uploaded picture (see loco-images.ts); only the version is kept here, never the picture */
   imageVersion?: number;
@@ -25,7 +27,7 @@ export class Garage {
       const raw = this.store.read();
       for (const l of Array.isArray(raw) ? raw : []) {
         if (Number.isInteger(l.address) && l.address >= 1 && l.address <= 9999) {
-          this.map.set(l.address, { address: l.address, name: l.name, sources: l.sources ?? [], functionNames: l.functionNames ?? {}, lastSeen: l.lastSeen, imageVersion: typeof l.imageVersion === "number" ? l.imageVersion : undefined });
+          this.map.set(l.address, { address: l.address, name: l.name, sources: l.sources ?? [], functionNames: l.functionNames ?? {}, functionIcons: cleanIcons(l.functionIcons), lastSeen: l.lastSeen, imageVersion: typeof l.imageVersion === "number" ? l.imageVersion : undefined });
         }
       }
     }
@@ -38,12 +40,13 @@ export class Garage {
   get(address: number) { return this.map.get(address); }
 
   /** Create or update an entry; `source` is added to the list of ways this loco has been found. */
-  upsert(address: number, patch: { name?: string; functionNames?: Record<number, string>; source?: GarageSource } = {}): GarageLoco {
+  upsert(address: number, patch: { name?: string; functionNames?: Record<number, string>; functionIcons?: Record<number, string>; source?: GarageSource } = {}): GarageLoco {
     const cur = this.map.get(address) ?? { address, sources: [], functionNames: {} };
     const next: GarageLoco = {
       ...cur,
       name: patch.name !== undefined ? patch.name.trim().slice(0, 40) || undefined : cur.name,
       functionNames: patch.functionNames ? cleanNames(patch.functionNames) : cur.functionNames,
+      functionIcons: patch.functionIcons ? cleanIcons(patch.functionIcons) : cur.functionIcons,
       sources: patch.source && !cur.sources.includes(patch.source) ? [...cur.sources, patch.source] : cur.sources,
       lastSeen: patch.source ? Date.now() : cur.lastSeen,
     };
@@ -85,6 +88,17 @@ function cleanNames(names: Record<number, string>) {
   return out;
 }
 
+/** Symbol-Kennungen sind kurze Bezeichner wie „horn“; welche es gibt, weiß die Oberfläche. Leer, wenn nichts Gültiges bleibt. */
+function cleanIcons(icons: unknown): Record<number, string> | undefined {
+  if (!icons || typeof icons !== "object") return undefined;
+  const out: Record<number, string> = {};
+  for (const [k, v] of Object.entries(icons)) {
+    const n = Number(k);
+    if (Number.isInteger(n) && n >= 0 && n <= 31 && typeof v === "string" && /^[a-z]{2,16}$/.test(v)) out[n] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 const SOURCES: GarageSource[] = ["scan", "prog", "manual", "railcom", "detector", "active"];
 
 /** Strict check of a loco list from a backup file; throws a readable German error and changes nothing. */
@@ -101,6 +115,6 @@ export function parseGarage(raw: unknown): GarageLoco[] {
     const sources = (Array.isArray(o.sources) ? o.sources : []).filter((x): x is GarageSource => SOURCES.includes(x as GarageSource));
     const name = typeof o.name === "string" ? o.name.trim().slice(0, 40) || undefined : undefined;
     const lastSeen = typeof o.lastSeen === "number" && Number.isFinite(o.lastSeen) ? o.lastSeen : undefined;
-    return { address, name, sources: [...new Set(sources)], functionNames: cleanNames((o.functionNames ?? {}) as Record<number, string>), lastSeen };
+    return { address, name, sources: [...new Set(sources)], functionNames: cleanNames((o.functionNames ?? {}) as Record<number, string>), functionIcons: cleanIcons(o.functionIcons), lastSeen };
   });
 }

@@ -416,3 +416,21 @@ dialog.report::backdrop { background: rgba(0, 0, 0, .55); }
 .split .throttle-heading { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .split .throttle-heading .head { min-width: 0; overflow-wrap: anywhere; }
 .split .loco-hero { flex: none; width: min(96px, 35%); height: 48px; margin: 0; object-fit: contain; }
+
+/* ---- Funktionssymbole (#37): Taste mit Symbol, Name beim Überfahren; Auswahl in den Lok-Einstellungen ---- */
+.fn.has-icon { position: relative; min-width: 0; min-height: 48px; }
+.fn.has-icon .fn-no { position: absolute; top: 3px; left: 6px; font-size: 10px; font-weight: 600; opacity: .6; line-height: 1; }
+.fn.has-icon .fn-icon { display: block; }
+.fn.has-icon[data-tip]:hover::after, .fn.has-icon[data-tip]:focus-visible::after {
+  content: attr(data-tip); position: absolute; z-index: 20; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  background: var(--surface-2); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 4px 8px; font-size: 12px; font-weight: 500; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.4);
+}
+.fn-edit .fn-pick { position: relative; flex: none; }
+.fn-pick > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: center; width: 32px; height: 30px; border: 1px solid var(--line); border-radius: var(--radius); }
+.fn-pick > summary::-webkit-details-marker { display: none; }
+.fn-pick-none { opacity: .5; }
+.fn-pick-list { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; width: 244px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; padding: 8px;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.fn-pick-list button { min-height: 34px; padding: 4px; font-size: 11px; display: flex; align-items: center; justify-content: center; }
+.fn-pick-list button:nth-child(-n+2) { grid-column: span 3; }

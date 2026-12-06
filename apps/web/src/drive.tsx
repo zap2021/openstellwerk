@@ -6,6 +6,7 @@ import { api, type GarageLoco, type StationState } from "./api";
 import { Automations } from "./automations";
 import { sure } from "./confirm";
 import { LOCO_PRESETS, findPreset } from "./loco-presets";
+import { FN_ICON_IDS, FnIcon, fnIconFor, fnIconLabel, type FnIconId } from "./fn-icons";
 import { UiIcon } from "./ui-icon";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
@@ -334,12 +335,18 @@ function LocoSettings({ addr, state, run, garage }: { addr: number; state: Stati
     void run(put(`/api/garage/${addr}`, { functionNames: { ...(garage?.functionNames ?? {}), [n]: text } }));
   };
 
+  const saveFnIcon = (n: number, id: string | undefined) => {
+    const next = { ...(garage?.functionIcons ?? {}) };
+    if (id) next[n] = id; else delete next[n];
+    void run(put(`/api/garage/${addr}`, { functionIcons: next }));
+  };
+
   const preset = findPreset(presetId);
   const applyPreset = () => {
     if (!preset) return;
     const has = Object.keys(garage?.functionNames ?? {}).length > 0;
     if (has && !sure(`Die vorhandenen Funktionsnamen von Lok ${addr} durch die Vorlage „${preset.article} ${preset.name}“ ersetzen?`)) return;
-    void run(put(`/api/garage/${addr}`, { functionNames: preset.functions, ...(garage?.name ? {} : { name: preset.name }) }));
+    void run(put(`/api/garage/${addr}`, { functionNames: preset.functions, functionIcons: {}, ...(garage?.name ? {} : { name: preset.name }) }));
   };
 
   return (
@@ -370,12 +377,13 @@ function LocoSettings({ addr, state, run, garage }: { addr: number; state: Stati
         <button disabled={!preset} onClick={applyPreset}>Übernehmen</button>
       </div>
       {preset?.note && <p className="hint">{preset.note}</p>}
-      <div className="fn-grid editing" key={JSON.stringify(garage?.functionNames ?? {})}>
+      <div className="fn-grid editing" key={JSON.stringify([garage?.functionNames ?? {}, garage?.functionIcons ?? {}])}>
         {Array.from({ length: maxFn + 1 }, (_, n) => n).map((n) => (
-          <label key={n} className="fn-edit">
+          <div key={n} className="fn-edit">
             <span>F{n}</span>
+            <FnIconPicker n={n} name={garage?.functionNames?.[n] ?? DEFAULT_FN_NAMES[n]} chosen={garage?.functionIcons?.[n]} onPick={(id) => saveFnIcon(n, id)} />
             <input defaultValue={garage?.functionNames?.[n] ?? (DEFAULT_FN_NAMES[n] ?? "")} placeholder="Name" maxLength={24} onBlur={(e) => saveFnName(n, e.target.value)} />
-          </label>
+          </div>
         ))}
       </div>
       <label className="check">
@@ -402,6 +410,43 @@ function LocoSettings({ addr, state, run, garage }: { addr: number; state: Stati
   );
 }
 
+/** Eine Funktionstaste: mit Symbol zeigt sie dieses und beim Überfahren den Namen, sonst Nummer und Name wie bisher. */
+function FnButton({ n, name, icon, active, onToggle }: { n: number; name?: string; icon?: FnIconId; active: boolean; onToggle: () => void }) {
+  const label = name ? `F${n} – ${name}` : `F${n}`;
+  if (!icon) {
+    return (
+      <button className={`fn ${active ? "active" : ""}`} title={label} aria-pressed={active} onClick={onToggle}>
+        <span className="fn-no">F{n}</span>
+        {name ? <span className="fn-name">{name}</span> : null}
+      </button>
+    );
+  }
+  return (
+    <button className={`fn has-icon ${active ? "active" : ""}`} data-tip={label} title={label} aria-label={label} aria-pressed={active} onClick={onToggle}>
+      <FnIcon id={icon} />
+      <span className="fn-no">F{n}</span>
+    </button>
+  );
+}
+
+/** Auswahl des Symbols einer Funktion: Vorschlag aus dem Namen, ein Symbol aus der Liste oder keines. */
+function FnIconPicker({ n, name, chosen, onPick }: { n: number; name?: string; chosen?: string; onPick: (id: string | undefined) => void }) {
+  const shown = fnIconFor(chosen, name);
+  const close = (e: { currentTarget: HTMLElement }) => { (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open"); };
+  return (
+    <details className="fn-pick">
+      <summary title={`Symbol für F${n} wählen`} aria-label={`Symbol für F${n} wählen`}>{shown ? <FnIcon id={shown} size={18} /> : <span className="fn-pick-none">–</span>}</summary>
+      <div className="fn-pick-list" role="listbox" aria-label={`Symbole für F${n}`}>
+        <button type="button" className={!chosen ? "active" : ""} title="Automatisch aus dem Namen" onClick={(e) => { onPick(undefined); close(e); }}>Auto</button>
+        <button type="button" className={chosen === "none" ? "active" : ""} title="Kein Symbol" onClick={(e) => { onPick("none"); close(e); }}>Kein</button>
+        {FN_ICON_IDS.map((id) => (
+          <button key={id} type="button" className={chosen === id ? "active" : ""} title={fnIconLabel(id)} aria-label={fnIconLabel(id)} onClick={(e) => { onPick(id); close(e); }}><FnIcon id={id} size={20} /></button>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 function Functions({ addr, state, run, garage }: { addr: number; state: StationState; run: Run; garage?: GarageLoco }) {
   const loco = state.locos.find((l) => l.address === addr);
   const [onlyNamed] = useState(onlyNamedStored);
@@ -415,15 +460,10 @@ function Functions({ addr, state, run, garage }: { addr: number; state: StationS
       <div className="head"><h2>Funktionen</h2></div>
       <div className="fn-grid">
         {all.filter((n) => !onlyNamed || names[n]).map((n) => (
-          <button
-            key={n}
-            className={`fn ${loco?.functions[n] ? "active" : ""}`}
-            title={names[n] ? `F${n} – ${names[n]}` : `F${n}`}
-            onClick={() => run(post(`/api/loco/${addr}/function/${n}`, { action: "toggle" }))}
-          >
-            <span className="fn-no">F{n}</span>
-            {names[n] ? <span className="fn-name">{names[n]}</span> : null}
-          </button>
+          <FnButton
+            key={n} n={n} name={names[n]} icon={fnIconFor(garage?.functionIcons?.[n], names[n])} active={!!loco?.functions[n]}
+            onToggle={() => run(post(`/api/loco/${addr}/function/${n}`, { action: "toggle" }))}
+          />
         ))}
       </div>
       {hiddenCount > 0 && <p className="hint">{hiddenCount} unbeschriftete Funktionen ausgeblendet – beschriften oder einblenden unter „Einstellungen“.</p>}

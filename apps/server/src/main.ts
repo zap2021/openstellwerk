@@ -344,10 +344,11 @@ app.delete("/api/garage/scan", async () => { station.stopScan(); return { ok: tr
 app.post("/api/garage/read-prog", async () => station.readProgrammedAddress());
 app.post<{ Body: { address: number; name?: string } }>("/api/garage", async (req) =>
   station.setGarageEntry(int(req.body?.address, 1, 9999, "address"), { name: req.body?.name === undefined ? undefined : String(req.body.name), source: "manual" }));
-app.put<{ Params: { addr: string }; Body: { name?: string; functionNames?: Record<number, string> } }>("/api/garage/:addr", async (req) =>
+app.put<{ Params: { addr: string }; Body: { name?: string; functionNames?: Record<number, string>; functionIcons?: Record<number, string> } }>("/api/garage/:addr", async (req) =>
   station.setGarageEntry(int(req.params.addr, 1, 9999, "address"), {
     name: req.body?.name === undefined ? undefined : String(req.body.name),
     functionNames: req.body?.functionNames && typeof req.body.functionNames === "object" ? req.body.functionNames : undefined,
+    functionIcons: req.body?.functionIcons && typeof req.body.functionIcons === "object" ? req.body.functionIcons : undefined,
   }));
 app.delete<{ Params: { addr: string } }>("/api/garage/:addr", async (req) => {
   const address = int(req.params.addr, 1, 9999, "address");

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Z21Simulator } from "@openstellwerk/simulator";
-import { Garage } from "./garage.js";
+import { Garage, parseGarage } from "./garage.js";
 import { Station } from "./station.js";
 
 const dir = mkdtempSync(path.join(tmpdir(), "garage-"));
@@ -63,4 +63,16 @@ it("keeps locos that were reported once, even after the signal goes quiet", asyn
   station.drive(2222, 0, true); // loco stops and becomes idle again
   await new Promise((r) => setTimeout(r, 200));
   expect(station.snapshot().garage.some((g) => g.address === 2222)).toBe(true);
+});
+
+it("speichert Funktionssymbole, verwirft Ungültiges und kann sie über die Datensicherung wiederherstellen", () => {
+  const g = new Garage();
+  const e = g.upsert(5, { functionIcons: { 0: "headlight", 3: "none", 40: "horn", 2: "Ba<d", 4: "" as string } });
+  expect(e.functionIcons).toEqual({ 0: "headlight", 3: "none" });
+  // eine Änderung der Namen lässt die Symbole stehen
+  expect(g.upsert(5, { functionNames: { 0: "Licht" } }).functionIcons).toEqual({ 0: "headlight", 3: "none" });
+  // leere Auswahl löscht alle
+  expect(g.upsert(5, { functionIcons: {} }).functionIcons).toBeUndefined();
+  const parsed = parseGarage([{ address: 7, functionNames: {}, functionIcons: { 1: "bell", 2: "x y" } }]);
+  expect(parsed[0].functionIcons).toEqual({ 1: "bell" });
 });

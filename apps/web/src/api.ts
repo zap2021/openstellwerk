@@ -92,6 +92,8 @@ export interface GarageLoco {
   name?: string;
   sources: ("scan" | "prog" | "manual" | "railcom" | "detector" | "active")[];
   functionNames: Record<number, string>;
+  /** chosen pictogram per function (symbol id or "none"); absent = suggestion from the name */
+  functionIcons?: Record<number, string>;
   lastSeen?: number;
   /** version of the loco's picture (ms timestamp); absent = no picture */
   imageVersion?: number;
