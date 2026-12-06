@@ -95,9 +95,9 @@ export function LocoNetTab({ state, lines, clear, run }: { state: StationState; 
   useEffect(() => { if (!paused && box.current) box.current.scrollTop = box.current.scrollHeight; }, [shown, paused]);
 
   const bytes = parseHex(hex);
-  const send = () => {
+  const send = async () => {
     if (!bytes) return;
-    if (!sure(`Diese Nachricht wird auf den LocoNet-Bus der Anlage geschrieben:\n\n${bytes.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n\nFortfahren?`)) return;
+    if (!await sure(`Diese Nachricht wird auf den LocoNet-Bus der Anlage geschrieben:\n\n${bytes.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n\nFortfahren?`)) return;
     run(api("POST", "/api/loconet/send", { bytes }));
   };
 

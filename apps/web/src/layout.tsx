@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   activePaths, blockOccupied, CENTER, EMPTY_LAYOUT, hasTrack, isSafeRoute, isSwitchable, needsSecondAddress, routeIsSet, signalAspects, stateCount, stateName,
   tileCommands, tileOccupied, tilePaths, tileState, validateLayout,
   type Block, type FeedbackRef, type Layout, type Route, type Tile, type TileKind,
 } from "@openstellwerk/protocol/layout";
-import { api, type StationState } from "./api";
+import { api, stationKey, type StationState } from "./api";
 import { AchievementBanner } from "./achievements";
 import { DepartureBoard, formatHMS, useModelTime } from "./timetable";
 import { sure } from "./confirm";
@@ -36,7 +36,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const point = (cx: number, cy: number, d: number): [number, number] => (d === CENTER ? [cx, cy] : [cx + (VEC[d]![0] * S) / 2, cy + (VEC[d]![1] * S) / 2]);
 
 /** One tile. `state` undefined = position unknown. `wanted` marks tiles that belong to the route being edited. */
-function TileView({ tile, state, occupied, selected, hint, wanted }: { tile: Tile; state?: number; occupied?: boolean; selected?: boolean; hint?: boolean; wanted?: boolean }) {
+function TileView({ tile, state, occupied, selected, hint, wanted, activate }: { tile: Tile; state?: number; occupied?: boolean; selected?: boolean; hint?: boolean; wanted?: boolean; activate?: () => void }) {
   const cx = tile.x * S + S / 2;
   const cy = tile.y * S + S / 2;
   const paths = tilePaths(tile);
@@ -60,8 +60,18 @@ function TileView({ tile, state, occupied, selected, hint, wanted }: { tile: Til
   const dir = VEC[tile.rot % 8]!;
   const len = Math.hypot(dir[0], dir[1]);
   const perp: [number, number] = [-dir[1] / len, dir[0] / len];
+  const name = tile.label ? `${KIND_LABEL[tile.kind]} ${tile.label}`
+    : `${KIND_LABEL[tile.kind]} ${tile.address ?? `(${tile.x + 1}, ${tile.y + 1})`}`;
   return (
-    <g className={`tile${wanted ? " wanted" : ""}`}>
+    <g className={`tile${wanted ? " wanted" : ""}`} role={activate ? "button" : undefined} tabIndex={activate ? 0 : undefined}
+      aria-label={activate ? `${name}, ${state === undefined ? "Stellung unbekannt" : stateName(tile, state)}${occupied ? ", belegt" : ""}` : undefined}
+      onClick={activate ? (event) => { event.stopPropagation(); activate(); } : undefined}
+      onKeyDown={activate ? (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        if (!event.repeat) activate();
+      } : undefined}>
+      {activate && <rect className="tile-focus" x={tile.x * S + 2} y={tile.y * S + 2} width={S - 4} height={S - 4} rx={3} />}
       {selected && <rect className="sel" x={tile.x * S + 1} y={tile.y * S + 1} width={S - 2} height={S - 2} rx={4} />}
       {order.map((i) => <path key={i} className={cls(i)} d={line(i)} />)}
       {tile.kind === "bufferStop" && <line className={`trk${occupied ? " occ" : ""}`} x1={cx - perp[0] * 8} y1={cy - perp[1] * 8} x2={cx + perp[0] * 8} y2={cy + perp[1] * 8} />}
@@ -93,7 +103,7 @@ function loadZoom(): Zoom {
   } catch { return "auto"; }
 }
 
-function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCell, zoomable = true }: {
+function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCell, keyboard, zoomable = true }: {
   layout: Layout; live: StationState; grid?: boolean; selected?: string; hint?: boolean;
   /** show the zoom buttons (off for the read-only second screen) */
   zoomable?: boolean;
@@ -101,7 +111,8 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
   marked?: Set<string>;
   /** when a route is being edited: show its wanted positions instead of the live ones */
   routeSteps?: Map<string, number>;
-  onCell: (x: number, y: number, tile?: Tile) => void;
+  onCell?: (x: number, y: number, tile?: Tile) => void;
+  keyboard?: boolean;
 }) {
   const ref = useRef<SVGSVGElement>(null);
   const natural = layout.cols * S;
@@ -130,7 +141,7 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
     const x = Math.floor(((e.clientX - r.left) / r.width) * layout.cols);
     const y = Math.floor(((e.clientY - r.top) / r.height) * layout.rows);
     if (x < 0 || y < 0 || x >= layout.cols || y >= layout.rows) return;
-    onCell(x, y, layout.tiles.find((t) => t.x === x && t.y === y));
+    onCell?.(x, y, layout.tiles.find((t) => t.x === x && t.y === y));
   };
   return (
     <div className="diagramwrap">
@@ -144,7 +155,9 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
       </div>
     )}
     <div className="diagram">
-      <svg ref={ref} width={layout.cols * S} height={layout.rows * S} style={{ "--natural": `${layout.cols * S}px`, ...zoomStyle } as React.CSSProperties} viewBox={`0 0 ${layout.cols * S} ${layout.rows * S}`} onClick={click}>
+      <svg ref={ref} width={layout.cols * S} height={layout.rows * S} style={{ "--natural": `${natural}px`, ...zoomStyle } as React.CSSProperties}
+        viewBox={`0 0 ${layout.cols * S} ${layout.rows * S}`} onClick={onCell ? click : undefined}
+        role={keyboard ? "group" : undefined} aria-label={keyboard ? "Schaltbare Weichen und Signale im Gleisbild" : undefined}>
         {grid && (
           <>
             <defs><pattern id="grid" width={S} height={S} patternUnits="userSpaceOnUse"><path className="gridline" d={`M${S} 0 L0 0 0 ${S}`} /></pattern></defs>
@@ -160,6 +173,7 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
             selected={selected === t.id}
             wanted={routeSteps?.has(t.id) || marked?.has(t.id)}
             hint={hint}
+            activate={keyboard && onCell && isSwitchable(t) ? () => onCell(t.x, t.y, t) : undefined}
           />
         ))}
       </svg>
@@ -169,19 +183,19 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
 }
 
 /** Signal box for everyday use: set routes, switch, look at the diagram. Editing lives in the administration. */
-export function LayoutTab({ state, run, toAdmin }: { state: StationState; run: Run; toAdmin?: (page: string) => void }) {
-  return <Operate layout={state.layout ?? EMPTY_LAYOUT} state={state} run={run} toAdmin={toAdmin} />;
+export function LayoutTab({ state, run, toAdmin, fresh }: { state: StationState; run: Run; toAdmin?: (page: string) => void; fresh: boolean }) {
+  return <Operate layout={state.layout ?? EMPTY_LAYOUT} state={state} run={run} toAdmin={toAdmin} fresh={fresh} />;
 }
 
 /** Administration page: edit the track diagram, its blocks and routes. `done` leaves the page. */
-export function LayoutEditorPage({ state, run, done }: { state: StationState; run: Run; done: () => void }) {
-  return <Editor saved={state.layout ?? EMPTY_LAYOUT} state={state} run={run} close={done} />;
+export function LayoutEditorPage({ state, run, done, fresh }: { state: StationState; run: Run; done: () => void; fresh: boolean }) {
+  return <Editor saved={state.layout ?? EMPTY_LAYOUT} state={state} run={run} close={done} fresh={fresh} />;
 }
 
 const STATUS: Record<string, string> = { setting: "wird gestellt …", set: "Fahrt frei", running: "befahren", fault: "Störung" };
 
 
-function Operate({ layout, state, run, toAdmin }: { layout: Layout; state: StationState; run: Run; toAdmin?: (page: string) => void }) {
+function Operate({ layout, state, run, toAdmin, fresh }: { layout: Layout; state: StationState; run: Run; toAdmin?: (page: string) => void; fresh: boolean }) {
   const running = state.routeRun?.running ? state.routeRun : undefined;
   const il = new Map((state.interlocking ?? []).map((r) => [r.routeId, r]));
   const click = (_x: number, _y: number, tile?: Tile) => {
@@ -206,7 +220,7 @@ function Operate({ layout, state, run, toAdmin }: { layout: Layout; state: Stati
                 {!s && <button onClick={() => run(api("POST", `/api/interlocking/${r.id}/request`))}>Fahrstraße einstellen</button>}
                 {s && s.status !== "running" && <button onClick={() => run(api("POST", `/api/interlocking/${r.id}/release`))}>Auflösen</button>}
                 {s && s.status === "running" && (
-                  <button className="danger" onClick={() => sure(`Notauflösung „${r.name}“? Das hebt die Verriegelung auf, obwohl ein Zug in der Fahrstraße ist.`) && run(api("POST", `/api/interlocking/${r.id}/release`, { force: true }))}>Notauflösung</button>
+                  <button className="danger" onClick={async () => await sure(`Notauflösung „${r.name}“? Das hebt die Verriegelung auf, obwohl ein Zug in der Fahrstraße ist.`) && run(api("POST", `/api/interlocking/${r.id}/release`, { force: true }))}>Notauflösung</button>
                 )}
                 {s?.status === "fault" && <button className="danger" onClick={() => run(api("POST", `/api/interlocking/${r.id}/release`, { force: true }))}>Störung quittieren</button>}
               </div>
@@ -235,9 +249,9 @@ function Operate({ layout, state, run, toAdmin }: { layout: Layout; state: Stati
             {toAdmin && <button className="active" onClick={() => toAdmin("layout")}>Gleisbild bearbeiten</button>}
           </div>
         )
-        : <Diagram layout={layout} live={state} onCell={click} />}
+        : <Diagram layout={layout} live={state} onCell={fresh ? click : undefined} keyboard={fresh} />}
       <p className="hint">
-        Klick auf eine Weiche oder ein Signal schaltet um; Felder in einer eingestellten Fahrstraße sind verriegelt.
+        Weichen und Signale lassen sich per Klick, Eingabe- oder Leertaste umschalten. Felder in einer eingestellten Fahrstraße sind verriegelt.
         Gelb = gestellter Weg, rot = belegt, gestrichelt = Lage noch nicht gemeldet.
       </p>
     </section>
@@ -245,7 +259,7 @@ function Operate({ layout, state, run, toAdmin }: { layout: Layout; state: Stati
 }
 
 /** Read-only view for a second screen: model clock and the live track diagram, no controls. */
-export function DisplayView({ state }: { state?: StationState }) {
+export function DisplayView({ state, fresh }: { state?: StationState; fresh: boolean }) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t); }, []);
   const z = state?.clock?.time;
@@ -264,10 +278,12 @@ export function DisplayView({ state }: { state?: StationState }) {
           {active.length === 0 ? <span className="muted">Keine Fahrstraße eingestellt</span> : active.map((r) => <span key={r.id} className={`chip ${il.get(r.id)!.status}`}>{r.name}, {STATUS[il.get(r.id)!.status]}</span>)}
         </div>
         {state?.demo && <span className="demo-badge">DEMO</span>}
-        <span className={`dot ${state?.connected ? "ok" : "bad"}`} title={state?.connected ? "mit Zentrale verbunden" : "keine Verbindung"} />
+        <span className={`dot ${fresh && state?.connected ? "ok" : "bad"}`} aria-hidden="true" />
+        {!fresh && <span className="stale-state" role="status">{state ? "Verbindung unterbrochen · letzter bekannter Stand" : "Warte auf Anlagendaten"}</span>}
+        {fresh && !state?.connected && <span className="stale-state" role="status">Zentrale getrennt</span>}
       </header>
       {layout && layout.tiles.length > 0
-        ? <Diagram layout={layout} live={state!} onCell={() => undefined} zoomable={false} />
+        ? <Diagram layout={layout} live={state!} zoomable={false} />
         : <p className="muted">Noch kein Gleisbild vorhanden.</p>}
       {state && tt && <DepartureBoard state={state} />}
     </div>
@@ -311,7 +327,15 @@ function Num({ label, value, set, min, max, optional }: { label: string; value?:
   );
 }
 
-function Editor({ saved, state, run, close }: { saved: Layout; state: StationState; run: Run; close: () => void }) {
+function Editor({ saved, state, run, close, fresh }: { saved: Layout; state: StationState; run: Run; close: () => void; fresh: boolean }) {
+  const commandSession = useRef<AbortController>();
+  const connection = stationKey(state);
+  useLayoutEffect(() => {
+    if (!fresh || !connection) return;
+    const active = new AbortController();
+    commandSession.current = active;
+    return () => { active.abort(); commandSession.current = undefined; };
+  }, [connection, fresh]);
   const [draft, setDraft] = useState<Layout>(() => structuredClone(saved));
   const [dirty, setDirty] = useState(false);
   const [tool, setTool] = useState<Tool>("select");
@@ -375,7 +399,7 @@ function Editor({ saved, state, run, close }: { saved: Layout; state: StationSta
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest("input, select, textarea") || !tile) return;
+      if (!fresh || document.querySelector("dialog[open]") || (e.target as HTMLElement).closest("input, select, textarea") || !tile) return;
       if (e.key === "r" || e.key === "R") { lastRot.current = (tile.rot + (e.shiftKey ? 7 : 1)) % 8; patch({ rot: lastRot.current }); }
       if (e.key === "Delete" || e.key === "Backspace") { removeTile(tile.id); setSelected(undefined); }
     };
@@ -396,10 +420,12 @@ function Editor({ saved, state, run, close }: { saved: Layout; state: StationSta
     a.click();
     URL.revokeObjectURL(a.href);
   };
-  const importFile = (f?: File) => f && (draft.tiles.length === 0 || sure("Das aktuelle Gleisbild im Editor wird durch die Datei ersetzt (gespeichert wird erst mit „Speichern“). Fortfahren?")) && run(f.text().then((t) => { setDraft(validateLayout(JSON.parse(t))); setDirty(true); setSelected(undefined); setRouteId(undefined); }));
+  const importFile = async (f?: File) => f && (draft.tiles.length === 0 || await sure("Das aktuelle Gleisbild im Editor wird durch die Datei ersetzt (gespeichert wird erst mit „Speichern“). Fortfahren?")) && run(f.text().then((t) => { setDraft(validateLayout(JSON.parse(t))); setDirty(true); setSelected(undefined); setRouteId(undefined); }));
   /** Send the commands of one position straight to the station, without saving the diagram first. */
   const test = (t: Tile, s: number) => run((async () => {
+    const session = commandSession.current;
     for (const c of tileCommands(t, s)) {
+      if (!session || session.signal.aborted) return;
       await api("POST", c.type === "turnout" ? `/api/turnout/${c.address}` : `/api/accessory/${c.address}`, c.type === "turnout" ? { output: c.output } : { value: c.value });
       await sleep(250);
     }
@@ -412,7 +438,7 @@ function Editor({ saved, state, run, close }: { saved: Layout; state: StationSta
       <div className="row">
         <h2 className="grow">Gleisbild bearbeiten{dirty ? " *" : ""}</h2>
         <button className="active" disabled={!dirty} onClick={save}>Speichern</button>
-        <button onClick={() => (!dirty || sure("Ungespeicherte Änderungen verwerfen?")) && close()}>{dirty ? "Verwerfen" : "Fertig"}</button>
+        <button onClick={async () => (!dirty || await sure("Ungespeicherte Änderungen verwerfen?")) && close()}>{dirty ? "Verwerfen" : "Fertig"}</button>
       </div>
 
       <div className="row palette">

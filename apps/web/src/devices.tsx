@@ -61,7 +61,7 @@ export function SignalsTab({ state, run, toStellwerk }: { state: StationState; r
       </div>
 
       <h2>Not-Halt für alle erweiterten Zubehördecoder</h2>
-      <button className="danger" onClick={() => sure("RCN-213 Not-Halt an alle erweiterten Zubehördecoder senden?") && run(post("/api/accessory-estop"))}>
+      <button className="danger" onClick={async () => await sure("RCN-213 Not-Halt an alle erweiterten Zubehördecoder senden?") && run(post("/api/accessory-estop"))}>
         Not-Halt Zubehör
       </button>
       <details>
@@ -74,9 +74,9 @@ export function SignalsTab({ state, run, toStellwerk }: { state: StationState; r
 
 /* ------------------------------------------------------------------ R-BUS */
 
-export function RmBusTab({ state, run }: { state: StationState; run: Run }) {
+export function RmBusTab({ state, run, fresh }: { state: StationState; run: Run; fresh: boolean }) {
   const { on, set } = useMonitor("rmbus", state, run);
-  useEffect(() => { post("/api/rmbus/poll").catch(() => {}); }, []);
+  useEffect(() => { if (fresh) void post("/api/rmbus/poll").catch(() => undefined); }, [fresh]);
   const [prog, setProg] = useState(1);
   const modules = new Map(state.rmbus.map((m) => [m.module, m.inputs]));
   return (
@@ -115,9 +115,9 @@ export function RmBusTab({ state, run }: { state: StationState; run: Run }) {
 
 const FC = { LocoNet: 0x01, XBus: 0x02, Dcc: 0x08, MrClock: 0x10, Halt: 0x40, Enabled: 0x80 };
 
-export function ClockTab({ state, run }: { state: StationState; run: Run }) {
+export function ClockTab({ state, run, fresh }: { state: StationState; run: Run; fresh: boolean }) {
   const { on, set } = useMonitor("clock", state, run);
-  useEffect(() => { post("/api/clock/poll").catch(() => {}); }, []);
+  useEffect(() => { if (fresh) void post("/api/clock/poll").catch(() => undefined); }, [fresh]);
   const t = state.clock?.time;
   const cfg = state.clock?.settings;
   const [form, setForm] = useState({ weekday: 0, hour: 12, minute: 0, rate: 1 });

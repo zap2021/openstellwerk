@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { UiIcon } from "./ui-icon";
 import { buildReport, dropOldUsageTrail } from "./feedback-report";
@@ -6,19 +6,24 @@ import { buildReport, dropOldUsageTrail } from "./feedback-report";
 interface FeedbackStatus { enabled: boolean; repo: string; baseUrl: string }
 
 /** Knopf „Problem melden“ in der Kopfzeile: öffnet den Dialog, in dem der Text vor dem Senden zu sehen ist. */
-export function ReportButton({ by }: { by?: string }) {
+export function ReportButton({ by, emergencyStop }: { by?: string; emergencyStop?: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   useEffect(dropOldUsageTrail, []);
+  const close = () => {
+    setOpen(false);
+    requestAnimationFrame(() => trigger.current?.focus());
+  };
   return (
     <>
-      <button type="button" className="icon-button" onClick={() => setOpen(true)} aria-label="Problem melden"
+      <button ref={trigger} type="button" className="icon-button" onClick={() => setOpen(true)} aria-label="Problem melden"
         title="Problem melden" aria-haspopup="dialog"><UiIcon name="report" /></button>
-      {open && <ReportDialog by={by} close={() => setOpen(false)} />}
+      {open && <ReportDialog by={by} close={close} emergencyStop={emergencyStop} />}
     </>
   );
 }
 
-export function ReportDialog({ by, close }: { by?: string; close: () => void }) {
+export function ReportDialog({ by, close, emergencyStop }: { by?: string; close: () => void; emergencyStop?: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [status, setStatus] = useState<FeedbackStatus>();
   const [kind, setKind] = useState<"bug" | "idea">("bug");
@@ -30,9 +35,12 @@ export function ReportDialog({ by, close }: { by?: string; close: () => void }) 
   const [done, setDone] = useState<{ number: number; url: string }>();
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const d = ref.current;
     if (d && !d.open) d.showModal();
+    return () => d?.close();
+  }, []);
+  useEffect(() => {
     api<FeedbackStatus>("GET", "/api/feedback").then(setStatus, () => setStatus({ enabled: false, repo: "", baseUrl: "" }));
   }, []);
 
@@ -49,8 +57,8 @@ export function ReportDialog({ by, close }: { by?: string; close: () => void }) 
 
   const titleOk = title.trim().length >= 5;
   return (
-    <dialog ref={ref} className="report" onClose={close} onCancel={close} aria-labelledby="report-h">
-      <form method="dialog" onSubmit={(e) => e.preventDefault()} className="report-form">
+    <dialog ref={ref} className="report" onCancel={(event) => { event.preventDefault(); close(); }} aria-labelledby="report-h">
+      <form onSubmit={(e) => e.preventDefault()} className="report-form dialog-content">
         <h2 id="report-h">Problem melden</h2>
         {done ? (
           <>
@@ -78,6 +86,7 @@ export function ReportDialog({ by, close }: { by?: string; close: () => void }) 
           </>
         )}
       </form>
+      {emergencyStop && <div className="dialog-safety">{emergencyStop}</div>}
     </dialog>
   );
 }

@@ -103,21 +103,23 @@ function StationTab({ state, run }: { state?: StationState; run: Run }) {
       {state?.connected && (
         <>
           <h2>Status</h2>
-          <table>
-            <tbody>
-              <tr><th>Typ</th><td>{state.hw?.hwName}</td><th>Firmware</th><td>{state.hw?.fwVersion}{state.firmwareVersion && state.firmwareVersion !== state.hw?.fwVersion ? ` (X-Bus: ${state.firmwareVersion})` : ""}</td></tr>
-              <tr><th>Seriennummer</th><td>{state.serial}</td><th>Temperatur</th><td>{s ? `${s.temperature} °C` : "–"}</td></tr>
-              {state.hw?.kind === "z21" && (
-                <>
-                  <tr><th>Gleisstrom</th><td>{s?.mainCurrent} mA</td><th>Progr.-Strom</th><td>{s?.progCurrent} mA</td></tr>
-                  <tr><th>Versorgung</th><td>{s && (s.supplyVoltage / 1000).toFixed(1)} V</td><th>Gleisspannung</th><td>{s && (s.vccVoltage / 1000).toFixed(1)} V</td></tr>
-                </>
-              )}
-              {code !== undefined && code !== "none" && (
-                <tr><th>z21 start</th><td colSpan={3}>{code === "startLocked" ? "Fahren und Schalten gesperrt (Aktivierungscode fehlt)" : code === "startUnlocked" ? "freigeschaltet" : `Code ${code}`}</td></tr>
-              )}
-            </tbody>
-          </table>
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="Status der Zentrale">
+            <table>
+              <tbody>
+                <tr><th>Typ</th><td>{state.hw?.hwName}</td><th>Firmware</th><td>{state.hw?.fwVersion}{state.firmwareVersion && state.firmwareVersion !== state.hw?.fwVersion ? ` (X-Bus: ${state.firmwareVersion})` : ""}</td></tr>
+                <tr><th>Seriennummer</th><td>{state.serial}</td><th>Temperatur</th><td>{s ? `${s.temperature} °C` : "–"}</td></tr>
+                {state.hw?.kind === "z21" && (
+                  <>
+                    <tr><th>Gleisstrom</th><td>{s?.mainCurrent} mA</td><th>Progr.-Strom</th><td>{s?.progCurrent} mA</td></tr>
+                    <tr><th>Versorgung</th><td>{s && (s.supplyVoltage / 1000).toFixed(1)} V</td><th>Gleisspannung</th><td>{s && (s.vccVoltage / 1000).toFixed(1)} V</td></tr>
+                  </>
+                )}
+                {code !== undefined && code !== "none" && (
+                  <tr><th>z21 start</th><td colSpan={3}>{code === "startLocked" ? "Fahren und Schalten gesperrt (Aktivierungscode fehlt)" : code === "startUnlocked" ? "freigeschaltet" : `Code ${code}`}</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
     </section>
@@ -231,7 +233,7 @@ function Monitor({ wire, clear }: { wire: { dir: string; hex: string; message?: 
   );
 }
 
-export function AdminView({ me, state, wire, loconet, clearWire, clearLoconet, cameras, reloadCameras, run, page, go }: {
+export function AdminView({ me, state, wire, loconet, clearWire, clearLoconet, cameras, reloadCameras, run, page, go, fresh }: {
   me?: SessionUser;
   state?: StationState;
   wire: { dir: string; hex: string; message?: { type: string }; ts: number }[];
@@ -243,6 +245,7 @@ export function AdminView({ me, state, wire, loconet, clearWire, clearLoconet, c
   run: Run;
   page?: string;
   go: (r: Route) => void;
+  fresh: boolean;
 }) {
   const allowed = adminPages(state);
   const current: AdminPage = allowed.includes(page as AdminPage) ? (page as AdminPage) : "station";
@@ -289,34 +292,36 @@ export function AdminView({ me, state, wire, loconet, clearWire, clearLoconet, c
         })}
       </nav>
       <main className="adminmain">
-        {!HAS_OWN_HEADING.includes(current) && <h2 className="pagetitle">{label}</h2>}
-        {current === "station" && <StationTab state={state} run={run} />}
-        {current === "cameras" && <CamerasTab cameras={cameras} reload={reloadCameras} run={run} />}
-        {current === "update" && <UpdatePage run={run} />}
-        {current === "history" && <HistoryPage run={run} />}
-        {current === "users" && <UsersPage me={me} run={run} />}
-        {current === "achievements" && <AchievementsPanel view={state?.achievements} run={run} />}
-        {current === "backup" && <BackupPanel run={run} />}
-        {current === "monitor" && <Monitor wire={wire} clear={clearWire} />}
-        {current === "layout" && state && <LayoutEditorPage state={state} run={run} done={() => go({ area: "admin", page: "station" })} />}
-        {current === "rules" && state && <LayoutRulesPage layout={state.layout} run={run} />}
-        {current === "calibration" && state && <CalibrationPage state={state} run={run} />}
-        {current === "trains" && state && <TrainsPage state={state} run={run} />}
-        {current === "locos" && state && <LocoSearch state={state} run={run} />}
-        {current === "timetable" && state && <TimetableAdmin state={state} run={run} />}
-        {connected && state && (
-          <>
-            {current === "network" && <NetworkTab state={state} run={run} />}
-            {current === "cv" && <CvTab run={run} decoderOnly={state.hw?.kind === "decoder"} />}
-            {current === "rmbus" && <RmBusTab state={state} run={run} />}
-            {current === "clock" && <ClockTab state={state} run={run} />}
-            {current === "boosters" && <BoostersTab state={state} run={run} />}
-            {current === "device" && <DeviceTab state={state} run={run} />}
-            {current === "railcom" && <RailComTab state={state} run={run} />}
-            {current === "loconet" && <LocoNetTab state={state} lines={loconet} clear={clearLoconet} run={run} />}
-            {current === "detectors" && <DetectorsTab state={state} run={run} />}
-          </>
-        )}
+        <fieldset className="command-surface" disabled={!fresh} aria-label="Verwaltungsfunktionen">
+          {!HAS_OWN_HEADING.includes(current) && <h2 className="pagetitle">{label}</h2>}
+          {current === "station" && <StationTab state={state} run={run} />}
+          {current === "cameras" && <CamerasTab cameras={cameras} reload={reloadCameras} run={run} />}
+          {current === "update" && <UpdatePage run={run} />}
+          {current === "history" && <HistoryPage run={run} />}
+          {current === "users" && <UsersPage me={me} run={run} />}
+          {current === "achievements" && <AchievementsPanel view={state?.achievements} run={run} />}
+          {current === "backup" && <BackupPanel run={run} />}
+          {current === "monitor" && <Monitor wire={wire} clear={clearWire} />}
+          {current === "layout" && state && <LayoutEditorPage state={state} run={run} fresh={fresh} done={() => go({ area: "admin", page: "station" })} />}
+          {current === "rules" && state && <LayoutRulesPage layout={state.layout} run={run} />}
+          {current === "calibration" && state && <CalibrationPage state={state} run={run} />}
+          {current === "trains" && state && <TrainsPage state={state} run={run} />}
+          {current === "locos" && state && <LocoSearch state={state} run={run} />}
+          {current === "timetable" && state && <TimetableAdmin state={state} run={run} />}
+          {connected && state && (
+            <>
+              {current === "network" && <NetworkTab state={state} run={run} />}
+              {current === "cv" && <CvTab run={run} decoderOnly={state.hw?.kind === "decoder"} />}
+              {current === "rmbus" && <RmBusTab state={state} run={run} fresh={fresh} />}
+              {current === "clock" && <ClockTab state={state} run={run} fresh={fresh} />}
+              {current === "boosters" && <BoostersTab state={state} run={run} />}
+              {current === "device" && <DeviceTab state={state} run={run} />}
+              {current === "railcom" && <RailComTab state={state} run={run} />}
+              {current === "loconet" && <LocoNetTab state={state} lines={loconet} clear={clearLoconet} run={run} />}
+              {current === "detectors" && <DetectorsTab state={state} run={run} />}
+            </>
+          )}
+        </fieldset>
       </main>
     </div>
   );

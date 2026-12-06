@@ -1,26 +1,26 @@
 import { useEffect, useRef, useState } from "react";
-import { api, useStation, type LocoNetLine, type SessionUser, type StationState } from "./api";
+import { api, stationKey, useStation, type LocoNetLine, type SessionUser, type StationState } from "./api";
 import { ProfilePage } from "./profile";
 import { AdminView } from "./admin";
 import { SignalsTab, ToStellwerkHint } from "./devices";
-import { DriveTab, ModeSelect } from "./drive";
+import { DriveTab, ModeSelect, useAutoLocoScan } from "./drive";
 import { SplitTab } from "./split";
 import { Login, useSession } from "./login";
 import { AchievementBanner } from "./achievements";
 import { DisplayView, LayoutTab } from "./layout";
 import { CameraSidebar, CameraToggle, useCameraColumn, useCameras } from "./camera";
 import { TimetableOperate } from "./timetable";
-import { useRoute, type Route } from "./route";
+import { useRoute, type OperatePage, type Route } from "./route";
 import { FullscreenButton, MacroBar, NightButton } from "./system";
 import { ReportButton } from "./feedback";
 import { UiIcon } from "./ui-icon";
+import { ActionDialog } from "./action-dialog";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 const post = (url: string, body?: unknown) => api("POST", url, body);
 const put = (url: string, body?: unknown) => api("PUT", url, body);
 
 /** Everyday operation. Everything else is in the administration (admin.tsx). */
-type OperatePage = "drive" | "layout" | "split" | "timetable" | "turnouts" | "signals";
 const OPERATE: [OperatePage, string, string?][] = [
   ["drive", "Fahren"],
   ["layout", "Stellwerk"],
@@ -41,10 +41,11 @@ function operatePages(state?: StationState): typeof OPERATE {
 }
 
 function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUser; refresh: () => void }) {
-  const { state, wire, loconet, online, clearWire, clearLoconet } = useStation();
+  const { state, wire, loconet, online, fresh, clearWire, clearLoconet } = useStation();
   const [route, go] = useRoute();
   const { cameras, reload: reloadCameras } = useCameras();
   const [error, setError] = useState<string>();
+  const [stopError, setStopError] = useState<string>();
   const [version, setVersion] = useState<string>();
   useEffect(() => { if (online) api<{ version: string }>("GET", "/api/version").then((v) => setVersion(v.version), () => {}); }, [online]);
   const run: Run = async (p) => { try { setError(undefined); await p; } catch (e) { setError((e as Error).message); } };
@@ -58,10 +59,10 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
   };
   const [reconnectFailed, setReconnectFailed] = useState<string>();
   useEffect(() => {
-    if (!state || triedReconnect.current) return;
+    if (!fresh || !state || triedReconnect.current) return;
     triedReconnect.current = true;
     if (!state.connected && !state.demo && state.lastHost) void reconnect(true);
-  }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state, fresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const connected = !!state?.connected;
   const kind = state?.hw?.kind;
@@ -70,9 +71,23 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
   const cam = useCameraColumn(camAvailable);
   const admin = route.area === "admin" && isAdmin;
   const profile = route.area === "profile" && !!user;
-  const connection = state?.demo ? "Demo" : connected ? "Verbunden" : online ? "Zentrale getrennt" : "Server offline";
-  const station = state?.demo ? "Simulierte Zentrale" : connected ? [state?.hw?.hwName ?? "Z21", state?.host].filter(Boolean).join(" · ") : undefined;
+  const page = route.area === "operate" ? route.page : undefined;
+  const lastOperate = useRef<OperatePage>();
+  useEffect(() => { if (route.area === "operate") lastOperate.current = route.page; }, [route]);
+  useAutoLocoScan(state, fresh, isAdmin, run);
+  const connection = !online ? "Server offline" : !fresh ? "Zustand wird geladen" : state?.demo ? "Demo" : connected ? "Verbunden" : "Zentrale getrennt";
+  const station = !fresh ? undefined : state?.demo ? "Simulierte Zentrale" : connected ? [state?.hw?.hwName ?? "Z21", state?.host].filter(Boolean).join(" · ") : undefined;
   const profileLabel = user ? `Profil und Erfolge · ${user.displayName}${isAdmin ? " (Admin)" : ""}` : "";
+  const canStop = !fresh || (connected && kind !== "decoder");
+  const emergencyStop = canStop ? (
+    <div className="emergency-stop">
+      {stopError && <p className="stop-error" role="alert">{stopError}</p>}
+      <button type="button" className="estop" onClick={() => {
+        setStopError(undefined);
+        void post("/api/estop").catch((reason: Error) => setStopError(`Nothalt konnte nicht gesendet werden: ${reason.message}`));
+      }}>Nothalt</button>
+    </div>
+  ) : undefined;
 
   return (
     <div className={`shell${admin ? " wide" : ""}${cam.shown ? "" : " nocam"}`}>
@@ -86,14 +101,14 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
                 {version && <small className="version" title="Installierte Version">v{version}</small>}
               </div>
               <span className="connection-status" role="status" title={station}>
-                <span className={`dot ${connected ? "ok" : online ? "warn" : "bad"}`} aria-hidden="true" />
+                <span className={`dot ${fresh && connected ? "ok" : online ? "warn" : "bad"}`} aria-hidden="true" />
                 <span>{connection}</span>
                 {station && !state?.demo && <span className="connection-detail">· {station}</span>}
               </span>
             </div>
             <div className="header-tools" role="group" aria-label="Werkzeuge und Konto">
               {!admin && !profile && camAvailable && <CameraToggle on={cam.on} toggle={cam.toggle} />}
-              <ReportButton by={user?.displayName} />
+              <ReportButton by={user?.displayName} emergencyStop={emergencyStop} />
               <NightButton />
               <FullscreenButton />
               {user && (
@@ -108,7 +123,7 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
           <div className="header-row header-controls">
             <nav className="areas" aria-label="Hauptbereiche">
               <button type="button" className={!admin && !profile ? "active" : ""} aria-current={!admin && !profile ? "page" : undefined}
-                onClick={() => go({ area: "operate" })}><UiIcon name="operate" />Bedienen</button>
+                onClick={() => go({ area: "operate", page: lastOperate.current })}><UiIcon name="operate" />Bedienen</button>
               {isAdmin && (
                 <button type="button" className={admin ? "active" : ""} aria-current={admin ? "page" : undefined}
                   onClick={() => go({ area: "admin" })}><UiIcon name="settings" />Verwaltung</button>
@@ -117,33 +132,39 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
             {isAdmin && state?.update?.available && (
               <button type="button" className="update-badge" onClick={() => go({ area: "admin", page: "update" })} title="Zur Update-Seite">Update v{state.update.latest}</button>
             )}
-            {connected && kind !== "decoder" && state && <PowerBar state={state} run={run} />}
+            {connected && kind !== "decoder" && state && <PowerBar state={state} fresh={fresh} run={run} />}
           </div>
         </header>
+        {!fresh && state && <p className="stale-state" role="status">
+          {online ? "Zustandsabgleich läuft. Die angezeigten Daten sind noch veraltet."
+            : "Verbindung unterbrochen. Die angezeigten Daten sind veraltet und Fahr- und Schaltbefehle gesperrt."}
+        </p>}
         {error && <div className="error" onClick={() => setError(undefined)}>{error}</div>}
         {profile && user ? (
-          <ProfilePage user={user} state={state} run={run} done={refresh} />
+          <fieldset className="command-surface" disabled={!fresh}><ProfilePage user={user} state={state} run={run} done={refresh} /></fieldset>
         ) : admin ? (
           <AdminView
             me={user} state={state} wire={wire} loconet={loconet as LocoNetLine[]} clearWire={clearWire} clearLoconet={clearLoconet}
-            cameras={cameras} reloadCameras={reloadCameras} run={run} page={route.area === "admin" ? route.page : undefined} go={go}
+            cameras={cameras} reloadCameras={reloadCameras} run={run} page={route.area === "admin" ? route.page : undefined} go={go} fresh={fresh}
           />
         ) : (
-          <Operate state={state} online={online} run={run} go={go} canAdmin={isAdmin} reconnect={{ busy: reconnecting, failed: reconnectFailed, retry: () => { setReconnectFailed(undefined); void reconnect(true); } }} />
+          <Operate state={state} online={online} fresh={fresh} page={page} run={run} go={go} canAdmin={isAdmin} reconnect={{ busy: reconnecting, failed: reconnectFailed, retry: () => { setReconnectFailed(undefined); void reconnect(true); } }} />
         )}
       </div>
       {!admin && !profile && cam.shown && <CameraSidebar cameras={cameras} demo={state?.demo} onConfigure={() => go({ area: "admin", page: "cameras" })} />}
+      {emergencyStop && <div className="estop-dock">{emergencyStop}</div>}
+      <ActionDialog available={fresh} connection={stationKey(state)} emergencyStop={emergencyStop} />
     </div>
   );
 }
 
 type Reconnect = { busy: boolean; failed?: string; retry: () => void };
 
-function Operate({ state, online, run, go, canAdmin, reconnect }: { state?: StationState; online: boolean; run: Run; go: (r: Route) => void; canAdmin: boolean; reconnect: Reconnect }) {
+function Operate({ state, online, fresh, page, run, go, canAdmin, reconnect }: { state?: StationState; online: boolean; fresh: boolean; page?: OperatePage; run: Run; go: (r: Route) => void; canAdmin: boolean; reconnect: Reconnect }) {
   const pages = operatePages(state);
-  const [tab, setTab] = useState<OperatePage>("drive");
-  const current: OperatePage | undefined = pages.some(([id]) => id === tab) ? tab : pages[0]?.[0];
-  if (!state || !current) return <NotReady state={state} online={online} run={run} go={go} reconnect={reconnect} canAdmin={canAdmin} />;
+  const current = pages.find(([id]) => id === page)?.[0] ?? pages[0]?.[0];
+  if (!state || !current) return <NotReady state={state} online={online && fresh} run={run} go={go} reconnect={reconnect} canAdmin={canAdmin} />;
+  const setTab = (next: OperatePage) => go({ area: "operate", page: next });
   /** Sprung in die Verwaltung; nur für Admins, sonst bleibt der Hinweis reiner Text. */
   const toAdmin = canAdmin ? (page: string) => go({ area: "admin", page }) : undefined;
   const toStellwerk = (state.layout?.tiles.length ?? 0) > 0 ? () => setTab("layout") : undefined;
@@ -155,14 +176,16 @@ function Operate({ state, online, run, go, canAdmin, reconnect }: { state?: Stat
             title={title} onClick={() => setTab(id)}><UiIcon name={id} />{label}</button>
         ))}
       </nav>
-      <MacroBar state={state} run={run} />
       <main>
-        {current === "drive" && <DriveTab state={state} run={run} toAdmin={toAdmin} canScan={canAdmin} />}
-        {current === "split" && <SplitTab state={state} run={run} toAdmin={toAdmin} canScan={canAdmin} />}
-        {current === "layout" && <LayoutTab state={state} run={run} toAdmin={toAdmin} />}
-        {current === "timetable" && <TimetableOperate state={state} run={run} toAdmin={toAdmin} />}
-        {current === "turnouts" && <TurnoutsTab state={state} run={run} toStellwerk={toStellwerk} />}
-        {current === "signals" && <SignalsTab state={state} run={run} toStellwerk={toStellwerk} />}
+        <fieldset className="command-surface" disabled={!fresh} aria-label="Anlagensteuerung">
+          <MacroBar state={state} run={run} />
+          {current === "drive" && <DriveTab state={state} run={run} toAdmin={toAdmin} fresh={fresh} />}
+          {current === "split" && <SplitTab state={state} run={run} toAdmin={toAdmin} fresh={fresh} />}
+          {current === "layout" && <LayoutTab state={state} run={run} toAdmin={toAdmin} fresh={fresh} />}
+          {current === "timetable" && <TimetableOperate state={state} run={run} toAdmin={toAdmin} />}
+          {current === "turnouts" && <TurnoutsTab state={state} run={run} toStellwerk={toStellwerk} />}
+          {current === "signals" && <SignalsTab state={state} run={run} toStellwerk={toStellwerk} />}
+        </fieldset>
       </main>
     </>
   );
@@ -208,8 +231,8 @@ function NotReady({ state, online, run, go, reconnect, canAdmin }: { state?: Sta
 
 /** Read-only second screen, opened as /#/anzeige. */
 function Display() {
-  const { state } = useStation();
-  return <DisplayView state={state} />;
+  const { state, fresh } = useStation();
+  return <DisplayView state={state} fresh={fresh} />;
 }
 
 /** Shows the login form when the server asks for a password, the application otherwise. */
@@ -224,13 +247,12 @@ export function App() {
 
 const POWER: Record<string, string> = { on: "Gleisspannung an", off: "Gleisspannung aus", shortCircuit: "Kurzschluss", programming: "Programmiergleis", emergencyStop: "Nothalt" };
 
-function PowerBar({ state, run }: { state: StationState; run: Run }) {
+function PowerBar({ state, fresh, run }: { state: StationState; fresh: boolean; run: Run }) {
   const on = state.power === "on";
   return (
     <div className="power">
-      <span className={`pill ${state.power}`}>{POWER[state.power ?? ""] ?? "Zustand unbekannt"}</span>
-      <button onClick={() => run(post("/api/power", { on: !on }))}>{on ? "Ausschalten" : "Einschalten"}</button>
-      <button className="estop" onClick={() => run(post("/api/estop"))}>Nothalt</button>
+      <span className={`pill ${fresh ? state.power ?? "" : "warn"}`}>{fresh ? POWER[state.power ?? ""] ?? "Zustand unbekannt" : "Gleisspannung unbekannt"}</span>
+      <button type="button" disabled={!fresh} onClick={() => run(post("/api/power", { on: !on }))}>{on ? "Ausschalten" : "Einschalten"}</button>
     </div>
   );
 }

@@ -31,8 +31,8 @@ export function NetworkTab({ state, run }: { state: StationState; run: Run }) {
   const problems = checkIpSettings(form);
   const changed = !!shown && (form.ip !== shown.ip || form.mask !== shown.mask || form.gateway !== shown.gateway);
   const startEdit = () => { if (shown) { setForm({ ...shown }); setConfirm(""); setResult(undefined); } };
-  const write = () => {
-    if (!sure(`Wirklich ändern?\n\nIP-Adresse: ${form.ip}\nSubnetz-Maske: ${form.mask}\nGateway: ${form.gateway}\n\nEine falsche Einstellung macht die Zentrale im Netz unerreichbar.`)) return;
+  const write = async () => {
+    if (!await sure(`Wirklich ändern?\n\nIP-Adresse: ${form.ip}\nSubnetz-Maske: ${form.mask}\nGateway: ${form.gateway}\n\nEine falsche Einstellung macht die Zentrale im Netz unerreichbar.`)) return;
     setBusy(true);
     void run(api<WriteResult>("POST", "/api/network", { ...form, confirm }).then(setResult)).finally(() => setBusy(false));
   };
@@ -40,12 +40,14 @@ export function NetworkTab({ state, run }: { state: StationState; run: Run }) {
   return (
     <section>
       <h2>Netzwerkeinstellungen der Zentrale</h2>
-      <table>
-        <tbody>
-          <tr><th>Verbunden über</th><td>{state.host}</td></tr>
-          <tr><th>Typ</th><td>{state.hw?.hwName}</td><th>Seriennummer</th><td>{state.serial}</td></tr>
-        </tbody>
-      </table>
+      <div className="table-scroll" tabIndex={0} role="region" aria-label="Netzwerkstatus">
+        <table>
+          <tbody>
+            <tr><th>Verbunden über</th><td>{state.host}</td></tr>
+            <tr><th>Typ</th><td>{state.hw?.hwName}</td><th>Seriennummer</th><td>{state.serial}</td></tr>
+          </tbody>
+        </table>
+      </div>
       <div className="row">
         <button disabled={busy} onClick={read}>{busy ? "Lese …" : "Einstellungen aus der Zentrale lesen"}</button>
       </div>

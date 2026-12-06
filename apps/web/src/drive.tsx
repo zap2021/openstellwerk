@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { imageUrl } from "./loco-image";
 import { LocoPicture } from "./loco-picture";
 import { kmh } from "./calibration";
-import { api, type GarageLoco, type StationState } from "./api";
+import { api, stationKey, type GarageLoco, type StationState } from "./api";
 import { Automations } from "./automations";
 import { sure } from "./confirm";
 import { LOCO_PRESETS, findPreset } from "./loco-presets";
@@ -110,7 +110,7 @@ export function LocoSearch({ state, run }: { state: StationState; run: Run }) {
           : <button onClick={() => run(post("/api/railcom/poll", { addr: 0 }).then(() => post("/api/garage/scan", range)))}>Belegte Adressen suchen</button>}
         <button
           title="Eine Lok auf das Programmiergleis stellen und ihre Adresse aus den CVs lesen"
-          onClick={() => sure("Lok auf dem Programmiergleis auslesen (CV29, CV1 bzw. CV17/18)? Das kann einige Sekunden dauern.") && run(post("/api/garage/read-prog"))}
+          onClick={async () => await sure("Lok auf dem Programmiergleis auslesen (CV29, CV1 bzw. CV17/18)? Das kann einige Sekunden dauern.") && run(post("/api/garage/read-prog"))}
         >Programmiergleis lesen</button>
       </div>
       {scan && (
@@ -134,24 +134,43 @@ export function LocoSearch({ state, run }: { state: StationState; run: Run }) {
   );
 }
 
-export function DriveTab({ state, run, toAdmin, canScan = true, compact = false }: { state: StationState; run: Run; toAdmin?: (page: string) => void; canScan?: boolean; compact?: boolean }) {
+/** Diese Suche gehört zur Verbindung, nicht zur Lebensdauer eines Fahrpults. */
+export function useAutoLocoScan(state: StationState | undefined, fresh: boolean, enabled: boolean, run: Run) {
+  const scanned = useRef<string>();
+  const current = useRef<string>();
+  const sessionKey = state?.hw?.kind === "z21" ? stationKey(state) : undefined;
+  const hasScan = state?.scan !== undefined;
+  useLayoutEffect(() => {
+    current.current = fresh && enabled ? sessionKey : undefined;
+    return () => { current.current = undefined; };
+  }, [fresh, enabled, sessionKey]);
+  useEffect(() => {
+    if (!fresh) return;
+    if (!sessionKey) { scanned.current = undefined; return; }
+    if (!enabled || scanned.current === sessionKey) return;
+    scanned.current = sessionKey;
+    // Die Zentrale hält auch das Ergebnis der letzten Suche bis zur nächsten Verbindung.
+    if (hasScan) return;
+    void run(post("/api/railcom/poll", { addr: 0 }).then(() => {
+      if (current.current === sessionKey) return post("/api/garage/scan", SCAN_DEFAULT);
+      if (scanned.current === sessionKey) scanned.current = undefined;
+    }).catch((error: Error & { status?: number }) => {
+      // Ein anderer Browser kann zwischen Zustandsmeldung und Anfrage eine Suche starten.
+      if (error.status !== 409) throw error;
+    }));
+    // Der Aufruf wird über den Verbindungszustand ausgelöst.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey, hasScan, enabled, fresh]);
+}
+
+export function DriveTab({ state, run, toAdmin, fresh, compact = false }: { state: StationState; run: Run; toAdmin?: (page: string) => void; fresh: boolean; compact?: boolean }) {
   const candidates = useCandidates(state);
   const [selected, setSelected] = useState<number>(remembered);
   const [manual, setManual] = useState("");
   /** What the right-hand side shows for the selected loco: the throttle with its functions, the loco's automations, or its settings. */
   const [view, setView] = useState<"drive" | "automation" | "settings">("drive");
-  const autoScanned = useRef<string>();
   const controlsRef = useRef<HTMLDivElement>(null);
-
-  // Discover automatically once per connection: ask the station about the usual address range and for RailCom data.
-  // Only for administrators: the search routes are admin-only, so for a "Benutzer" account the call would just show an error (#31).
-  const sessionKey = state.connected ? `${state.host}/${state.serial}` : undefined;
-  useEffect(() => {
-    if (!canScan || !sessionKey || state.hw?.kind !== "z21" || autoScanned.current === sessionKey) return;
-    autoScanned.current = sessionKey;
-    void run(post("/api/railcom/poll", { addr: 0 }).then(() => post("/api/garage/scan", SCAN_DEFAULT)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionKey, state.hw?.kind, canScan]);
+  const scan = state.scan;
 
   // Preselect something useful.
   useEffect(() => {
@@ -170,6 +189,10 @@ export function DriveTab({ state, run, toAdmin, canScan = true, compact = false 
   const locos = (
     <aside className="panel locos">
       <h2>Loks</h2>
+      {scan?.running && <div className="scan">
+        <span className="hint">Loks werden gesucht · Adresse {scan.current} von {scan.to}</span>
+        <progress aria-label="Fortschritt der Loksuche" max={scan.to - scan.from + 1} value={scan.current - scan.from} />
+      </div>}
 
       <ul className="loco-list">
         {candidates.length === 0 && (
@@ -223,7 +246,7 @@ export function DriveTab({ state, run, toAdmin, canScan = true, compact = false 
       </nav>
       {view === "drive" ? (
         <>
-          <Throttle key={selected} addr={selected} state={state} run={run} garage={state.garage?.find((g) => g.address === selected)} />
+          <Throttle key={selected} addr={selected} state={state} run={run} fresh={fresh} garage={state.garage?.find((g) => g.address === selected)} />
           <Functions key={`f${selected}`} addr={selected} state={state} run={run} garage={state.garage?.find((g) => g.address === selected)} />
         </>
       ) : view === "settings" ? (
@@ -255,7 +278,7 @@ export function useNarrow(query = "(max-width: 800px)"): boolean {
   return narrow;
 }
 
-function Throttle({ addr, state, run, garage }: { addr: number; state: StationState; run: Run; garage?: GarageLoco }) {
+function Throttle({ addr, state, run, garage, fresh }: { addr: number; state: StationState; run: Run; garage?: GarageLoco; fresh: boolean }) {
   const loco = state.locos.find((l) => l.address === addr);
   const [local, setLocal] = useState<number>();
   const last = useRef(0);
@@ -264,7 +287,8 @@ function Throttle({ addr, state, run, garage }: { addr: number; state: StationSt
   const cal = state.calibration?.tables[String(addr)];
 
   // Subscribe to the loco's state once so that sliders and function buttons show the truth.
-  useEffect(() => { if (!loco) void api("GET", `/api/loco/${addr}`).catch(() => undefined); }, [addr]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (fresh && !loco) void api("GET", `/api/loco/${addr}`).catch(() => undefined); }, [addr, fresh]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!fresh) setLocal(undefined); }, [fresh]);
 
   const drive = (sp: number, fw: boolean) => run(post(`/api/loco/${addr}/drive`, { speed: Math.max(0, Math.min(126, sp)), forward: fw }));
   const slide = (sp: number) => {
@@ -272,7 +296,11 @@ function Throttle({ addr, state, run, garage }: { addr: number; state: StationSt
     const now = Date.now();
     if (now - last.current > 100) { last.current = now; void drive(sp, forward); }
   };
-  const release = () => { if (local !== undefined) { void drive(local, forward); setLocal(undefined); } };
+  const release = (event: React.SyntheticEvent<HTMLInputElement>) => {
+    if (local === undefined) return;
+    if (!event.currentTarget.matches(":disabled")) void drive(local, forward);
+    setLocal(undefined);
+  };
 
   return (
     <div className="panel">
@@ -342,10 +370,10 @@ function LocoSettings({ addr, state, run, garage }: { addr: number; state: Stati
   };
 
   const preset = findPreset(presetId);
-  const applyPreset = () => {
+  const applyPreset = async () => {
     if (!preset) return;
     const has = Object.keys(garage?.functionNames ?? {}).length > 0;
-    if (has && !sure(`Die vorhandenen Funktionsnamen von Lok ${addr} durch die Vorlage „${preset.article} ${preset.name}“ ersetzen?`)) return;
+    if (has && !await sure(`Die vorhandenen Funktionsnamen von Lok ${addr} durch die Vorlage „${preset.article} ${preset.name}“ ersetzen?`)) return;
     void run(put(`/api/garage/${addr}`, { functionNames: preset.functions, functionIcons: {}, ...(garage?.name ? {} : { name: preset.name }) }));
   };
 
@@ -396,7 +424,7 @@ function LocoSettings({ addr, state, run, garage }: { addr: number; state: Stati
         <button onClick={() => run(api("GET", `/api/loco/${addr}/mode`))} title="Gespeichertes Format aus der Zentrale lesen">Format lesen</button>
         <button onClick={() => run(api("GET", `/api/loco/${addr}`))}>Lok abfragen</button>
         <button
-          onClick={() => sure(`Lok ${addr} aus der Zentrale entfernen? Das Senden auf dem Gleis stoppt, bis ein neuer Fahr- oder Funktionsbefehl kommt.`) && run(post(`/api/loco/${addr}/purge`))}
+          onClick={async () => await sure(`Lok ${addr} aus der Zentrale entfernen? Das Senden auf dem Gleis stoppt, bis ein neuer Fahr- oder Funktionsbefehl kommt.`) && run(post(`/api/loco/${addr}/purge`))}
         >Lok aus Zentrale entfernen</button>
       </div>
       <p className="hint">Das Ausgabeformat (DCC/Motorola) wird dauerhaft in der Zentrale gespeichert. Adressen ab 256 sind immer DCC.</p>
@@ -410,7 +438,7 @@ function LocoSettings({ addr, state, run, garage }: { addr: number; state: Stati
   );
 }
 
-/** Eine Funktionstaste: mit Symbol zeigt sie dieses und beim Überfahren den Namen, sonst Nummer und Name wie bisher. */
+/** Nummer und Name sind auch gemeinsam mit einem Symbol sichtbar. */
 function FnButton({ n, name, icon, active, onToggle }: { n: number; name?: string; icon?: FnIconId; active: boolean; onToggle: () => void }) {
   const label = name ? `F${n} – ${name}` : `F${n}`;
   if (!icon) {
@@ -422,9 +450,10 @@ function FnButton({ n, name, icon, active, onToggle }: { n: number; name?: strin
     );
   }
   return (
-    <button className={`fn has-icon ${active ? "active" : ""}`} data-tip={label} title={label} aria-label={label} aria-pressed={active} onClick={onToggle}>
-      <FnIcon id={icon} />
+    <button className={`fn has-icon ${active ? "active" : ""}`} title={label} aria-label={label} aria-pressed={active} onClick={onToggle}>
       <span className="fn-no">F{n}</span>
+      <FnIcon id={icon} />
+      {name && <span className="fn-name">{name}</span>}
     </button>
   );
 }

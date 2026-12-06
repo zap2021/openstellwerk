@@ -39,10 +39,10 @@ export function BackupPanel({ run }: { run: Run }) {
     })());
   };
 
-  const restore = () => {
+  const restore = async () => {
     if (!file) return;
     const names = chosen.map((p) => LABEL[p].split(" (")[0]).join(", ");
-    if (!sure(`Folgendes wird durch den Inhalt der Datei ersetzt: ${names}.\nDer bisherige Stand dieser Teile geht verloren.`)) return;
+    if (!await sure(`Folgendes wird durch den Inhalt der Datei ersetzt: ${names}.\nDer bisherige Stand dieser Teile geht verloren.`)) return;
     void run(
       api<{ restored: Partial<Record<Part, number>> }>("POST", "/api/backup/restore", { backup: file.backup, parts: chosen }).then((r) => {
         setDone(`Wiederhergestellt: ${Object.entries(r.restored).map(([k, n]) => `${LABEL[k as Part].split(" (")[0]} (${n})`).join(", ")}`);

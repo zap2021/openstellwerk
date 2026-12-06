@@ -17,4 +17,12 @@ describe("route", () => {
     expect(parseRoute("#/profil")).toEqual({ area: "profile" });
     expect(routeHash({ area: "profile" })).toBe("#/profil");
   });
+  it("keeps each operating register in its own URL and falls back for unknown pages", () => {
+    for (const page of ["drive", "layout", "split", "timetable", "turnouts", "signals"] as const) {
+      expect(parseRoute(`#/bedienen/${page}`)).toEqual({ area: "operate", page });
+      expect(routeHash({ area: "operate", page })).toBe(`#/bedienen/${page}`);
+    }
+    expect(parseRoute("#/bedienen/unbekannt")).toEqual({ area: "operate" });
+    expect(routeHash({ area: "operate" })).toBe("#/");
+  });
 });

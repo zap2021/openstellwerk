@@ -521,21 +521,24 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
     const publish = () => this.emit("state", this.snapshot());
     void (async () => {
       let misses = 0;
-      for (let addr = from; addr <= to && !this.scanAbort && this.client.connected; addr++) {
+      for (let addr = from; addr <= to && this.scanState === s && !this.scanAbort && this.client.connected; addr++) {
         s.current = addr;
         try {
           const info = await this.getLoco(addr, 600);
+          if (this.scanState !== s) return;
           misses = 0;
           if (info && isActiveLoco(info)) {
             s.found = [...s.found, addr];
             this.garage.upsert(addr, { source: "scan" });
           }
         } catch {
+          if (this.scanState !== s) return;
           if (++misses >= 5) { s.error = "Zentrale antwortet nicht"; break; }
         }
         if (addr % 5 === 0) publish();
         await new Promise((r) => setTimeout(r, 20));
       }
+      if (this.scanState !== s) return;
       this.scanState = { ...s, running: false };
       publish();
     })();

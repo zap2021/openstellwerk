@@ -79,6 +79,11 @@ export interface StationState {
   calibration?: { tables: Record<string, Calibration>; run?: MeasureView };
 }
 
+/** Identität im letzten Zustandsabzug. Ein Wechsel darf keine wartenden Aktionen übernehmen. */
+export function stationKey(state?: StationState) {
+  return state?.connected ? `${state.host}/${state.lastPort}/${state.serial}/${!!state.demo}` : undefined;
+}
+
 export interface Journey {
   id: string; trainId: string; targetBlockId: string; routeIds: string[]; leg: number;
   status: "waiting" | "set" | "done" | "failed" | "cancelled"; drive?: "forward" | "reverse"; reason?: string; since: number;
@@ -127,7 +132,7 @@ export async function api<T = unknown>(method: string, url: string, body?: unkno
   });
   const json = await res.json().catch(() => ({}));
   if (res.status === 401 && !url.startsWith("/api/login")) window.dispatchEvent(new Event("openstellwerk-unauthorized"));
-  if (!res.ok) throw new Error(json.message ?? res.statusText);
+  if (!res.ok) throw Object.assign(new Error(json.message ?? res.statusText), { status: res.status });
   return json as T;
 }
 
@@ -137,6 +142,7 @@ export function useStation() {
   const [wire, setWire] = useState<WireLine[]>([]);
   const [loconet, setLoconet] = useState<LocoNetLine[]>([]);
   const [online, setOnline] = useState(false);
+  const [fresh, setFresh] = useState(false);
 
   useEffect(() => {
     let ws: WebSocket | undefined;
@@ -144,23 +150,35 @@ export function useStation() {
     let closed = false;
     const open = () => {
       ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-      ws.onopen = () => setOnline(true);
+      ws.onopen = () => { if (!closed) setOnline(true); };
       ws.onmessage = (e) => {
+        if (closed) return;
         const m = JSON.parse(e.data);
-        if (m.kind === "state") setState(m.state);
+        if (m.kind === "state") {
+          setState(m.state);
+          setFresh(true);
+        }
         else if (m.kind === "loconet") setLoconet((l) => [...l.slice(-499), m.line]);
         else if (m.kind === "wire") setWire((w) => [...w.slice(-299), m.wire]);
       };
       ws.onclose = () => {
+        if (closed) return;
         setOnline(false);
-        if (!closed) timer = window.setTimeout(open, 1500);
+        setFresh(false);
+        timer = window.setTimeout(open, 1500);
       };
     };
+    const offline = () => {
+      setOnline(false);
+      setFresh(false);
+      ws?.close();
+    };
+    window.addEventListener("offline", offline);
     open();
-    return () => { closed = true; clearTimeout(timer); ws?.close(); };
+    return () => { closed = true; clearTimeout(timer); window.removeEventListener("offline", offline); ws?.close(); };
   }, []);
 
-  return { state, wire, loconet, online, clearWire: () => setWire([]), clearLoconet: () => setLoconet([]) };
+  return { state, wire, loconet, online, fresh, clearWire: () => setWire([]), clearLoconet: () => setLoconet([]) };
 }
 
 export interface Camera {

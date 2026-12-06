@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -33,6 +33,18 @@ it("scan finds locos that are in use and adds them to the garage", async () => {
 it("rejects oversized or reversed ranges", () => {
   expect(() => station.startScan(10, 5)).toThrow();
   expect(() => station.startScan(1, 900)).toThrow();
+});
+
+it("does not publish an old scan after connecting to a station again", async () => {
+  const query = vi.spyOn(station, "getLoco").mockRejectedValueOnce(new Error("Alte Verbindung"));
+  try {
+    station.startScan(40, 50);
+    await station.connect("127.0.0.1", 21556);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(station.snapshot().scan).toBeUndefined();
+  } finally {
+    query.mockRestore();
+  }
 });
 
 it("stores names and function labels, and persists them", async () => {
