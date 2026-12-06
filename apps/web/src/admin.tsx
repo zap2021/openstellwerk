@@ -247,28 +247,40 @@ export function AdminView({ me, state, wire, loconet, clearWire, clearLoconet, c
   const allowed = adminPages(state);
   const current: AdminPage = allowed.includes(page as AdminPage) ? (page as AdminPage) : "station";
   const connected = !!state?.connected;
-  const label = ADMIN_GROUPS.flatMap((g) => g.pages).find(([id]) => id === current)?.[1];
+  const groups = ADMIN_GROUPS.map((group) => ({
+    ...group,
+    pages: group.pages.filter(([id]) => allowed.includes(id)),
+  })).filter((group) => group.pages.length > 0);
+  const label = groups.flatMap((group) => group.pages).find(([id]) => id === current)?.[1];
   return (
     <div className="admin">
       <nav className="adminnav" aria-label="Verwaltung">
-        {ADMIN_GROUPS.map((g) => {
-          const pages = g.pages.filter(([id]) => allowed.includes(id));
-          if (pages.length === 0) return null;
-          const heading = <h3><UiIcon name={g.icon} />{g.title}</h3>;
+        <label className="admin-page-picker">
+          Verwaltungsseite
+          <select value={current} onChange={(event) => go({ area: "admin", page: event.target.value })}>
+            {groups.map(({ title, pages }) => (
+              <optgroup key={title} label={title}>
+                {pages.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+        {groups.map(({ title, icon, pages }) => {
+          const heading = <h3><UiIcon name={icon} />{title}</h3>;
           const buttons = pages.map(([id, text]) => (
             <button key={id} type="button" className={current === id ? "active" : ""} aria-current={current === id ? "page" : undefined}
               onClick={() => go({ area: "admin", page: id })}>{text}</button>
           ));
           return (
-            COLLAPSIBLE.includes(g.title)
+            COLLAPSIBLE.includes(title)
               ? (
-                <details key={g.title} className="group" open={pages.some(([id]) => id === current)}>
+                <details key={title} className="group" open={pages.some(([id]) => id === current)}>
                   <summary>{heading}</summary>
                   {buttons}
                 </details>
               )
               : (
-                <div key={g.title} className="group">
+                <div key={title} className="group">
                   {heading}
                   {buttons}
                 </div>
