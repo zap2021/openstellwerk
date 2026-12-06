@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
+import { UiIcon } from "./ui-icon";
 import { buildReport, dropOldUsageTrail } from "./feedback-report";
 
 interface FeedbackStatus { enabled: boolean; repo: string; baseUrl: string }
@@ -10,7 +11,8 @@ export function ReportButton({ by }: { by?: string }) {
   useEffect(dropOldUsageTrail, []);
   return (
     <>
-      <button className="report-btn" onClick={() => setOpen(true)} title="Einen Fehler oder Wunsch melden" aria-haspopup="dialog">Problem melden</button>
+      <button type="button" className="icon-button" onClick={() => setOpen(true)} aria-label="Problem melden"
+        title="Problem melden" aria-haspopup="dialog"><UiIcon name="report" /></button>
       {open && <ReportDialog by={by} close={() => setOpen(false)} />}
     </>
   );

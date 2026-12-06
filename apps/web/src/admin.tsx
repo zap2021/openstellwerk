@@ -16,6 +16,7 @@ import { TimetableAdmin } from "./timetable";
 import { LocoSearch } from "./drive";
 import { TrainsPage } from "./trains";
 import type { Route } from "./route";
+import { UiIcon, type IconName } from "./ui-icon";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 const post = (url: string, body?: unknown) => api("POST", url, body);
@@ -26,12 +27,12 @@ export type AdminPage =
   | "railcom" | "loconet" | "detectors" | "monitor";
 
 /** The administration area, grouped; the order here is the order in the navigation. */
-export const ADMIN_GROUPS: { title: string; pages: [AdminPage, string][] }[] = [
-  { title: "Verbindung", pages: [["station", "Zentrale und Demo"], ["network", "Netzwerk"], ["update", "Update"]] },
-  { title: "Anlage", pages: [["layout", "Gleisbild bearbeiten"], ["rules", "Regeln"], ["trains", "Züge"], ["locos", "Loks suchen"], ["timetable", "Fahrplan"], ["cameras", "Kameras einrichten"], ["users", "Benutzer"], ["achievements", "Erfolge"], ["backup", "Datensicherung"]] },
-  { title: "Programmieren", pages: [["cv", "CV-Programmierung"], ["calibration", "Einmessen"]] },
-  { title: "Hardware", pages: [["rmbus", "R-BUS"], ["clock", "Modellbahn-Uhr"], ["boosters", "Booster"], ["device", "Gerät"]] },
-  { title: "Diagnose", pages: [["history", "Verlauf"], ["railcom", "RailCom"], ["loconet", "LocoNet"], ["detectors", "Melder"], ["monitor", "Rohdaten"]] },
+export const ADMIN_GROUPS: { title: string; icon: IconName; pages: [AdminPage, string][] }[] = [
+  { title: "Verbindung", icon: "connection", pages: [["station", "Zentrale und Demo"], ["network", "Netzwerk"], ["update", "Update"]] },
+  { title: "Anlage", icon: "layout", pages: [["layout", "Gleisbild bearbeiten"], ["rules", "Regeln"], ["trains", "Züge"], ["locos", "Loks suchen"], ["timetable", "Fahrplan"], ["cameras", "Kameras einrichten"], ["users", "Benutzer"], ["achievements", "Erfolge"], ["backup", "Datensicherung"]] },
+  { title: "Programmieren", icon: "program", pages: [["cv", "CV-Programmierung"], ["calibration", "Einmessen"]] },
+  { title: "Hardware", icon: "hardware", pages: [["rmbus", "R-BUS"], ["clock", "Modellbahn-Uhr"], ["boosters", "Booster"], ["device", "Gerät"]] },
+  { title: "Diagnose", icon: "diagnostics", pages: [["history", "Verlauf"], ["railcom", "RailCom"], ["loconet", "LocoNet"], ["detectors", "Melder"], ["monitor", "Rohdaten"]] },
 ];
 
 /** Selten gebrauchte Gruppen: eingeklappt, solange keine ihrer Seiten offen ist. */
@@ -252,22 +253,24 @@ export function AdminView({ me, state, wire, loconet, clearWire, clearLoconet, c
       <nav className="adminnav" aria-label="Verwaltung">
         {ADMIN_GROUPS.map((g) => {
           const pages = g.pages.filter(([id]) => allowed.includes(id));
-          return pages.length === 0 ? null : (
+          if (pages.length === 0) return null;
+          const heading = <h3><UiIcon name={g.icon} />{g.title}</h3>;
+          const buttons = pages.map(([id, text]) => (
+            <button key={id} type="button" className={current === id ? "active" : ""} aria-current={current === id ? "page" : undefined}
+              onClick={() => go({ area: "admin", page: id })}>{text}</button>
+          ));
+          return (
             COLLAPSIBLE.includes(g.title)
               ? (
                 <details key={g.title} className="group" open={pages.some(([id]) => id === current)}>
-                  <summary><h3>{g.title}</h3></summary>
-                  {pages.map(([id, text]) => (
-                    <button key={id} className={current === id ? "active" : ""} onClick={() => go({ area: "admin", page: id })}>{text}</button>
-                  ))}
+                  <summary>{heading}</summary>
+                  {buttons}
                 </details>
               )
               : (
                 <div key={g.title} className="group">
-                  <h3>{g.title}</h3>
-                  {pages.map(([id, text]) => (
-                    <button key={id} className={current === id ? "active" : ""} onClick={() => go({ area: "admin", page: id })}>{text}</button>
-                  ))}
+                  {heading}
+                  {buttons}
                 </div>
               )
           );

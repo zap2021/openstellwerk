@@ -12,6 +12,7 @@ import { TimetableOperate } from "./timetable";
 import { useRoute, type Route } from "./route";
 import { FullscreenButton, MacroBar, NightButton } from "./system";
 import { ReportButton } from "./feedback";
+import { UiIcon } from "./ui-icon";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 const post = (url: string, body?: unknown) => api("POST", url, body);
@@ -19,10 +20,16 @@ const put = (url: string, body?: unknown) => api("PUT", url, body);
 
 /** Everyday operation. Everything else is in the administration (admin.tsx). */
 type OperatePage = "drive" | "layout" | "timetable" | "turnouts" | "signals";
-const OPERATE: [OperatePage, string][] = [["drive", "Fahren"], ["layout", "Stellwerk"], ["timetable", "Fahrplan"], ["turnouts", "Weichen (Adresse)"], ["signals", "Signale (Adresse)"]];
+const OPERATE: [OperatePage, string, string?][] = [
+  ["drive", "Fahren"],
+  ["layout", "Stellwerk"],
+  ["timetable", "Fahrplan"],
+  ["turnouts", "Weichen", "Weichen nach Adresse schalten"],
+  ["signals", "Signale", "Signale nach Adresse schalten"],
+];
 
 /** A Z21 offers everything; a zLink decoder only its signals, a booster nothing to operate. */
-function operatePages(state?: StationState): [OperatePage, string][] {
+function operatePages(state?: StationState): typeof OPERATE {
   if (!state?.connected) return [];
   const kind = state.hw?.kind;
   if (kind === "booster") return [];
@@ -60,31 +67,55 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
   const cam = useCameraColumn(camAvailable);
   const admin = route.area === "admin" && isAdmin;
   const profile = route.area === "profile" && !!user;
+  const connection = state?.demo ? "Demo" : connected ? "Verbunden" : online ? "Zentrale getrennt" : "Server offline";
+  const station = state?.demo ? "Simulierte Zentrale" : connected ? [state?.hw?.hwName ?? "Z21", state?.host].filter(Boolean).join(" · ") : undefined;
+  const profileLabel = user ? `Profil und Erfolge · ${user.displayName}${isAdmin ? " (Admin)" : ""}` : "";
 
   return (
     <div className={`shell${admin ? " wide" : ""}${cam.shown ? "" : " nocam"}`}>
       <AchievementBanner view={state?.achievements} />
       <div className="app">
-        <header>
-          <h1>OpenStellwerk</h1>
-          {version && <small className="version" title="Installierte Version">v{version}</small>}
-          {isAdmin && state?.update?.available && <button className="update-badge" onClick={() => go({ area: "admin", page: "update" })} title="Zur Update-Seite">Update v{state.update.latest}</button>}
-          <span className={`dot ${connected ? "ok" : online ? "warn" : "bad"}`} title={state?.demo ? "Simulierte Zentrale" : connected ? "Mit Zentrale verbunden" : online ? "Nicht mit Zentrale verbunden" : "Server offline"} />
-          {state?.demo && <span className="demo-badge" title="Simulierte Zentrale ohne Hardware">Demo</span>}
-          <span className="status">{state?.demo ? "Simulierte Zentrale" : connected ? `${state?.hw?.hwName ?? "Z21"}, ${state?.host}` : online ? "nicht mit Zentrale verbunden" : "Server offline"}</span>
-          <div className="areas" role="tablist" aria-label="Bereich">
-            <button role="tab" aria-selected={!admin && !profile} className={!admin && !profile ? "active" : ""} onClick={() => go({ area: "operate" })}>Bedienen</button>
-            {isAdmin && <button role="tab" aria-selected={admin} className={admin ? "active" : ""} onClick={() => go({ area: "admin" })}>Verwaltung</button>}
+        <header className="app-header">
+          <div className="header-row">
+            <div className="header-identity">
+              <div className="header-brand">
+                <h1>OpenStellwerk</h1>
+                {version && <small className="version" title="Installierte Version">v{version}</small>}
+              </div>
+              <span className="connection-status" role="status" title={station}>
+                <span className={`dot ${connected ? "ok" : online ? "warn" : "bad"}`} aria-hidden="true" />
+                <span>{connection}</span>
+                {station && !state?.demo && <span className="connection-detail">· {station}</span>}
+              </span>
+            </div>
+            <div className="header-tools" role="group" aria-label="Werkzeuge und Konto">
+              {!admin && !profile && camAvailable && <CameraToggle on={cam.on} toggle={cam.toggle} />}
+              <ReportButton by={user?.displayName} />
+              <NightButton />
+              <FullscreenButton />
+              {user && (
+                <button type="button" className={`icon-button${profile ? " active" : ""}`} onClick={() => go({ area: "profile" })}
+                  aria-current={profile ? "page" : undefined} aria-label={profileLabel} title={profileLabel}><UiIcon name="profile" /></button>
+              )}
+              {logout && (
+                <button type="button" className="icon-button" onClick={logout} aria-label="Abmelden" title="Abmelden"><UiIcon name="logout" /></button>
+              )}
+            </div>
           </div>
-          {connected && kind !== "decoder" && state && <PowerBar state={state} run={run} />}
-          {user && <button className={profile ? "active" : ""} onClick={() => go({ area: "profile" })} title="Profil und Erfolge">{user.displayName}{user.role === "admin" ? " (Admin)" : ""}</button>}
-          <div className="tools">
-            {!admin && !profile && camAvailable && <CameraToggle on={cam.on} toggle={cam.toggle} />}
-            <ReportButton by={user?.displayName} />
-            <NightButton />
-            <FullscreenButton />
+          <div className="header-row header-controls">
+            <nav className="areas" aria-label="Hauptbereiche">
+              <button type="button" className={!admin && !profile ? "active" : ""} aria-current={!admin && !profile ? "page" : undefined}
+                onClick={() => go({ area: "operate" })}><UiIcon name="operate" />Bedienen</button>
+              {isAdmin && (
+                <button type="button" className={admin ? "active" : ""} aria-current={admin ? "page" : undefined}
+                  onClick={() => go({ area: "admin" })}><UiIcon name="settings" />Verwaltung</button>
+              )}
+            </nav>
+            {isAdmin && state?.update?.available && (
+              <button type="button" className="update-badge" onClick={() => go({ area: "admin", page: "update" })} title="Zur Update-Seite">Update v{state.update.latest}</button>
+            )}
+            {connected && kind !== "decoder" && state && <PowerBar state={state} run={run} />}
           </div>
-          {logout && <button onClick={logout} title="Abmelden">Abmelden</button>}
         </header>
         {error && <div className="error" onClick={() => setError(undefined)}>{error}</div>}
         {profile && user ? (
@@ -115,8 +146,11 @@ function Operate({ state, online, run, go, canAdmin, reconnect }: { state?: Stat
   const toStellwerk = (state.layout?.tiles.length ?? 0) > 0 ? () => setTab("layout") : undefined;
   return (
     <>
-      <nav className="operatenav">
-        {pages.map(([id, label]) => <button key={id} className={current === id ? "active" : ""} onClick={() => setTab(id)}>{label}</button>)}
+      <nav className="operatenav" aria-label="Anlagenbedienung">
+        {pages.map(([id, label, title]) => (
+          <button key={id} type="button" className={current === id ? "active" : ""} aria-current={current === id ? "page" : undefined}
+            title={title} onClick={() => setTab(id)}><UiIcon name={id} />{label}</button>
+        ))}
       </nav>
       <MacroBar state={state} run={run} />
       <main>

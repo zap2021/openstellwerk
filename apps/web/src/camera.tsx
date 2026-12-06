@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Camera } from "./api";
 import { sure } from "./confirm";
+import { UiIcon } from "./ui-icon";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 
@@ -32,7 +33,10 @@ export function useCameraColumn(available: boolean): { on: boolean; shown: boole
 
 /** Schalter in der Kopfzeile: Kamera zu- oder abschalten. */
 export function CameraToggle({ on, toggle }: { on: boolean; toggle: () => void }) {
-  return <button className={on ? "active" : ""} aria-pressed={on} onClick={toggle} title={on ? "Kamera ausblenden" : "Kamera einblenden"}>Kamera</button>;
+  return (
+    <button type="button" className={`icon-button${on ? " active" : ""}`} onClick={toggle} aria-pressed={on}
+      aria-label="Kamera" title={on ? "Kamera ausblenden" : "Kamera einblenden"}><UiIcon name="camera" /></button>
+  );
 }
 
 /** Shows one camera. The server proxies the image so credentials never reach the browser. */

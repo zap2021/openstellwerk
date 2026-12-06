@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { saveTheme, storedTheme, type Theme } from "./theme";
 import { api, type StationState } from "./api";
 import { ifSure } from "./confirm";
+import { UiIcon } from "./ui-icon";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 
@@ -130,7 +131,12 @@ export function NightButton() {
   const [theme, setTheme] = useState<Theme>(storedTheme);
   const night = theme === "night";
   const toggle = () => { const next: Theme = night ? "day" : "night"; saveTheme(next); setTheme(next); };
-  return <button type="button" className={night ? "active" : ""} onClick={toggle} aria-pressed={night} title={night ? "Nachtschaltung ausschalten (helle Felder)" : "Nachtschaltung einschalten (dunkle Felder)"}>Nacht</button>;
+  return (
+    <button type="button" className={`icon-button${night ? " active" : ""}`} onClick={toggle} aria-pressed={night}
+      aria-label="Nachtschaltung" title={night ? "Nachtschaltung ausschalten (helle Felder)" : "Nachtschaltung einschalten (dunkle Felder)"}>
+      <UiIcon name="night" />
+    </button>
+  );
 }
 
 /** Vollbild ein/aus (für Tablets und den zweiten Bildschirm); nichts, wenn der Browser es nicht kann. */
@@ -143,5 +149,8 @@ export function FullscreenButton() {
   }, []);
   if (typeof document === "undefined" || !document.documentElement.requestFullscreen) return null;
   const toggle = () => { void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => undefined); };
-  return <button type="button" onClick={toggle} title={on ? "Vollbild beenden" : "Vollbild"} aria-pressed={on}>{on ? "⤡" : "⤢"}</button>;
+  return (
+    <button type="button" className="icon-button" onClick={toggle} aria-label="Vollbild"
+      title={on ? "Vollbild beenden" : "Vollbild"} aria-pressed={on}><UiIcon name={on ? "exitFullscreen" : "fullscreen"} /></button>
+  );
 }
