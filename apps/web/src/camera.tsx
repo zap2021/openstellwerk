@@ -17,15 +17,22 @@ export function useCameras() {
   return { cameras, loaded, reload };
 }
 
+const SHOW_KEY = "openstellwerk.showCam";
+
 /**
- * Bekommt die rechte Spalte die Kamera? Nur, wenn eine eingerichtet ist (oder die Demo ihr Beispiel zeigt);
- * sonst gehört der Platz den Bedienfeldern. Bis die Kameraliste geladen ist, gilt der Stand vom letzten Mal,
- * damit die Seite beim Laden nicht springt.
+ * Die Kamera ist optional (#36): Standard ist aus, die Spalte gehört den Bedienfeldern. Wer sie braucht, schaltet sie
+ * in der Kopfzeile zu; der Browser merkt sich das je Gerät. `available`: es gibt etwas zu zeigen (eine Kamera, das
+ * Demo-Beispiel) oder der Nutzer darf eine einrichten; nur dann erscheint der Schalter.
  */
-export function useCameraColumn(cameras: Camera[], loaded: boolean, demo?: boolean): boolean {
-  useEffect(() => { if (loaded) store.set("openstellwerk.hadCam", cameras.length > 0 ? "1" : "0"); }, [loaded, cameras.length]);
-  if (demo || cameras.length > 0) return true;
-  return loaded ? false : store.get("openstellwerk.hadCam") === "1";
+export function useCameraColumn(available: boolean): { on: boolean; shown: boolean; toggle: () => void } {
+  const [on, setOn] = useState(() => store.get(SHOW_KEY) === "1");
+  const toggle = useCallback(() => setOn((v) => { store.set(SHOW_KEY, v ? "0" : "1"); return !v; }), []);
+  return { on, shown: on && available, toggle };
+}
+
+/** Schalter in der Kopfzeile: Kamera zu- oder abschalten. */
+export function CameraToggle({ on, toggle }: { on: boolean; toggle: () => void }) {
+  return <button className={on ? "active" : ""} aria-pressed={on} onClick={toggle} title={on ? "Kamera ausblenden" : "Kamera einblenden"}>Kamera</button>;
 }
 
 /** Shows one camera. The server proxies the image so credentials never reach the browser. */
@@ -167,7 +174,7 @@ export function DemoCamera() {
   );
 }
 
-/** Camera sidebar: always visible next to every tab. */
+/** Camera sidebar: next to every tab while the camera is switched on in the header. */
 export function CameraSidebar({ cameras, onConfigure, demo }: { cameras: Camera[]; onConfigure: () => void; demo?: boolean }) {
   const [id, setId] = useState(store.get("openstellwerk.dockCam"));
   const cam = cameras.find((c) => c.id === id) ?? cameras[0];

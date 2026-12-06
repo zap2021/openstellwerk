@@ -231,6 +231,8 @@ Diese Teile sind vorgesehen, sobald Testhardware vorhanden ist.
 
 Unter **Bedienen → Fahren** lässt sich zu jeder Lok ein kleines Bild hinzufügen („Bild hinzufügen“ im Kopf des Fahrpults, auf dem Handy auch direkt mit der Kamera). Der Browser verkleinert das Foto auf höchstens 256 Pixel Kantenlänge und lädt es als JPEG hoch; der Server nimmt nur echte JPEG-Dateien bis 200 KB an. Das Bild erscheint in der Lokliste und im Fahrpult. Gespeichert wird es als Datei im Datenordner (`loco-images/<adresse>.jpg`); im Zustand, den der Server an die Browser schickt, steht nur eine Versionsnummer. Wird eine Lok aus der Liste entfernt, verschwindet auch ihr Bild.
 
+**Kamera zuschalten.** Die Kamera steht nicht mehr standardmäßig neben den Bedienfeldern. In der Kopfzeile von „Bedienen“ blendet der Schalter „Kamera“ sie ein und aus; die Einstellung merkt sich der Browser je Gerät, Standard ist aus. Der Schalter erscheint, wenn eine Kamera eingerichtet ist oder die Demo läuft, für Administratoren immer (Einrichtung unter Verwaltung → Kameras).
+
 ## Automatik je Lok
 
 Unter **Bedienen → Fahren** hat jede Lok drei Untermenüs: **Fahren** (Fahrpult und Funktionen), **Automatik** und **Einstellungen** (Name, Bild, Beschriftung der Funktionen, Format in der Zentrale, Binärzustand, Lok aus der Zentrale entfernen). Ein Automatismus besteht aus **Auslöser → Bedingungen → Aktionen** (nach dem Muster von Home Assistant):

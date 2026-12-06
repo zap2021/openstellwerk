@@ -7,7 +7,7 @@ import { DriveTab, ModeSelect } from "./drive";
 import { Login, useSession } from "./login";
 import { AchievementBanner } from "./achievements";
 import { DisplayView, LayoutTab } from "./layout";
-import { CameraSidebar, useCameraColumn, useCameras } from "./camera";
+import { CameraSidebar, CameraToggle, useCameraColumn, useCameras } from "./camera";
 import { TimetableOperate } from "./timetable";
 import { useRoute, type Route } from "./route";
 import { FullscreenButton, MacroBar, NightButton } from "./system";
@@ -33,8 +33,7 @@ function operatePages(state?: StationState): [OperatePage, string][] {
 function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUser; refresh: () => void }) {
   const { state, wire, loconet, online, clearWire, clearLoconet } = useStation();
   const [route, go] = useRoute();
-  const { cameras, loaded: camerasLoaded, reload: reloadCameras } = useCameras();
-  const camColumn = useCameraColumn(cameras, camerasLoaded, state?.demo);
+  const { cameras, reload: reloadCameras } = useCameras();
   const [error, setError] = useState<string>();
   const [version, setVersion] = useState<string>();
   useEffect(() => { if (online) api<{ version: string }>("GET", "/api/version").then((v) => setVersion(v.version), () => {}); }, [online]);
@@ -57,11 +56,13 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
   const connected = !!state?.connected;
   const kind = state?.hw?.kind;
   const isAdmin = !user || user.role === "admin"; // without accounts (shared password) everybody administers
+  const camAvailable = state?.demo === true || cameras.length > 0 || isAdmin;
+  const cam = useCameraColumn(camAvailable);
   const admin = route.area === "admin" && isAdmin;
   const profile = route.area === "profile" && !!user;
 
   return (
-    <div className={`shell${admin ? " wide" : ""}${camColumn ? "" : " nocam"}`}>
+    <div className={`shell${admin ? " wide" : ""}${cam.shown ? "" : " nocam"}`}>
       <AchievementBanner view={state?.achievements} />
       <div className="app">
         <header>
@@ -78,6 +79,7 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
           {connected && kind !== "decoder" && state && <PowerBar state={state} run={run} />}
           {user && <button className={profile ? "active" : ""} onClick={() => go({ area: "profile" })} title="Profil und Erfolge">{user.displayName}{user.role === "admin" ? " (Admin)" : ""}</button>}
           <div className="tools">
+            {!admin && !profile && camAvailable && <CameraToggle on={cam.on} toggle={cam.toggle} />}
             <ReportButton by={user?.displayName} />
             <NightButton />
             <FullscreenButton />
@@ -96,7 +98,7 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
           <Operate state={state} online={online} run={run} go={go} canAdmin={isAdmin} reconnect={{ busy: reconnecting, failed: reconnectFailed, retry: () => { setReconnectFailed(undefined); void reconnect(true); } }} />
         )}
       </div>
-      {!admin && !profile && camColumn && <CameraSidebar cameras={cameras} demo={state?.demo} onConfigure={() => go({ area: "admin", page: "cameras" })} />}
+      {!admin && !profile && cam.shown && <CameraSidebar cameras={cameras} demo={state?.demo} onConfigure={() => go({ area: "admin", page: "cameras" })} />}
     </div>
   );
 }
