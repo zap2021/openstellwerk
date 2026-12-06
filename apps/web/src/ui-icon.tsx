@@ -1,6 +1,7 @@
 const paths = {
   drive: "M5 6a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3ZM5 11h14M9 15h.01M15 15h.01M8 19l-2 2m10-2 2 2",
   layout: "M3 6h18M3 18h18M6 6l12 12M6 4v4m12 8v4",
+  split: "M3 5h18v14H3ZM9 5v14M13 9h5m-5 4h5",
   timetable: "M4 5h16v16H4ZM8 3v4m8-4v4M4 10h16M8 14h2m4 0h2m-8 3h2",
   turnouts: "M3 12h18M8 12l8-6h5M5 9v6m13-3v3",
   signals: "M8 3h8v13H8ZM12 16v5m-4 0h8M12 7h.01M12 12h.01",

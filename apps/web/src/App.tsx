@@ -4,6 +4,7 @@ import { ProfilePage } from "./profile";
 import { AdminView } from "./admin";
 import { SignalsTab, ToStellwerkHint } from "./devices";
 import { DriveTab, ModeSelect } from "./drive";
+import { SplitTab } from "./split";
 import { Login, useSession } from "./login";
 import { AchievementBanner } from "./achievements";
 import { DisplayView, LayoutTab } from "./layout";
@@ -19,10 +20,11 @@ const post = (url: string, body?: unknown) => api("POST", url, body);
 const put = (url: string, body?: unknown) => api("PUT", url, body);
 
 /** Everyday operation. Everything else is in the administration (admin.tsx). */
-type OperatePage = "drive" | "layout" | "timetable" | "turnouts" | "signals";
+type OperatePage = "drive" | "layout" | "split" | "timetable" | "turnouts" | "signals";
 const OPERATE: [OperatePage, string, string?][] = [
   ["drive", "Fahren"],
   ["layout", "Stellwerk"],
+  ["split", "Fahren + Stellwerk", "Lok und Stellwerk nebeneinander bzw. zum Umschalten"],
   ["timetable", "Fahrplan"],
   ["turnouts", "Weichen", "Weichen nach Adresse schalten"],
   ["signals", "Signale", "Signale nach Adresse schalten"],
@@ -34,7 +36,8 @@ function operatePages(state?: StationState): typeof OPERATE {
   const kind = state.hw?.kind;
   if (kind === "booster") return [];
   if (kind === "decoder") return OPERATE.filter(([id]) => id === "signals");
-  return OPERATE;
+  // Die Doppelansicht braucht ein Gleisbild
+  return (state.layout?.tiles.length ?? 0) > 0 ? OPERATE : OPERATE.filter(([id]) => id !== "split");
 }
 
 function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUser; refresh: () => void }) {
@@ -155,6 +158,7 @@ function Operate({ state, online, run, go, canAdmin, reconnect }: { state?: Stat
       <MacroBar state={state} run={run} />
       <main>
         {current === "drive" && <DriveTab state={state} run={run} toAdmin={toAdmin} canScan={canAdmin} />}
+        {current === "split" && <SplitTab state={state} run={run} toAdmin={toAdmin} canScan={canAdmin} />}
         {current === "layout" && <LayoutTab state={state} run={run} toAdmin={toAdmin} />}
         {current === "timetable" && <TimetableOperate state={state} run={run} toAdmin={toAdmin} />}
         {current === "turnouts" && <TurnoutsTab state={state} run={run} toStellwerk={toStellwerk} />}

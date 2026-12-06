@@ -402,3 +402,10 @@ dialog.report::backdrop { background: rgba(0, 0, 0, .55); }
 .report-form legend { padding: 0 6px; font-size: 13px; color: var(--muted); }
 .report-form .hint.warn { color: var(--warn); }
 .report-form a { color: var(--accent); }
+
+/* ---- Fahren + Stellwerk (#34): Lok schmal links, Stellwerk breit rechts; die Fahransicht stapelt sich in ihrer Spalte ---- */
+.split.wide { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(0, 1.7fr); gap: 16px; align-items: start; }
+.split.wide .split-drive, .split.wide .split-layout { min-width: 0; }
+.split.wide .drive { grid-template-columns: 1fr; }
+.split.wide .controls { display: block !important; }
+.split.wide .controls > .panel { margin-top: 6px; }

@@ -237,7 +237,7 @@ export function DriveTab({ state, run, toAdmin, canScan = true }: { state: Stati
 }
 
 /** Schmaler Bildschirm (Handy, kleines Tablet hochkant)? */
-function useNarrow(query = "(max-width: 800px)"): boolean {
+export function useNarrow(query = "(max-width: 800px)"): boolean {
   const [narrow, setNarrow] = useState(() => (typeof window !== "undefined" && window.matchMedia?.(query).matches) || false);
   useEffect(() => {
     const mq = window.matchMedia?.(query);
