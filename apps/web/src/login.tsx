@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type SessionUser } from "./api";
+import { LogoMark } from "./logo";
 
 interface Session { required: boolean; authenticated: boolean; users?: boolean; user?: SessionUser }
 
@@ -37,7 +38,10 @@ export function Login({ onDone, usersMode }: { onDone: () => void; usersMode?: b
   };
   return (
     <form className="login" onSubmit={submit}>
-      <h1>OpenStellwerk</h1>
+      <div className="login-logo">
+        <LogoMark />
+        <h1><span className="logo-short" aria-hidden="true">OpSt</span><span className="logo-name">OpenStellwerk</span></h1>
+      </div>
       {version && <small className="version" title="Installierte Version">v{version}</small>}
       {usersMode && <label>Benutzername
         <input value={name} onChange={(e) => setName(e.target.value)} autoFocus autoComplete="username" />

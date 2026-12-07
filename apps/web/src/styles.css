@@ -455,4 +455,22 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
   background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
 .fn-pick-list button { min-height: 34px; padding: 4px; font-size: 11px; display: flex; align-items: center; justify-content: center; }
 .fn-pick-list button:nth-child(-n+2) { grid-column: span 3; }
-.login .version { color: var(--muted); font-size: 12px; margin-top: -8px; }
+.login .version { color: var(--muted); font-size: 12px; text-align: center; }
+
+/* ---- Logo (Signalbirne) ---- */
+:root { --logo-lit: #f2b90f; --logo-leaf: #5cc088; }
+:root[data-theme="day"] { --logo-lit: #dba000; --logo-leaf: #2f7d4f; }
+.logo-mark { --logo-glass: var(--bg); flex: none; width: auto; height: 36px; color: var(--fg); }
+.logo-body { fill: var(--logo-glass); stroke: currentColor; stroke-width: 5; stroke-linejoin: round; }
+.logo-glow { fill: var(--logo-lit); opacity: .25; }
+.logo-ring { fill: none; stroke: currentColor; stroke-width: 2.5; }
+.logo-lamp { fill: var(--logo-lit); }
+.logo-handle { fill: none; stroke: currentColor; stroke-width: 4; stroke-linecap: round; }
+.logo-ink { fill: currentColor; }
+.logo-seam { fill: none; stroke: var(--logo-glass); stroke-width: 1.5; }
+.logo-leaf { fill: var(--logo-leaf); }
+.login-logo { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.login-logo .logo-mark { --logo-glass: var(--field); height: 96px; }
+.login-logo h1 { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.logo-short { font: 700 72px/1 var(--narrow); }
+.logo-name { font: 500 12px/1 var(--text); letter-spacing: .2em; text-transform: uppercase; }

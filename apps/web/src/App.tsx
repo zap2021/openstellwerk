@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { LogoMark } from "./logo";
 import { api, stationKey, useStation, type LocoNetLine, type SessionUser, type StationState } from "./api";
 import { ProfilePage } from "./profile";
 import { AdminView } from "./admin";
@@ -97,6 +98,7 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
           <div className="header-row">
             <div className="header-identity">
               <div className="header-brand">
+                <LogoMark />
                 <h1>OpenStellwerk</h1>
                 {version && <small className="version" title="Installierte Version">v{version}</small>}
               </div>
