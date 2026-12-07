@@ -54,7 +54,7 @@ Auf dem Pi (die Versionsnummer durch die neueste aus der [Release-Liste](https:/
 
 ```bash
 cd ~
-curl -fsSL -o openstellwerk.tar.gz https://github.com/zap2021/openstellwerk/archive/refs/tags/v0.8.2.tar.gz
+curl -fsSL -o openstellwerk.tar.gz https://github.com/zap2021/openstellwerk/archive/refs/tags/v0.9.0.tar.gz
 mkdir openstellwerk
 tar -xzf openstellwerk.tar.gz -C openstellwerk --strip-components=1
 cd openstellwerk
