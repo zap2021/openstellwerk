@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenStellwerk – Modellbahnsteuerung im Browser</title>
 <meta name="description" content="Freie Modellbahnsteuerung im Browser für Zentralen mit Z21-LAN-Protokoll: Fahren, Stellwerk mit gesicherten Fahrstraßen, Fahrplan und Verwaltung.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231b2320'/%3E%3Cpath d='M4 22h24M4 14h10l6 8' stroke='%23dba000' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E %3Crect width='64' height='64' rx='14' fill='%231b2320'/%3E %3Cg transform='translate(7 3) scale(0.5)'%3E %3Cpath d='M50 22C60 22 66 30 66 40C66 48 72 52 77 60C82 68 81 80 76 90C70 101 60 106 50 106C40 106 30 101 24 90C19 80 18 68 23 60C28 52 34 48 34 40C34 30 40 22 50 22Z' fill='%231b2320' stroke='%23e5ebe6' stroke-width='5' stroke-linejoin='round'/%3E %3Ccircle cx='50' cy='78' r='25' fill='%23f2b90f' opacity='.25'/%3E%3Ccircle cx='50' cy='78' r='21' fill='none' stroke='%23e5ebe6' stroke-width='2.5'/%3E%3Ccircle cx='50' cy='78' r='13' fill='%23f2b90f'/%3E %3Cpath d='M38 22C38 4 62 4 62 22' fill='none' stroke='%23e5ebe6' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M35 24Q35 14 50 14Q65 14 65 24Z' fill='%23e5ebe6'/%3E%3Cpath d='M42 21.5H58' stroke='%231b2320' stroke-width='1.5' fill='none'/%3E %3Crect x='32' y='24' width='36' height='7' rx='2.5' fill='%23e5ebe6'/%3E%3Crect x='37' y='103' width='26' height='7' rx='2.5' fill='%23e5ebe6'/%3E%3Cpath d='M58 11C62 2 73 2 76 5C74 14 64 17 58 11Z' fill='%235cc088'/%3E %3C/g%3E %3C/svg%3E">
 <link rel="stylesheet" href="fonts.css">
 <style>
 /* Layout: Stelltisch. Heller Pultgrund, schwarze Gleislinie, Abfahrtstafel und Gleisbild laufen live im selben Takt. */
@@ -56,6 +56,8 @@ p { margin: 0; }
 
 /* ---------- Kopf ---------- */
 .top { display: flex; align-items: baseline; gap: 16px; padding-block: 22px; }
+.top .brand { display: flex; align-items: center; gap: 10px; align-self: center; }
+.top .brand .mark { flex: none; }
 .top .name { font: 700 28px/1 var(--display); letter-spacing: .03em; text-transform: uppercase; }
 .top nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 16px; }
 .top nav a { text-decoration: none; color: var(--muted); }
@@ -188,7 +190,12 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
 <body>
 
 <header class="wrap top">
-  <div class="name">OpenStellwerk</div>
+  <div class="brand"><svg class="mark" viewBox="0 0 100 112" width="36" height="40" aria-hidden="true">
+    <path d="M50 22C60 22 66 30 66 40C66 48 72 52 77 60C82 68 81 80 76 90C70 101 60 106 50 106C40 106 30 101 24 90C19 80 18 68 23 60C28 52 34 48 34 40C34 30 40 22 50 22Z" style="fill:var(--bg);stroke:var(--ink);stroke-width:5;stroke-linejoin:round"/>
+    <circle cx="50" cy="78" r="25" style="fill:var(--lit);opacity:.25"/><circle cx="50" cy="78" r="21" style="fill:none;stroke:var(--ink);stroke-width:2.5"/><circle cx="50" cy="78" r="13" style="fill:var(--lit)"/>
+    <path d="M38 22C38 4 62 4 62 22" style="fill:none;stroke:var(--ink);stroke-width:4;stroke-linecap:round"/><path d="M35 24Q35 14 50 14Q65 14 65 24Z" style="fill:var(--ink)"/><path d="M42 21.5H58" style="stroke:var(--bg);stroke-width:1.5;fill:none"/>
+    <rect x="32" y="24" width="36" height="7" rx="2.5" style="fill:var(--ink)"/><rect x="37" y="103" width="26" height="7" rx="2.5" style="fill:var(--ink)"/><path d="M58 11C62 2 73 2 76 5C74 14 64 17 58 11Z" style="fill:var(--free)"/>
+  </svg><div class="name">OpenStellwerk</div></div>
   <nav aria-label="Abschnitte">
     <a href="#funktionen">Was es kann</a>
     <a href="#film">Im Film</a>
@@ -202,7 +209,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
 <main>
   <div class="wrap hero">
     <div>
-      <p class="label">Für Anlagen mit Roco/Fleischmann Z21 · Version 0.7.1</p>
+      <p class="label">Für Anlagen mit Roco/Fleischmann Z21 · Version 0.8.2</p>
       <h1>Deine Anlage. <em>Auf Tablet und Handy.</em></h1>
       <p class="lead">Mit OpenStellwerk fährst du deine Loks, stellst Weichen und Signale und lässt Züge nach Fahrplan abfahren. Alles in einem Fenster, auf jedem Gerät, das einen Browser hat.</p>
       <p class="lead">Kostenlos und quelloffen (MIT-Lizenz). Ausprobieren kannst du es auch ohne Anlage im Vorführmodus.</p>
@@ -302,6 +309,9 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
         <li><b>Automatik für jede Lok.</b> Zum Beispiel Licht an, sobald die Lok anfährt, oder ein Pfiff beim Anhalten.</li>
         <li><b>Erfolge sammeln.</b> Zehnmal angefahren, zehn Fahrplanfahrten geschafft: Dafür gibt es Punkte, und ein neuer Erfolg erscheint mit Feuerwerk und als kleine Meldung am Rand, die nach ein paar Sekunden von selbst verschwindet.</li>
         <li><b>Tag- und Nachtansicht.</b> Hell für den Tag, dunkel für den Abend an der Anlage.</li>
+        <li><b>Fahren und Stellwerk nebeneinander.</b> Lok und Gleisbild in einer Ansicht. Auf schmalen Bildschirmen schaltest du zwischen beiden um.</li>
+        <li><b>Symbole für Lokfunktionen.</b> Die Funktionstasten zeigen ein Bildzeichen für Licht, Horn, Pfeife und mehr. Das Symbol wird aus dem Namen vorgeschlagen und lässt sich ändern.</li>
+        <li><b>Kamera nach Wunsch.</b> Das Bild einer Webcam blendest du auf jedem Gerät selbst ein oder aus.</li>
         <li><b>Zoom im Gleisbild.</b> Große Gleispläne passen mit Minus oder Einpassen auf den Bildschirm, mit Plus holst du Details heran. Die Stufe merkt sich das Gerät.</li>
         <li><b>Update und Sicherung.</b> Neue Versionen holt OpenStellwerk von GitHub, vorher läuft ein Probelauf. Loks, Gleisplan, Fahrplan, Automatik und Erfolge lädst du mit einem Klick als eine Datei herunter und spielst sie wieder ein.</li>
       </ul>
@@ -370,7 +380,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
 
 <footer>
   <div class="wrap">
-    <span>OpenStellwerk, früher „Z21 Web“ · Version 0.7.1 · <a href="https://openstellwerk.de">openstellwerk.de</a> · <a href="https://github.com/zap2021/openstellwerk">Quellcode auf GitHub</a> · <a href="mailto:mail@openstellwerk.de">mail@openstellwerk.de</a> · <a href="impressum.html">Impressum</a> · <a href="datenschutz.html">Datenschutz</a></span>
+    <span>OpenStellwerk, früher „Z21 Web“ · Version 0.8.2 · <a href="https://openstellwerk.de">openstellwerk.de</a> · <a href="https://github.com/zap2021/openstellwerk">Quellcode auf GitHub</a> · <a href="mailto:mail@openstellwerk.de">mail@openstellwerk.de</a> · <a href="impressum.html">Impressum</a> · <a href="datenschutz.html">Datenschutz</a></span>
     <span>Z21 ist eine Marke von Roco. Dieses Projekt ist unabhängig vom Hersteller.</span>
   </div>
 </footer>
