@@ -182,7 +182,7 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
       currentSpeed: (addr) => this.locos.get(addr)?.speed,
       currentForward: (addr) => this.locos.get(addr)?.forward,
       inertia: (addr) => this.garage.get(addr)?.inertia,
-      changed: () => this.notify(),
+      changed: () => { setImmediate(() => this.notify()); }, // nie innerhalb eines state-Handlers melden
     });
     this.client.on("message", (m) => this.apply(m));
     this.client.on("close", () => {
@@ -256,15 +256,17 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
       case "extAccessory": if (m.valid) this.extAccessories = { ...this.extAccessories, [m.address]: m.value }; break;
       case "locoMode": this.modes = { ...this.modes, loco: { ...this.modes.loco, [m.address]: m.mode } }; break;
       case "turnoutMode": this.modes = { ...this.modes, turnout: { ...this.modes.turnout, [m.address]: m.mode } }; break;
-      case "trackPower": this.power = m.state; break;
+      case "trackPower": this.power = m.state; this.stopRampsUnlessPowered(); break;
       case "status":
         this.power = m.emergencyStop ? "emergencyStop" : m.shortCircuit ? "shortCircuit"
           : m.programmingMode ? "programming" : m.trackVoltageOff ? "off" : "on";
+        this.stopRampsUnlessPowered();
         break;
       case "systemState": this.systemState = m.state; break;
       case "locoInfo": {
         const prev = this.locos.get(m.info.address);
         this.locos.set(m.info.address, m.info);
+        if (m.info.emergencyStop) this.ramp.cancel(m.info.address); // Nothalt von Handregler/Zentrale: Rampe darf ihn nicht lösen
         if (isActiveLoco(m.info)) this.remember(m.info.address, "active");
         this.emit("locoChange", prev, m.info); // automations listen here
         break;
@@ -279,6 +281,11 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
       default: return;
     }
     this.emit("state", this.snapshot());
+  }
+
+  /** Notaus, Kurzschluss, Gleisspannung aus oder Programmiermodus (auch von außen): keine Rampe darf weiter Fahrbefehle senden. */
+  private stopRampsUnlessPowered() {
+    if (this.power !== "on") this.ramp.cancelAll();
   }
 
   /** Keep every loco that was ever seen in use, so the list does not shrink when a signal goes quiet. */

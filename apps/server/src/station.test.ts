@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { Z21Simulator } from "@openstellwerk/simulator";
+import { cmd } from "@openstellwerk/protocol";
 import { Station } from "./station.js";
 
 const sim = new Z21Simulator();
@@ -158,6 +159,46 @@ it("Trägheit in der Garage ändern hebt die Rampe auf, die Lok bleibt auf ihrer
   await sleep(500);
   expect(loco(2005)!.speed).toBe(s);
   station.driveDirect(2005, 0, true);
+});
+
+it("Notaus oder Gleisspannung aus von der Zentrale (nicht über Station) räumen ramps", async () => {
+  await startRamp(2007);
+  station.client.send(cmd.emergencyStop()); // wie ein Handregler: an Station.emergencyStop vorbei
+  await until(() => station.snapshot().power === "emergencyStop");
+  expect(station.snapshot().ramps).toBeUndefined();
+  const s = loco(2007)!.speed;
+  await sleep(500);
+  expect(loco(2007)!.speed).toBe(s);
+
+  await startRamp(2007);
+  station.client.send(cmd.trackPowerOff());
+  await until(() => station.snapshot().power === "off");
+  expect(station.snapshot().ramps).toBeUndefined();
+  station.setPower(true);
+  await until(() => station.snapshot().power === "on");
+});
+
+it("Lok-Nothalt von der Zentrale räumt die Rampe dieser Lok", async () => {
+  await startRamp(2008);
+  station.client.send(cmd.locoEStop(2008));
+  await until(() => !!loco(2008)?.emergencyStop);
+  expect(station.snapshot().ramps).toBeUndefined();
+  await sleep(500);
+  expect(loco(2008)!.speed).toBe(0);
+  expect(loco(2008)!.emergencyStop).toBe(true);
+});
+
+it("Rampenänderung meldet den Zustand verzögert (setImmediate), nicht synchron", async () => {
+  await startRamp(2009);
+  await new Promise((r) => setImmediate(r));
+  let events = 0;
+  const count = () => { events++; };
+  station.on("state", count);
+  station.stopLoco(2009, true); // erreichbar aus einem state-Handler (Regel-Engine)
+  expect(events).toBe(0);
+  await new Promise((r) => setImmediate(r));
+  expect(events).toBeGreaterThan(0);
+  station.off("state", count);
 });
 
 it("Verbindung schließen räumt ramps", async () => {
