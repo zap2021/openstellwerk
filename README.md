@@ -203,6 +203,10 @@ Die Sicherung braucht Belegtmelder. Ohne sie lassen sich Fahrstraßen nicht eins
 
 **Problem melden.** In der Kopfzeile jeder Seite öffnet „Problem melden“ einen Dialog: Fehler oder Wunsch, Titel, Beschreibung, auf Wunsch der eigene Name als Absender. Die Vorschau zeigt genau den Text, der gesendet wird; es wird nichts automatisch erfasst. „Senden“ legt über den Server ein Issue auf der Forgejo-Instanz des Projekts an (eigenes Token `OPENSTELLWERK_FEEDBACK_TOKEN`, höchstens eine Meldung je 20 s und Person; Label `bug` oder `enhancement`, wenn es existiert). Ohne Token oder ohne Schreibrecht erklärt der Dialog das, und „Text kopieren“ bleibt möglich.
 
+### Realistische Beschleunigung
+
+Unter **Fahren → Einstellungen** (Feld „Beschleunigung“) stellst du je Lok ein, wie träge sie anfährt und bremst: **Sofort** (Standard, wie bisher), **Rangierlok** (ca. 15 s), **Reisezug** (ca. 40 s) oder **Schwerer Güterzug** (ca. 70 s) von Stillstand bis Höchstgeschwindigkeit. Der Server führt die Fahrstufe dann in kleinen Schritten an die Zielgeschwindigkeit heran, beim Anfahren wie beim Abbremsen; der Stopp-Knopf bremst doppelt so schnell. Das Fahrpult zeigt die tatsächliche Geschwindigkeit groß und darunter „Ziel N“, solange die Lok noch rollt. Stopp, Richtungswechsel, Notaus oder Gleisspannung aus an der Zentrale und Verbindungsverlust heben die Rampe sofort auf. Fahrautomat, Zielfahrt und Einmessen fahren weiter ohne Rampe. Die Einstellung gehört zur Lok, steht in der Garage und ist Teil der Datensicherung.
+
 ### Selbst fahren: Fahrautomat, Zielfahrt, Einmessen
 
 **Fahrautomat.** Er fährt eine Lok über eine gesicherte Fahrstraße und stellt selbst nichts: Weichen, Signale und Verriegelung bleiben Sache der Sicherung.
