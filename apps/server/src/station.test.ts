@@ -96,3 +96,72 @@ it("merges the parts of several modules into the snapshot", () => {
   expect(snap.routeRun).toEqual({ routeId: "x", done: 0, total: 1, running: false });
   expect(snap.demo).toBe(false); // last one wins
 });
+
+/* ---- Trägheit (Rampe) ---- */
+const loco = (addr: number) => station.snapshot().locos.find((l) => l.address === addr);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Lok mit Trägheit „rangier“ auf bekannte Stufe 0 bringen und eine Rampe auf 100 starten. */
+async function startRamp(addr: number) {
+  station.setPower(true);
+  station.setGarageEntry(addr, { inertia: "rangier" });
+  station.driveDirect(addr, 0, true);
+  await until(() => loco(addr)?.speed === 0);
+  station.drive(addr, 100, true);
+  expect(station.snapshot().ramps?.[addr]).toBe(100);
+}
+
+it("drive ohne Trägheit sendet sofort", async () => {
+  station.setPower(true);
+  station.drive(2001, 90, true);
+  await until(() => loco(2001)?.speed === 90);
+  expect(station.snapshot().ramps).toBeUndefined();
+});
+
+it("drive mit Trägheit „rangier“ erreicht das Ziel nicht sofort, snapshot().ramps[addr] ist das Ziel", async () => {
+  await startRamp(2002);
+  await sleep(700);
+  const s = loco(2002)!.speed;
+  expect(s).toBeGreaterThan(0);
+  expect(s).toBeLessThan(100);
+  expect(station.snapshot().ramps).toEqual({ 2002: 100 });
+  station.driveDirect(2002, 0, true);
+});
+
+it("stopLoco und emergencyStop räumen ramps", async () => {
+  await startRamp(2003);
+  station.stopLoco(2003, true);
+  expect(station.snapshot().ramps).toBeUndefined();
+  await startRamp(2003);
+  station.emergencyStop();
+  expect(station.snapshot().ramps).toBeUndefined();
+  station.setPower(true);
+});
+
+it("driveDirect hebt eine laufende Rampe auf", async () => {
+  await startRamp(2004);
+  station.driveDirect(2004, 30, true);
+  expect(station.snapshot().ramps).toBeUndefined();
+  await until(() => loco(2004)?.speed === 30);
+  await sleep(500);
+  expect(loco(2004)!.speed).toBe(30);
+  station.driveDirect(2004, 0, true);
+});
+
+it("Trägheit in der Garage ändern hebt die Rampe auf, die Lok bleibt auf ihrer Stufe", async () => {
+  await startRamp(2005);
+  await sleep(500);
+  station.setGarageEntry(2005, { inertia: null });
+  expect(station.snapshot().ramps).toBeUndefined();
+  await sleep(100);
+  const s = loco(2005)!.speed;
+  await sleep(500);
+  expect(loco(2005)!.speed).toBe(s);
+  station.driveDirect(2005, 0, true);
+});
+
+it("Verbindung schließen räumt ramps", async () => {
+  await startRamp(2006);
+  station.client.disconnect();
+  expect(station.snapshot().ramps).toBeUndefined();
+});

@@ -77,6 +77,8 @@ export interface StationState {
   autoDrive?: { jobs: { trainId: string; address: number; routeId: string; phase: "waiting" | "driving" | "braking" }[]; results: { trainId: string; routeId: string; ok: boolean; text: string; ts: number }[] };
   /** Kennlinien je Lokadresse und die laufende Messreihe (apps/server/src/calibration.ts) */
   calibration?: { tables: Record<string, Calibration>; run?: MeasureView };
+  /** Zielfahrstufe je Adresse, nur für Loks, deren Rampe (Trägheit) gerade läuft (apps/server/src/ramp.ts) */
+  ramps?: Record<number, number>;
 }
 
 /** Identität im letzten Zustandsabzug. Ein Wechsel darf keine wartenden Aktionen übernehmen. */

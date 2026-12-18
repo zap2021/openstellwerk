@@ -13,6 +13,8 @@ export const isInertia = (v: unknown): v is Inertia => typeof v === "string" && 
 export interface RampDeps {
   send(addr: number, speed: number, forward: boolean): void;
   currentSpeed(addr: number): number | undefined;
+  /** Gemeldete Fahrtrichtung; ein Richtungswechsel in Fahrt wird nie angerampt. */
+  currentForward?(addr: number): boolean | undefined;
   inertia(addr: number): Inertia | undefined;
   changed?(): void;
 }
@@ -29,7 +31,9 @@ export class RampController {
     const inertia = this.deps.inertia(addr);
     const running = this.ramps.get(addr);
     const start = running ? running.pos : this.deps.currentSpeed(addr);
-    if (!inertia || start === undefined || (running && running.forward !== forward) || Math.trunc(start) === target) {
+    const curForward = running ? running.forward : this.deps.currentForward?.(addr);
+    const flip = curForward !== undefined && curForward !== forward && (running !== undefined || (start ?? 0) > 0);
+    if (!inertia || start === undefined || flip || Math.trunc(start) === target) {
       this.direct(addr, target, forward);
       return;
     }

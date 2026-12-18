@@ -13,6 +13,7 @@ import type { Journey } from "./journeys.js";
 import type { DriveResult, DriveView } from "./auto-drive.js";
 import type { Calibration, MeasureView } from "./calibration.js";
 import { Garage, type GarageLoco, type GarageSource } from "./garage.js";
+import { RampController } from "./ramp.js";
 
 /** Progress of the address scan that looks for locos the command station already knows about. */
 export interface ScanState {
@@ -132,6 +133,8 @@ export interface StationState {
   autoDrive?: { jobs: DriveView[]; results: DriveResult[] };
   /** Speed tables per loco address and the measuring run, if any (see calibration.ts). */
   calibration?: { tables: Record<string, Calibration>; run?: MeasureView };
+  /** Zielfahrstufe je Adresse, nur für Loks, deren Rampe (Trägheit) gerade läuft. */
+  ramps?: Record<number, number>;
 }
 
 /** Progress of a route that is being set. */
@@ -169,17 +172,28 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
 
   private scanState?: ScanState;
   private scanAbort = false;
+  /** Führt Regler-Fahrbefehle bei Loks mit Trägheit langsam an das Ziel heran. */
+  private ramp: RampController;
 
   constructor(readonly garage = new Garage()) {
     super();
+    this.ramp = new RampController({
+      send: (addr, speed, forward) => this.client.send(cmd.setLocoDrive(addr, speed, forward)),
+      currentSpeed: (addr) => this.locos.get(addr)?.speed,
+      currentForward: (addr) => this.locos.get(addr)?.forward,
+      inertia: (addr) => this.garage.get(addr)?.inertia,
+      changed: () => this.notify(),
+    });
     this.client.on("message", (m) => this.apply(m));
     this.client.on("close", () => {
       this.monitors = { ...NO_MONITORS };
+      this.ramp.cancelAll();
       this.emit("state", this.snapshot());
     });
   }
 
   snapshot(): StationState {
+    const ramps = this.ramp.targets();
     return {
       connected: this.client.connected,
       host: this.client.host,
@@ -204,6 +218,7 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
       garage: this.garage.list(),
       scan: this.scanState,
       demo: this.demo || undefined,
+      ...(Object.keys(ramps).length ? { ramps } : {}),
       ...Object.assign({}, ...this.extras.map((f) => f())),
     };
   }
@@ -500,7 +515,10 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   setBoosterPower(port: 1 | 2 | 3, on: boolean) { this.client.send(cmd.boosterSetPower(port, on)); }
 
   setPower(on: boolean) { this.client.send(on ? cmd.trackPowerOn() : cmd.trackPowerOff()); }
-  emergencyStop() { this.client.send(cmd.emergencyStop()); }
+  emergencyStop() {
+    this.ramp.cancelAll();
+    this.client.send(cmd.emergencyStop());
+  }
 
   async getLoco(addr: number, timeoutMs?: number) {
     const m = await this.client.request(cmd.getLocoInfo(addr), (m) => m.type === "locoInfo" && m.info.address === addr, timeoutMs);
@@ -560,6 +578,7 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
 
   setGarageEntry(address: number, patch: Parameters<Garage["upsert"]>[1]) {
     const e = this.garage.upsert(address, patch);
+    if (patch?.inertia !== undefined) this.ramp.cancel(address); // Moduswechsel: Lok bleibt auf ihrer aktuellen Stufe
     this.emit("state", this.snapshot());
     return e;
   }
@@ -568,8 +587,14 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
     this.emit("state", this.snapshot());
     return ok;
   }
-  drive(addr: number, speed: number, forward: boolean) { this.client.send(cmd.setLocoDrive(addr, speed, forward)); }
-  stopLoco(addr: number, forward: boolean) { this.client.send(cmd.setLocoDrive(addr, 0, forward, 128, true)); }
+  /** Regler/REST: bei Trägheit in der Garage über die Rampe, sonst sofort. */
+  drive(addr: number, speed: number, forward: boolean) { this.ramp.request(addr, speed, forward); }
+  /** Fahrautomat, Kalibrierung: laufende Rampe aufheben und sofort senden. */
+  driveDirect(addr: number, speed: number, forward: boolean) { this.ramp.direct(addr, speed, forward); }
+  stopLoco(addr: number, forward: boolean) {
+    this.ramp.cancel(addr);
+    this.client.send(cmd.setLocoDrive(addr, 0, forward, 128, true));
+  }
   setFunction(addr: number, fn: number, action: "on" | "off" | "toggle") { this.client.send(cmd.setLocoFunction(addr, fn, action)); }
   setTurnout(addr: number, output: 0 | 1) {
     // Activate, then release shortly after so the magnet coil is not held (standard Z21 practice).

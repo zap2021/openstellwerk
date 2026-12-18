@@ -230,13 +230,13 @@ const trains = new TrainStore(path.join(dataDir, "trains.json"));
 const later = () => { setImmediate(() => station.notify()); }; // never notify from inside a state handler
 const calibrationStore = new CalibrationStore(path.join(dataDir, "calibration.json"), later);
 const calibrationRunner = new CalibrationRunner(calibrationStore, {
-  layout: () => box.get(), drive: (a, sp, f) => station.drive(a, sp, f), changed: later,
+  layout: () => box.get(), drive: (a, sp, f) => station.driveDirect(a, sp, f), changed: later,
   log: (addr, text, ok) => history.add("einmessen", `Lok ${addr}: ${text}`, ok),
 });
 const trainName = (id: string) => trains.get(id)?.name ?? id;
 const routeStatus = (id: string) => box.routeStates().find((r) => r.routeId === id)?.status;
 const driver = new AutoDriver({
-  layout: () => box.get(), routeStatus, drive: (a, sp, f) => station.drive(a, sp, f), changed: later,
+  layout: () => box.get(), routeStatus, drive: (a, sp, f) => station.driveDirect(a, sp, f), changed: later,
   log: (o, text, ok) => history.add("fahrautomat", `${trainName(o.trainId)} (Lok ${o.address}) auf „${routeName(o.routeId)}“: ${text}`, ok),
 });
 const driveOrder = (train: Train, routeId: string, forward: boolean) => orderFor(train, routeId, forward, calibrationStore.get(train.address));

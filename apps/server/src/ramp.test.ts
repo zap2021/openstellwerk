@@ -123,6 +123,23 @@ describe("RampController", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it("Richtungswechsel ohne laufende Rampe bei Fahrt sendet direkt; im Stand wird angerampt", () => {
+    const state = { speed: 60, forward: true };
+    const send = vi.fn((_a: number, s: number, f: boolean) => { state.speed = s; state.forward = f; });
+    const ramp = new RampController({ send, currentSpeed: () => state.speed, currentForward: () => state.forward, inertia: () => "reise" });
+    ramp.request(ADDR, 80, false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(ADDR, 80, false);
+    expect(ramp.targets()).toEqual({});
+
+    state.speed = 0;
+    send.mockClear();
+    ramp.request(ADDR, 80, true);
+    expect(send).not.toHaveBeenCalled();
+    expect(ramp.targets()).toEqual({ [ADDR]: 80 });
+    ramp.cancelAll();
+  });
+
   it("Ziel 0 bei Stufe 0 sendet direkt", () => {
     const { ramp, send } = setup({ speed: 0 });
     ramp.request(ADDR, 0, true);
