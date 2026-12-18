@@ -337,11 +337,12 @@ function Throttle({ addr, state, run, garage, fresh }: { addr: number; state: St
           <button aria-label="Fahrstufe um 1 erhöhen" onClick={() => drive(speed + 1, forward)}>+1</button>
           <button aria-label="Fahrstufe um 10 erhöhen" onClick={() => drive(speed + 10, forward)}>+10</button>
         </div>
+        {/* Richtungswechsel mit der Ist-Geschwindigkeit, damit die Lok nicht auf die Zielstufe springt. */}
         <div className="throttle-keys" role="group" aria-label="Fahrtrichtung">
           <button className={`icon-button${!forward ? " active" : ""}`} aria-label="Rückwärts" aria-pressed={!forward} title="Rückwärts"
-            onClick={() => drive(speed, false)}><UiIcon name="backward" /></button>
+            onClick={() => drive(actual, false)}><UiIcon name="backward" /></button>
           <button className={`icon-button${forward ? " active" : ""}`} aria-label="Vorwärts" aria-pressed={forward} title="Vorwärts"
-            onClick={() => drive(speed, true)}><UiIcon name="forward" /></button>
+            onClick={() => drive(actual, true)}><UiIcon name="forward" /></button>
         </div>
       </div>
       <div className="row">
