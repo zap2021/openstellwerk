@@ -19,22 +19,32 @@ export interface RampDeps {
   changed?(): void;
 }
 
-interface Ramp { pos: number; sent: number; target: number; forward: boolean; inertia: Inertia; timer: ReturnType<typeof setInterval> }
+interface Ramp { pos: number; sent: number; prevSent: number; target: number; forward: boolean; inertia: Inertia; timer: ReturnType<typeof setInterval> }
 
 export class RampController {
   private ramps = new Map<number, Ramp>();
 
   constructor(private deps: RampDeps, private tickMs = 250) {}
 
-  /** Ziel mit Trägheit anfahren; ohne Trägheit, ohne bekannte Ist-Stufe, bei Richtungswechsel oder gleichem Ziel direkt senden. */
+  /**
+   * Ziel mit Trägheit anfahren; ohne Trägheit, ohne bekannte Ist-Stufe, bei Richtungswechsel in Fahrt oder gleichem Ziel direkt senden.
+   * Richtungswechsel im Stand (auch mitten in einer Rampe bei Stufe 0) setzt die Richtung bei Stufe 0 und rampt neu an.
+   */
   request(addr: number, target: number, forward: boolean): void {
     const inertia = this.deps.inertia(addr);
-    const running = this.ramps.get(addr);
-    const start = running ? running.pos : this.deps.currentSpeed(addr);
+    let running = this.ramps.get(addr);
     const curForward = running ? running.forward : this.deps.currentForward?.(addr);
+    let start = running ? running.pos : this.deps.currentSpeed(addr);
+    let ended = false;
+    if (running && running.forward !== forward && Math.trunc(running.pos) === 0) {
+      ended = this.end(addr);
+      running = undefined;
+      start = 0;
+    }
     const flip = curForward !== undefined && curForward !== forward && (running !== undefined || (start ?? 0) > 0);
     if (!inertia || start === undefined || flip || Math.trunc(start) === target) {
       this.direct(addr, target, forward);
+      if (ended) this.deps.changed?.();
       return;
     }
     if (running) {
@@ -43,10 +53,22 @@ export class RampController {
       this.deps.changed?.();
       return;
     }
-    const ramp: Ramp = { pos: start, sent: Math.trunc(start), target, forward, inertia, timer: setInterval(() => this.tick(addr), this.tickMs) };
+    const from = Math.trunc(start);
+    if (curForward !== undefined && curForward !== forward) this.deps.send(addr, from, forward); // Richtung im Stand gleich setzen
+    const ramp: Ramp = { pos: start, sent: from, prevSent: from, target, forward, inertia, timer: setInterval(() => this.tick(addr), this.tickMs) };
     ramp.timer.unref?.();
     this.ramps.set(addr, ramp);
     this.deps.changed?.();
+  }
+
+  /**
+   * Gemeldeter Zustand der Lok (Zentrale). Weicht er von der Rampe ab (andere Richtung, oder eine Stufe, die weder die zuletzt noch die
+   * davor gesendete ist), hat ein Handregler oder eine andere App eingegriffen: Rampe aufheben, damit sie den Eingriff nicht überfährt.
+   */
+  observe(addr: number, speed: number, forward: boolean): void {
+    const r = this.ramps.get(addr);
+    if (!r) return;
+    if (forward !== r.forward || (speed !== r.sent && speed !== r.prevSent)) this.cancel(addr);
   }
 
   /** Rampe aufheben und sofort senden. */
@@ -91,7 +113,7 @@ export class RampController {
     const done = r.pos === r.target;
     const out = done ? r.target : Math.trunc(r.pos);
     try {
-      if (out !== r.sent) { this.deps.send(addr, out, r.forward); r.sent = out; }
+      if (out !== r.sent) { this.deps.send(addr, out, r.forward); r.prevSent = r.sent; r.sent = out; }
     } catch {
       // Senden fehlgeschlagen (z. B. getrennt): Rampe beenden, kein Fehler nach außen
       this.end(addr);

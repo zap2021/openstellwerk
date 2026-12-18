@@ -346,7 +346,10 @@ function Throttle({ addr, state, run, garage, fresh }: { addr: number; state: St
         </div>
       </div>
       <div className="row">
-        <button className="big-stop" title="Lok anhalten (Fahrstufe 0)" onClick={() => drive(0, forward)}>Stopp</button>
+        {/* Mit Trägheit bremst Stopp entlang der Rampe; läuft schon eine Bremsrampe auf 0, hält der zweite Druck sofort an. */}
+        <button className="big-stop"
+          title={target === 0 ? "Bremst schon auf Fahrstufe 0. Nochmal drücken: sofort anhalten" : "Lok anhalten (Fahrstufe 0). Mit eingestellter Beschleunigung bremst sie entlang der Rampe, doppelt so schnell wie normales Langsamerwerden. Nochmal drücken: sofort anhalten"}
+          onClick={() => (target === 0 ? run(post(`/api/loco/${addr}/stop`, { forward })) : drive(0, forward))}>Stopp</button>
         <button className="danger" onClick={() => run(post(`/api/loco/${addr}/estop`))} title="DCC-Not-Halt nur für diese Lok (Firmware ab 1.43)">Lok-Nothalt</button>
       </div>
     </div>

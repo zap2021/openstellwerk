@@ -239,6 +239,8 @@ const driver = new AutoDriver({
   layout: () => box.get(), routeStatus, drive: (a, sp, f) => station.driveDirect(a, sp, f), changed: later,
   log: (o, text, ok) => history.add("fahrautomat", `${trainName(o.trainId)} (Lok ${o.address}) auf „${routeName(o.routeId)}“: ${text}`, ok),
 });
+// Reglerbefehle (REST) für eine Lok, die der Server gerade selbst fährt, wirken sofort: Stopp bleibt dort ein sofortiger Halt.
+station.drivesItself = (a) => driver.view().jobs.some((j) => j.address === a) || (calibrationRunner.view()?.running === true && calibrationRunner.view()?.address === a);
 const driveOrder = (train: Train, routeId: string, forward: boolean) => orderFor(train, routeId, forward, calibrationStore.get(train.address));
 const runner = new TimetableRunner(station, box, trains, path.join(dataDir, "timetable.json"), {
   onDeparture: (trip, train) => driver.assign(driveOrder(train, trip.routeId, trip.drive === "forward")),

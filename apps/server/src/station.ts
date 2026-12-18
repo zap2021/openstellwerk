@@ -172,6 +172,8 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
 
   private scanState?: ScanState;
   private scanAbort = false;
+  /** true, solange der Server die Lok selbst fährt (Fahrautomat, Einmessen): Reglerbefehle wirken dann sofort; main.ts setzt das. */
+  drivesItself: (addr: number) => boolean = () => false;
   /** Führt Regler-Fahrbefehle bei Loks mit Trägheit langsam an das Ziel heran. */
   private ramp: RampController;
 
@@ -267,6 +269,7 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
         const prev = this.locos.get(m.info.address);
         this.locos.set(m.info.address, m.info);
         if (m.info.emergencyStop) this.ramp.cancel(m.info.address); // Nothalt von Handregler/Zentrale: Rampe darf ihn nicht lösen
+        else this.ramp.observe(m.info.address, m.info.speed, m.info.forward); // Stopp/Richtung von Handregler oder App
         if (isActiveLoco(m.info)) this.remember(m.info.address, "active");
         this.emit("locoChange", prev, m.info); // automations listen here
         break;
@@ -521,7 +524,10 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   }
   setBoosterPower(port: 1 | 2 | 3, on: boolean) { this.client.send(cmd.boosterSetPower(port, on)); }
 
-  setPower(on: boolean) { this.client.send(on ? cmd.trackPowerOn() : cmd.trackPowerOff()); }
+  setPower(on: boolean) {
+    if (!on) this.ramp.cancelAll();
+    this.client.send(on ? cmd.trackPowerOn() : cmd.trackPowerOff());
+  }
   emergencyStop() {
     this.ramp.cancelAll();
     this.client.send(cmd.emergencyStop());
@@ -594,8 +600,11 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
     this.emit("state", this.snapshot());
     return ok;
   }
-  /** Regler/REST: bei Trägheit in der Garage über die Rampe, sonst sofort. */
-  drive(addr: number, speed: number, forward: boolean) { this.ramp.request(addr, speed, forward); }
+  /** Regler/REST: bei Trägheit in der Garage über die Rampe, sonst sofort; ohne Rampe auch, solange der Server die Lok selbst fährt. */
+  drive(addr: number, speed: number, forward: boolean) {
+    if (this.drivesItself(addr)) this.ramp.direct(addr, speed, forward);
+    else this.ramp.request(addr, speed, forward);
+  }
   /** Fahrautomat, Kalibrierung: laufende Rampe aufheben und sofort senden. */
   driveDirect(addr: number, speed: number, forward: boolean) { this.ramp.direct(addr, speed, forward); }
   stopLoco(addr: number, forward: boolean) {

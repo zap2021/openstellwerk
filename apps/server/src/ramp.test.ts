@@ -135,7 +135,75 @@ describe("RampController", () => {
     state.speed = 0;
     send.mockClear();
     ramp.request(ADDR, 80, true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(ADDR, 0, true); // nur die Richtung bei Stufe 0
+    expect(ramp.targets()).toEqual({ [ADDR]: 80 });
+    ramp.cancelAll();
+  });
+
+  it("observe: Echo der eigenen (auch vorletzten) Stufe hebt die Rampe nicht auf", () => {
+    const { ramp, sent } = setup({ inertia: "rangier" });
+    ramp.request(ADDR, 126, true);
+    vi.advanceTimersByTime(3000);
+    expect(sent.length).toBeGreaterThanOrEqual(2);
+    ramp.observe(ADDR, sent.at(-1)!, true);
+    ramp.observe(ADDR, sent.at(-2)!, true); // Echo kommt verzögert
+    expect(ramp.targets()).toEqual({ [ADDR]: 126 });
+    ramp.cancelAll();
+  });
+
+  it("observe: fremde Stufe (Handregler Stopp) hebt die Rampe auf, danach kein send mehr", () => {
+    const { ramp, send, sent } = setup({ inertia: "rangier" });
+    ramp.request(ADDR, 126, true);
+    vi.advanceTimersByTime(3000);
+    expect(sent.at(-1)!).toBeGreaterThan(3);
+    send.mockClear();
+    ramp.observe(ADDR, 0, true);
+    expect(ramp.targets()).toEqual({});
+    vi.advanceTimersByTime(5000);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("observe: fremder Richtungswechsel hebt die Rampe auf", () => {
+    const { ramp, send, sent } = setup({ inertia: "rangier" });
+    ramp.request(ADDR, 126, true);
+    vi.advanceTimersByTime(3000);
+    send.mockClear();
+    ramp.observe(ADDR, sent.at(-1)!, false);
+    expect(ramp.targets()).toEqual({});
+    vi.advanceTimersByTime(5000);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("observe ohne laufende Rampe tut nichts", () => {
+    const { ramp, send } = setup();
+    ramp.observe(ADDR, 50, false);
+    expect(send).not.toHaveBeenCalled();
+    expect(ramp.targets()).toEqual({});
+  });
+
+  it("Richtungswechsel während einer Rampe bei Stufe 0 startet eine neue Rampe in der neuen Richtung", () => {
+    const { ramp, send } = setup({ speed: 0, inertia: "gueter" });
+    ramp.request(ADDR, 126, true);
+    vi.advanceTimersByTime(250); // pos > 0, aber trunc(pos) === 0
+    send.mockClear();
+    ramp.request(ADDR, 60, false);
+    expect(ramp.targets()).toEqual({ [ADDR]: 60 });
+    expect(send.mock.calls.every(([, s]) => s === 0)).toBe(true); // höchstens Richtung bei Stufe 0 setzen
+    vi.advanceTimersByTime(3000);
+    expect(send.mock.calls.at(-1)![1]).toBeGreaterThan(0);
+    expect(send.mock.calls.at(-1)![2]).toBe(false);
+    ramp.cancelAll();
+  });
+
+  it("Rampe aus dem Stand in neue Richtung setzt die Richtung sofort bei Stufe 0", () => {
+    const state = { speed: 0, forward: true };
+    const send = vi.fn((_a: number, s: number, f: boolean) => { state.speed = s; state.forward = f; });
+    const ramp = new RampController({ send, currentSpeed: () => state.speed, currentForward: () => state.forward, inertia: () => "reise" });
+    ramp.request(ADDR, 80, false);
+    expect(send).toHaveBeenCalledWith(ADDR, 0, false);
+    expect(ramp.targets()).toEqual({ [ADDR]: 80 });
+    ramp.observe(ADDR, 0, false); // Echo
     expect(ramp.targets()).toEqual({ [ADDR]: 80 });
     ramp.cancelAll();
   });

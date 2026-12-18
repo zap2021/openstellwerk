@@ -201,6 +201,49 @@ it("Rampenänderung meldet den Zustand verzögert (setImmediate), nicht synchron
   station.off("state", count);
 });
 
+it("Stopp oder Richtungswechsel an einem Handregler (an Station vorbei) heben die Rampe auf", async () => {
+  await startRamp(2010);
+  await until(() => (loco(2010)?.speed ?? 0) > 1);
+  station.client.send(cmd.setLocoDrive(2010, 0, true)); // wie eine multiMaus
+  await until(() => station.snapshot().ramps === undefined);
+  await sleep(600);
+  expect(loco(2010)!.speed).toBe(0);
+
+  await startRamp(2010);
+  await until(() => (loco(2010)?.speed ?? 0) > 1);
+  const s = loco(2010)!.speed;
+  station.client.send(cmd.setLocoDrive(2010, s, false));
+  await until(() => station.snapshot().ramps === undefined);
+  await sleep(600);
+  expect(loco(2010)!.forward).toBe(false);
+  expect(loco(2010)!.speed).toBe(s);
+  station.driveDirect(2010, 0, true);
+});
+
+it("setPower(false) hebt die Rampen sofort auf", async () => {
+  await startRamp(2011);
+  station.setPower(false);
+  expect(station.snapshot().ramps).toBeUndefined();
+  station.setPower(true);
+  await until(() => station.snapshot().power === "on");
+});
+
+it("drive fährt ohne Rampe, solange der Server die Lok selbst fährt (Fahrautomat, Einmessen)", async () => {
+  station.setPower(true);
+  station.setGarageEntry(2012, { inertia: "rangier" });
+  station.driveDirect(2012, 0, true);
+  await until(() => loco(2012)?.speed === 0);
+  station.drivesItself = (a) => a === 2012;
+  try {
+    station.drive(2012, 100, true);
+    expect(station.snapshot().ramps).toBeUndefined();
+    await until(() => loco(2012)?.speed === 100);
+  } finally {
+    station.drivesItself = () => false;
+  }
+  station.driveDirect(2012, 0, true);
+});
+
 it("Verbindung schließen räumt ramps", async () => {
   await startRamp(2006);
   station.client.disconnect();
