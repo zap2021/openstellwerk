@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Z21Simulator } from "@openstellwerk/simulator";
@@ -87,4 +87,33 @@ it("speichert Funktionssymbole, verwirft Ungültiges und kann sie über die Date
   expect(g.upsert(5, { functionIcons: {} }).functionIcons).toBeUndefined();
   const parsed = parseGarage([{ address: 7, functionNames: {}, functionIcons: { 1: "bell", 2: "x y" } }]);
   expect(parsed[0].functionIcons).toEqual({ 1: "bell" });
+});
+
+it("speichert und lädt inertia", async () => {
+  const f = path.join(dir, "inertia.json");
+  const g = new Garage(f);
+  expect(g.upsert(8, { inertia: "reise" }).inertia).toBe("reise");
+  // andere Änderungen lassen die Trägheit stehen
+  expect(g.upsert(8, { name: "x" }).inertia).toBe("reise");
+  await new Promise((r) => setTimeout(r, 450));
+  expect(new Garage(f).get(8)?.inertia).toBe("reise");
+});
+
+it("null löscht inertia", () => {
+  const g = new Garage();
+  g.upsert(8, { inertia: "gueter" });
+  expect(g.upsert(8, { inertia: null }).inertia).toBeUndefined();
+});
+
+it("ungültiger Wert in der Datei wird ignoriert", () => {
+  const f = path.join(dir, "inertia-bad.json");
+  writeFileSync(f, JSON.stringify([{ address: 9, sources: [], functionNames: {}, inertia: "turbo" }, { address: 10, sources: [], functionNames: {}, inertia: "rangier" }]));
+  const g = new Garage(f);
+  expect(g.get(9)?.inertia).toBeUndefined();
+  expect(g.get(10)?.inertia).toBe("rangier");
+});
+
+it("parseGarage verwirft ungültige inertia", () => {
+  const parsed = parseGarage([{ address: 1, inertia: "gueter" }, { address: 2, inertia: "turbo" }, { address: 3, inertia: 5 }]);
+  expect(parsed.map((p) => p.inertia)).toEqual(["gueter", undefined, undefined]);
 });

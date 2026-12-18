@@ -25,6 +25,14 @@ import { ConnectionMemory } from "./connection-memory.js";
 import { Reconnector } from "./reconnect.js";
 import { FeedbackService, registerFeedbackRoutes } from "./feedback.js";
 import { bool } from "./validate.js";
+import { isInertia, type Inertia } from "./ramp.js";
+
+/** Trägheit aus einer Anfrage: fehlt = unverändert, null = löschen, sonst muss es eine bekannte Stufe sein. */
+function inertiaPatch(v: unknown): Inertia | null | undefined {
+  if (v === undefined || v === null) return v;
+  if (!isInertia(v)) throw Object.assign(new Error("Trägheit: rangier, reise oder gueter erwartet"), { statusCode: 400 });
+  return v;
+}
 import { UserStore } from "./users.js";
 import { registerLayoutRoutes, SignalBox } from "./layout.js";
 import { Demo, registerDemoRoutes } from "./demo.js";
@@ -344,11 +352,12 @@ app.delete("/api/garage/scan", async () => { station.stopScan(); return { ok: tr
 app.post("/api/garage/read-prog", async () => station.readProgrammedAddress());
 app.post<{ Body: { address: number; name?: string } }>("/api/garage", async (req) =>
   station.setGarageEntry(int(req.body?.address, 1, 9999, "address"), { name: req.body?.name === undefined ? undefined : String(req.body.name), source: "manual" }));
-app.put<{ Params: { addr: string }; Body: { name?: string; functionNames?: Record<number, string>; functionIcons?: Record<number, string> } }>("/api/garage/:addr", async (req) =>
+app.put<{ Params: { addr: string }; Body: { name?: string; functionNames?: Record<number, string>; functionIcons?: Record<number, string>; inertia?: string | null } }>("/api/garage/:addr", async (req) =>
   station.setGarageEntry(int(req.params.addr, 1, 9999, "address"), {
     name: req.body?.name === undefined ? undefined : String(req.body.name),
     functionNames: req.body?.functionNames && typeof req.body.functionNames === "object" ? req.body.functionNames : undefined,
     functionIcons: req.body?.functionIcons && typeof req.body.functionIcons === "object" ? req.body.functionIcons : undefined,
+    inertia: inertiaPatch(req.body?.inertia),
   }));
 app.delete<{ Params: { addr: string } }>("/api/garage/:addr", async (req) => {
   const address = int(req.params.addr, 1, 9999, "address");

@@ -1,4 +1,5 @@
 import { JsonFile } from "./json-file.js";
+import { isInertia, type Inertia } from "./ramp.js";
 
 export type GarageSource = "scan" | "prog" | "manual" | "railcom" | "detector" | "active";
 
@@ -14,6 +15,8 @@ export interface GarageLoco {
   lastSeen?: number;
   /** ms timestamp of the last uploaded picture (see loco-images.ts); only the version is kept here, never the picture */
   imageVersion?: number;
+  /** Trägheit beim Beschleunigen/Bremsen (siehe ramp.ts); fehlt = Fahrregler folgt sofort */
+  inertia?: Inertia;
 }
 
 /** Small JSON-file backed registry of known locos. Without a file it only lives in memory (tests). */
@@ -27,7 +30,7 @@ export class Garage {
       const raw = this.store.read();
       for (const l of Array.isArray(raw) ? raw : []) {
         if (Number.isInteger(l.address) && l.address >= 1 && l.address <= 9999) {
-          this.map.set(l.address, { address: l.address, name: l.name, sources: l.sources ?? [], functionNames: l.functionNames ?? {}, functionIcons: cleanIcons(l.functionIcons), lastSeen: l.lastSeen, imageVersion: typeof l.imageVersion === "number" ? l.imageVersion : undefined });
+          this.map.set(l.address, { address: l.address, name: l.name, sources: l.sources ?? [], functionNames: l.functionNames ?? {}, functionIcons: cleanIcons(l.functionIcons), lastSeen: l.lastSeen, imageVersion: typeof l.imageVersion === "number" ? l.imageVersion : undefined, inertia: isInertia(l.inertia) ? l.inertia : undefined });
         }
       }
     }
@@ -40,13 +43,14 @@ export class Garage {
   get(address: number) { return this.map.get(address); }
 
   /** Create or update an entry; `source` is added to the list of ways this loco has been found. */
-  upsert(address: number, patch: { name?: string; functionNames?: Record<number, string>; functionIcons?: Record<number, string>; source?: GarageSource } = {}): GarageLoco {
+  upsert(address: number, patch: { name?: string; functionNames?: Record<number, string>; functionIcons?: Record<number, string>; inertia?: Inertia | null; source?: GarageSource } = {}): GarageLoco {
     const cur = this.map.get(address) ?? { address, sources: [], functionNames: {} };
     const next: GarageLoco = {
       ...cur,
       name: patch.name !== undefined ? patch.name.trim().slice(0, 40) || undefined : cur.name,
       functionNames: patch.functionNames ? cleanNames(patch.functionNames) : cur.functionNames,
       functionIcons: patch.functionIcons ? cleanIcons(patch.functionIcons) : cur.functionIcons,
+      inertia: patch.inertia === undefined ? cur.inertia : patch.inertia === null ? undefined : isInertia(patch.inertia) ? patch.inertia : cur.inertia,
       sources: patch.source && !cur.sources.includes(patch.source) ? [...cur.sources, patch.source] : cur.sources,
       lastSeen: patch.source ? Date.now() : cur.lastSeen,
     };
@@ -115,6 +119,6 @@ export function parseGarage(raw: unknown): GarageLoco[] {
     const sources = (Array.isArray(o.sources) ? o.sources : []).filter((x): x is GarageSource => SOURCES.includes(x as GarageSource));
     const name = typeof o.name === "string" ? o.name.trim().slice(0, 40) || undefined : undefined;
     const lastSeen = typeof o.lastSeen === "number" && Number.isFinite(o.lastSeen) ? o.lastSeen : undefined;
-    return { address, name, sources: [...new Set(sources)], functionNames: cleanNames((o.functionNames ?? {}) as Record<number, string>), functionIcons: cleanIcons(o.functionIcons), lastSeen };
+    return { address, name, sources: [...new Set(sources)], functionNames: cleanNames((o.functionNames ?? {}) as Record<number, string>), functionIcons: cleanIcons(o.functionIcons), lastSeen, inertia: isInertia(o.inertia) ? o.inertia : undefined };
   });
 }

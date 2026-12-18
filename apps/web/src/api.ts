@@ -102,6 +102,8 @@ export interface GarageLoco {
   lastSeen?: number;
   /** version of the loco's picture (ms timestamp); absent = no picture */
   imageVersion?: number;
+  /** Trägheit beim Beschleunigen/Bremsen; absent = Fahrregler folgt sofort */
+  inertia?: "rangier" | "reise" | "gueter";
 }
 
 export interface LocoNetLine {
