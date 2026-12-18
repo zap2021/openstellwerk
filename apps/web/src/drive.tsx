@@ -282,7 +282,9 @@ function Throttle({ addr, state, run, garage, fresh }: { addr: number; state: St
   const loco = state.locos.find((l) => l.address === addr);
   const [local, setLocal] = useState<number>();
   const last = useRef(0);
-  const speed = local ?? loco?.speed ?? 0;
+  const target = state.ramps?.[addr];
+  const actual = loco?.speed ?? 0;
+  const speed = local ?? target ?? actual;
   const forward = loco?.forward ?? true;
   const cal = state.calibration?.tables[String(addr)];
 
@@ -311,8 +313,9 @@ function Throttle({ addr, state, run, garage, fresh }: { addr: number; state: St
         </div>
       </div>
       <div className="speedo">
-        <strong className="big">{speed}</strong>
-        <span className="dir">{speed === 0 ? "steht" : forward ? "vorwärts" : "rückwärts"}{speed > 0 && cal ? `, ≈ ${kmh(cal, speed)} km/h` : ""}</span>
+        <strong className="big">{actual}</strong>
+        <span className="dir">{actual === 0 ? "steht" : forward ? "vorwärts" : "rückwärts"}{actual > 0 && cal ? `, ≈ ${kmh(cal, actual)} km/h` : ""}</span>
+        {target !== undefined && <span className="dir ramp-target">Ziel {target}</span>}
       </div>
       <input
         className="slider"
@@ -391,6 +394,16 @@ function LocoSettings({ addr, state, run, garage }: { addr: number; state: Stati
             onBlur={() => name !== (garage?.name ?? "") && run(put(`/api/garage/${addr}`, { name }))}
             onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
           />
+        </label>
+      </div>
+      <div className="row">
+        <label>Beschleunigung
+          <select value={garage?.inertia ?? ""} onChange={(e) => run(put(`/api/garage/${addr}`, { inertia: e.target.value || null }))}>
+            <option value="">Sofort (Standard)</option>
+            <option value="rangier">Rangierlok (ca. 15 s)</option>
+            <option value="reise">Reisezug (ca. 40 s)</option>
+            <option value="gueter">Schwerer Güterzug (ca. 70 s)</option>
+          </select>
         </label>
       </div>
       <LocoPicture address={addr} version={garage?.imageVersion} run={run} />
