@@ -268,16 +268,14 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
       case "extAccessory": if (m.valid) this.extAccessories = { ...this.extAccessories, [m.address]: m.value }; break;
       case "locoMode": this.modes = { ...this.modes, loco: { ...this.modes.loco, [m.address]: m.mode } }; break;
       case "turnoutMode": this.modes = { ...this.modes, turnout: { ...this.modes.turnout, [m.address]: m.mode } }; break;
-      case "trackPower": this.power = m.state; this.stopRampsUnlessPowered(); break;
+      case "trackPower": this.setPowerState(m.state); break;
       case "status":
-        this.power = powerFromFlags(m.emergencyStop, m.shortCircuit, m.programmingMode, m.trackVoltageOff);
-        this.stopRampsUnlessPowered();
+        this.setPowerState(powerFromFlags(m.emergencyStop, m.shortCircuit, m.programmingMode, m.trackVoltageOff));
         break;
       case "systemState":
         this.systemState = m.state;
         // Notaus (0x01), Gleisspannung aus (0x02), Kurzschluss (0x04), Programmiermodus (0x20): gilt auch, wenn der Rundruf verloren ging
-        this.power = powerFromFlags(!!(m.state.centralState & 0x01), !!(m.state.centralState & 0x04), !!(m.state.centralState & 0x20), !!(m.state.centralState & 0x02));
-        this.stopRampsUnlessPowered();
+        this.setPowerState(powerFromFlags(!!(m.state.centralState & 0x01), !!(m.state.centralState & 0x04), !!(m.state.centralState & 0x20), !!(m.state.centralState & 0x02)));
         break;
       case "locoInfo": {
         const prev = this.locos.get(m.info.address);
@@ -303,6 +301,22 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   /** Notaus, Kurzschluss, Gleisspannung aus oder Programmiermodus (auch von außen): keine Rampe darf weiter Fahrbefehle senden. */
   private stopRampsUnlessPowered() {
     if (this.power !== "on") this.ramp.cancelAll();
+  }
+
+  /** Neuer Gleiszustand. Fällt die Spannung weg (Aus, Notaus, Kurzschluss, Programmiermodus), setzt das alle Loks auf Fahrstufe 0 zurück. */
+  private setPowerState(next: TrackPower) {
+    const prev = this.power;
+    this.power = next;
+    this.stopRampsUnlessPowered();
+    if (next !== "on" && prev !== next) this.resetLocosToZero();
+  }
+
+  /** Jede bekannte fahrende Lok auf Fahrstufe 0 (Richtung bleibt): beim Einschalten fährt nichts von selbst los. */
+  private resetLocosToZero() {
+    for (const [addr, info] of this.locos) {
+      if (info.speed === 0 || info.emergencyStop) continue;
+      try { this.client.send(cmd.setLocoDrive(addr, 0, info.forward)); this.driven.add(addr); } catch { /* getrennt */ }
+    }
   }
 
   /** Keep every loco that was ever seen in use, so the list does not shrink when a signal goes quiet. */
@@ -542,7 +556,7 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   setBoosterPower(port: 1 | 2 | 3, on: boolean) { this.client.send(cmd.boosterSetPower(port, on)); }
 
   setPower(on: boolean) {
-    if (!on) this.ramp.cancelAll();
+    if (!on) { this.ramp.cancelAll(); this.resetLocosToZero(); } // erst Fahrstufe 0, dann Spannung aus
     this.client.send(on ? cmd.trackPowerOn() : cmd.trackPowerOff());
   }
   emergencyStop() {
@@ -619,10 +633,9 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   }
   /** Regler/REST: bei Trägheit in der Garage über die Rampe, sonst sofort; ohne Rampe auch, solange der Server die Lok selbst fährt. */
   drive(addr: number, speed: number, forward: boolean) {
-    // Bekannter Notaus, Kurzschluss, Gleisspannung aus oder Programmiermodus: eine Lok mit Trägheit bekommt keine Fahrstufe über 0
-    // (weder Rampe noch Sprung), sonst führe sie beim Einschalten sofort mit der vollen Zielstufe los. Die Richtung wird gesetzt.
-    const unpowered = this.power !== undefined && this.power !== "on";
-    if (unpowered && this.garage.get(addr)?.inertia) {
+    // Bekannter Notaus, Kurzschluss, Gleisspannung aus oder Programmiermodus: für alle Loks keine Fahrstufe über 0, sonst führe
+    // sie beim Einschalten sofort mit dieser Stufe los. Die Richtung wird gesetzt, der Fehler erklärt es der Bedienung.
+    if (this.power !== undefined && this.power !== "on") {
       this.ramp.direct(addr, 0, forward);
       if (speed > 0) throw Object.assign(new Error("Die Gleisspannung ist aus. Bitte erst einschalten, dann die Fahrstufe einstellen."), { statusCode: 409 });
       return;

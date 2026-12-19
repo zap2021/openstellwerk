@@ -26,6 +26,8 @@ describe("Z21 command station: settings, programming, R-BUS, clock, CAN boosters
   });
 
   it("controls a loco with function groups, e-stop and purge", async () => {
+    st.setPower(true);
+    await until(() => st.snapshot().power === "on");
     st.drive(25, 60, true);
     await until(() => st.snapshot().locos.some((l) => l.address === 25 && l.speed === 60));
     st.setFunctionGroup(25, 0x21, 0b0101); // F5, F7

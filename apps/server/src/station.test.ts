@@ -28,6 +28,8 @@ it("switches track power and receives the broadcast", async () => {
 });
 
 it("drives a loco and tracks its state", async () => {
+  station.setPower(true);
+  await until(() => station.snapshot().power === "on");
   station.drive(1000, 57, false);
   await until(() => station.snapshot().locos.some((l) => l.address === 1000 && l.speed === 57 && !l.forward));
   station.setFunction(1000, 2, "on");
@@ -115,6 +117,7 @@ async function startRamp(addr: number) {
 
 it("drive ohne Trägheit sendet sofort", async () => {
   station.setPower(true);
+  await until(() => station.snapshot().power === "on");
   station.drive(2001, 90, true);
   await until(() => loco(2001)?.speed === 90);
   expect(station.snapshot().ramps).toBeUndefined();
@@ -263,6 +266,37 @@ it("Störung nur im Systemstatus (Rundruf verloren) räumt die Rampen", async ()
   (station as unknown as { apply(m: unknown): void }).apply({ type: "systemState", state: { centralState: 0, centralStateEx: 0, mainCurrent: 0, progCurrent: 0, filteredMainCurrent: 0, temperature: 0, supplyVoltage: 0, vccVoltage: 0, capabilities: 0 } });
   expect(station.snapshot().power).toBe("on");
   station.driveDirect(2014, 0, true);
+});
+
+it("Gleisspannung aus: alle Loks (auch ohne Trägheit) fahren auf 0 zurück, Fahrstufen über 0 werden abgelehnt, nach dem Einschalten fährt nichts los", async () => {
+  station.setPower(true);
+  await until(() => station.snapshot().power === "on");
+  station.drive(2017, 70, true); // ohne Trägheit
+  station.drive(2018, 50, false);
+  await until(() => loco(2017)?.speed === 70 && loco(2018)?.speed === 50);
+  station.client.send(cmd.trackPowerOff()); // von außen, an Station vorbei
+  await until(() => station.snapshot().power === "off");
+  await until(() => loco(2017)?.speed === 0 && loco(2018)?.speed === 0);
+  expect(loco(2018)!.forward).toBe(false); // Richtung bleibt
+  expect(() => station.drive(2017, 30, true)).toThrow(/Gleisspannung ist aus/);
+  expect(() => station.drive(2019, 30, true)).toThrow(/Gleisspannung ist aus/);
+  station.drive(2017, 0, true); // Stopp bleibt erlaubt
+  station.setPower(true);
+  await until(() => station.snapshot().power === "on");
+  await sleep(300);
+  expect(loco(2017)!.speed).toBe(0);
+  expect(loco(2018)!.speed).toBe(0);
+});
+
+it("setPower(false) setzt zuerst alle fahrenden Loks auf 0", async () => {
+  station.setPower(true);
+  await until(() => station.snapshot().power === "on");
+  station.drive(2020, 40, true);
+  await until(() => loco(2020)?.speed === 40);
+  station.setPower(false);
+  await until(() => loco(2020)?.speed === 0);
+  station.setPower(true);
+  await until(() => station.snapshot().power === "on");
 });
 
 it("ownLocos nennt Loks, die der Server selbst befehligt hat; nach Verbindungsende leer", async () => {
