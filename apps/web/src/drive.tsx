@@ -363,6 +363,7 @@ function LocoSettings({ addr, state, run, garage }: { addr: number; state: Stati
   const [name, setName] = useState(garage?.name ?? "");
   const [onlyNamed, setOnlyNamed] = useState(onlyNamedStored);
   const [presetId, setPresetId] = useState("");
+  const [showAllFns, setShowAllFns] = useState(false);
   useEffect(() => { setName(garage?.name ?? ""); }, [garage?.name]);
   const loco = state.locos.find((l) => l.address === addr);
   const maxFn = loco && loco.functions.length > 29 ? 31 : 28;
@@ -385,74 +386,123 @@ function LocoSettings({ addr, state, run, garage }: { addr: number; state: Stati
     void run(put(`/api/garage/${addr}`, { functionNames: preset.functions, functionIcons: {}, ...(garage?.name ? {} : { name: preset.name }) }));
   };
 
+  const fnNumbers = Array.from({ length: maxFn + 1 }, (_, n) => n);
+  const beyondNamed = fnNumbers.some((n) => n > 12 && (garage?.functionNames?.[n] ?? DEFAULT_FN_NAMES[n]));
+  const shownFns = showAllFns || beyondNamed ? fnNumbers : fnNumbers.filter((n) => n <= 12);
+  const inertia = garage?.inertia ?? "";
+
   return (
-    <div className="panel">
+    <div className="panel loco-settings">
       <div className="head"><h2>Einstellungen<small>Lok {addr}</small></h2></div>
-      <div className="row">
-        <label>Name
-          <input
-            className="name"
-            placeholder="z. B. BR 218"
-            value={name}
-            maxLength={40}
-            onChange={(e) => setName(e.target.value)}
-            onBlur={() => name !== (garage?.name ?? "") && run(put(`/api/garage/${addr}`, { name }))}
-            onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-          />
+
+      <section className="set-card">
+        <h3>Allgemein</h3>
+        <p className="hint">Name und Bild erscheinen in der Lok-Liste.</p>
+        <div className="set-general">
+          <LocoPicture address={addr} version={garage?.imageVersion} run={run} />
+          <label>Name
+            <input
+              className="name"
+              placeholder="z. B. BR 218"
+              value={name}
+              maxLength={40}
+              onChange={(e) => setName(e.target.value)}
+              onBlur={() => name !== (garage?.name ?? "") && run(put(`/api/garage/${addr}`, { name }))}
+              onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+            />
+          </label>
+        </div>
+      </section>
+
+      <section className="set-card">
+        <h3>Fahrverhalten</h3>
+        <p className="hint">Wie langsam die Lok auf die Zielgeschwindigkeit beschleunigt und bremst.</p>
+        <div className="inertia-tiles" role="group" aria-label="Beschleunigung">
+          {INERTIA_CHOICES.map((c) => (
+            <button
+              key={c.id || "sofort"} type="button" className={`inertia-tile ${inertia === c.id ? "active" : ""}`}
+              aria-pressed={inertia === c.id}
+              onClick={() => inertia !== c.id && run(put(`/api/garage/${addr}`, { inertia: c.id || null }))}
+            >
+              <InertiaCurve seconds={c.seconds} />
+              <strong>{c.label}</strong>
+              <small>{c.detail}</small>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="set-card">
+        <h3>Funktionen</h3>
+        <p className="hint">Namen und Symbole der Funktionstasten. Eine Vorlage füllt sie für ein bekanntes Modell aus.</p>
+        <div className="row">
+          <label>Vorlage
+            <select value={presetId} onChange={(e) => setPresetId(e.target.value)}>
+              <option value="">Modell wählen …</option>
+              {LOCO_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.article} · {p.name}</option>)}
+            </select>
+          </label>
+          <button disabled={!preset} onClick={applyPreset}>Übernehmen</button>
+        </div>
+        {preset?.note && <p className="hint">{preset.note}</p>}
+        <div className="fn-grid editing" key={JSON.stringify([garage?.functionNames ?? {}, garage?.functionIcons ?? {}])}>
+          {shownFns.map((n) => (
+            <div key={n} className="fn-edit">
+              <span>F{n}</span>
+              <FnIconPicker n={n} name={garage?.functionNames?.[n] ?? DEFAULT_FN_NAMES[n]} chosen={garage?.functionIcons?.[n]} onPick={(id) => saveFnIcon(n, id)} />
+              <input defaultValue={garage?.functionNames?.[n] ?? (DEFAULT_FN_NAMES[n] ?? "")} placeholder="Name" maxLength={24} onBlur={(e) => saveFnName(n, e.target.value)} />
+            </div>
+          ))}
+        </div>
+        {!(showAllFns || beyondNamed) && fnNumbers.length > shownFns.length && (
+          <div className="row tight"><button type="button" onClick={() => setShowAllFns(true)}>Alle {fnNumbers.length} Funktionen anzeigen</button></div>
+        )}
+        <label className="check">
+          <input type="checkbox" checked={onlyNamed} onChange={(e) => { setOnlyNamed(e.target.checked); storeOnlyNamed(e.target.checked); }} />
+          Unter „Fahren“ nur beschriftete Funktionen zeigen (gilt für alle Loks in diesem Browser)
         </label>
-      </div>
-      <div className="row">
-        <label>Beschleunigung
-          <select value={garage?.inertia ?? ""} onChange={(e) => run(put(`/api/garage/${addr}`, { inertia: e.target.value || null }))}>
-            <option value="">Sofort (Standard)</option>
-            <option value="rangier">Rangierlok (ca. 15 s)</option>
-            <option value="reise">Reisezug (ca. 40 s)</option>
-            <option value="gueter">Schwerer Güterzug (ca. 70 s)</option>
-          </select>
-        </label>
-      </div>
-      <LocoPicture address={addr} version={garage?.imageVersion} run={run} />
-      <h3>Funktionen beschriften</h3>
-      <div className="row">
-        <label>Vorlage
-          <select value={presetId} onChange={(e) => setPresetId(e.target.value)}>
-            <option value="">Modell wählen …</option>
-            {LOCO_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.article} · {p.name}</option>)}
-          </select>
-        </label>
-        <button disabled={!preset} onClick={applyPreset}>Übernehmen</button>
-      </div>
-      {preset?.note && <p className="hint">{preset.note}</p>}
-      <div className="fn-grid editing" key={JSON.stringify([garage?.functionNames ?? {}, garage?.functionIcons ?? {}])}>
-        {Array.from({ length: maxFn + 1 }, (_, n) => n).map((n) => (
-          <div key={n} className="fn-edit">
-            <span>F{n}</span>
-            <FnIconPicker n={n} name={garage?.functionNames?.[n] ?? DEFAULT_FN_NAMES[n]} chosen={garage?.functionIcons?.[n]} onPick={(id) => saveFnIcon(n, id)} />
-            <input defaultValue={garage?.functionNames?.[n] ?? (DEFAULT_FN_NAMES[n] ?? "")} placeholder="Name" maxLength={24} onBlur={(e) => saveFnName(n, e.target.value)} />
-          </div>
-        ))}
-      </div>
-      <label className="check">
-        <input type="checkbox" checked={onlyNamed} onChange={(e) => { setOnlyNamed(e.target.checked); storeOnlyNamed(e.target.checked); }} />
-        Unter „Fahren“ nur beschriftete Funktionen zeigen (gilt für alle Loks in diesem Browser)
-      </label>
-      <h3>Zentrale</h3>
-      <div className="row">
-        <label>Format <ModeSelect value={addr >= 256 ? "dcc" : state.modes.loco[addr]} onChange={(m) => run(put(`/api/loco/${addr}/mode`, { mode: m }))} /></label>
-        <button onClick={() => run(api("GET", `/api/loco/${addr}/mode`))} title="Gespeichertes Format aus der Zentrale lesen">Format lesen</button>
-        <button onClick={() => run(api("GET", `/api/loco/${addr}`))}>Lok abfragen</button>
-        <button
-          onClick={async () => await sure(`Lok ${addr} aus der Zentrale entfernen? Das Senden auf dem Gleis stoppt, bis ein neuer Fahr- oder Funktionsbefehl kommt.`) && run(post(`/api/loco/${addr}/purge`))}
-        >Lok aus Zentrale entfernen</button>
-      </div>
-      <p className="hint">Das Ausgabeformat (DCC/Motorola) wird dauerhaft in der Zentrale gespeichert. Adressen ab 256 sind immer DCC.</p>
-      <h3>Binärzustand</h3>
-      <div className="row">
-        <label>Nummer (29–32767) <input type="number" min={29} max={32767} value={binary} onChange={(e) => setBinary(Number(e.target.value))} /></label>
-        <button onClick={() => run(post(`/api/loco/${addr}/binary-state`, { state: binary, on: true }))}>Ein</button>
-        <button onClick={() => run(post(`/api/loco/${addr}/binary-state`, { state: binary, on: false }))}>Aus</button>
-      </div>
+      </section>
+
+      <details className="set-card set-expert">
+        <summary><h3>Zentrale (Experten)</h3><span className="hint">Ausgabeformat, Abfragen und Binärzustand</span></summary>
+        <div className="row">
+          <label>Format <ModeSelect value={addr >= 256 ? "dcc" : state.modes.loco[addr]} onChange={(m) => run(put(`/api/loco/${addr}/mode`, { mode: m }))} /></label>
+          <button onClick={() => run(api("GET", `/api/loco/${addr}/mode`))} title="Gespeichertes Format aus der Zentrale lesen">Format lesen</button>
+          <button onClick={() => run(api("GET", `/api/loco/${addr}`))}>Lok abfragen</button>
+        </div>
+        <p className="hint">Das Ausgabeformat (DCC/Motorola) wird dauerhaft in der Zentrale gespeichert. Adressen ab 256 sind immer DCC.</p>
+        <h4>Binärzustand</h4>
+        <div className="row">
+          <label>Nummer (29–32767) <input type="number" min={29} max={32767} value={binary} onChange={(e) => setBinary(Number(e.target.value))} /></label>
+          <button onClick={() => run(post(`/api/loco/${addr}/binary-state`, { state: binary, on: true }))}>Ein</button>
+          <button onClick={() => run(post(`/api/loco/${addr}/binary-state`, { state: binary, on: false }))}>Aus</button>
+        </div>
+        <h4>Lok entfernen</h4>
+        <div className="row">
+          <button
+            className="danger"
+            onClick={async () => await sure(`Lok ${addr} aus der Zentrale entfernen? Das Senden auf dem Gleis stoppt, bis ein neuer Fahr- oder Funktionsbefehl kommt.`) && run(post(`/api/loco/${addr}/purge`))}
+          >Lok aus Zentrale entfernen</button>
+        </div>
+      </details>
     </div>
+  );
+}
+
+const INERTIA_CHOICES = [
+  { id: "", label: "Sofort", detail: "keine Verzögerung", seconds: 0 },
+  { id: "rangier", label: "Rangierlok", detail: "ca. 15 s", seconds: 15 },
+  { id: "reise", label: "Reisezug", detail: "ca. 40 s", seconds: 40 },
+  { id: "gueter", label: "Schwerer Güterzug", detail: "ca. 70 s", seconds: 70 },
+] as const;
+
+/** Small symbol for a tile: the longer the acceleration, the flatter the line. */
+function InertiaCurve({ seconds }: { seconds: number }) {
+  const x = seconds === 0 ? 2 : 2 + Math.round((seconds / 70) * 40);
+  return (
+    <svg className="inertia-curve" viewBox="0 0 48 20" width="48" height="20" aria-hidden="true">
+      <polyline points={`0,18 ${x - 2},18 ${x},2 48,2`} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+    </svg>
   );
 }
 
