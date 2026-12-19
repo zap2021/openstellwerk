@@ -26,6 +26,10 @@ export interface ScanState {
 }
 
 /** A queried address always gets an answer; only a non-idle state tells that someone actually uses this loco. */
+/** Gleiszustand aus den Meldebits der Zentrale (Status oder Systemstatus); die Reihenfolge entspricht der Schwere. */
+const powerFromFlags = (emergencyStop: boolean, shortCircuit: boolean, programming: boolean, voltageOff: boolean): TrackPower =>
+  emergencyStop ? "emergencyStop" : shortCircuit ? "shortCircuit" : programming ? "programming" : voltageOff ? "off" : "on";
+
 export const isActiveLoco = (l: LocoInfo) => l.busy || l.speed > 0 || l.emergencyStop || l.functions.some(Boolean);
 
 const MAX_SCAN = 500;
@@ -260,14 +264,14 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
       case "turnoutMode": this.modes = { ...this.modes, turnout: { ...this.modes.turnout, [m.address]: m.mode } }; break;
       case "trackPower": this.power = m.state; this.stopRampsUnlessPowered(); break;
       case "status":
-        this.power = m.emergencyStop ? "emergencyStop" : m.shortCircuit ? "shortCircuit"
-          : m.programmingMode ? "programming" : m.trackVoltageOff ? "off" : "on";
+        this.power = powerFromFlags(m.emergencyStop, m.shortCircuit, m.programmingMode, m.trackVoltageOff);
         this.stopRampsUnlessPowered();
         break;
       case "systemState":
         this.systemState = m.state;
-        // Notaus (0x01), Gleisspannung aus (0x02), Kurzschluss (0x04) oder Programmiermodus (0x20) auch dann beachten, wenn der Rundruf verloren ging
-        if (m.state.centralState & 0x27) this.ramp.cancelAll();
+        // Notaus (0x01), Gleisspannung aus (0x02), Kurzschluss (0x04), Programmiermodus (0x20): gilt auch, wenn der Rundruf verloren ging
+        this.power = powerFromFlags(!!(m.state.centralState & 0x01), !!(m.state.centralState & 0x04), !!(m.state.centralState & 0x20), !!(m.state.centralState & 0x02));
+        this.stopRampsUnlessPowered();
         break;
       case "locoInfo": {
         const prev = this.locos.get(m.info.address);

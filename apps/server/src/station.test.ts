@@ -255,6 +255,12 @@ it("Störung nur im Systemstatus (Rundruf verloren) räumt die Rampen", async ()
   // Systemstatus mit Bit „Gleisspannung aus“, ohne dass ein trackPower-Rundruf kommt
   (station as unknown as { apply(m: unknown): void }).apply({ type: "systemState", state: { centralState: 0x02, centralStateEx: 0, mainCurrent: 0, progCurrent: 0, filteredMainCurrent: 0, temperature: 0, supplyVoltage: 0, vccVoltage: 0, capabilities: 0 } });
   expect(station.snapshot().ramps).toBeUndefined();
+  expect(station.snapshot().power).toBe("off");
+  station.drive(2014, 100, true); // bekannte Störung: keine neue Rampe
+  expect(station.snapshot().ramps).toBeUndefined();
+  // Erholung nur über den Systemstatus
+  (station as unknown as { apply(m: unknown): void }).apply({ type: "systemState", state: { centralState: 0, centralStateEx: 0, mainCurrent: 0, progCurrent: 0, filteredMainCurrent: 0, temperature: 0, supplyVoltage: 0, vccVoltage: 0, capabilities: 0 } });
+  expect(station.snapshot().power).toBe("on");
   station.driveDirect(2014, 0, true);
 });
 
