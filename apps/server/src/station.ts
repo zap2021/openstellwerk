@@ -613,9 +613,11 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   }
   /** Regler/REST: bei Trägheit in der Garage über die Rampe, sonst sofort; ohne Rampe auch, solange der Server die Lok selbst fährt. */
   drive(addr: number, speed: number, forward: boolean) {
-    // Keine Rampe bei bekanntem Notaus, Kurzschluss, Gleisspannung aus oder Programmiermodus: sie würde beim Einschalten weiter anfahren.
+    // Bekannter Notaus, Kurzschluss, Gleisspannung aus oder Programmiermodus: eine Lok mit Trägheit bekommt keine Fahrstufe über 0
+    // (weder Rampe noch Sprung), sonst führe sie beim Einschalten sofort mit der vollen Zielstufe los. Die Richtung wird gesetzt.
     const unpowered = this.power !== undefined && this.power !== "on";
-    if (unpowered || this.drivesItself(addr)) this.ramp.direct(addr, speed, forward);
+    if (unpowered && this.garage.get(addr)?.inertia) { this.ramp.direct(addr, 0, forward); return; }
+    if (this.drivesItself(addr)) this.ramp.direct(addr, speed, forward);
     else this.ramp.request(addr, speed, forward);
   }
   /** Fahrautomat, Kalibrierung: laufende Rampe aufheben und sofort senden. */

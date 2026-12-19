@@ -245,9 +245,10 @@ it("drive startet keine Rampe, solange die Gleisspannung nicht an ist", async ()
   await until(() => station.snapshot().power === "off");
   station.drive(2013, 100, true);
   expect(station.snapshot().ramps).toBeUndefined();
-  station.driveDirect(2013, 0, true);
   station.setPower(true);
   await until(() => station.snapshot().power === "on");
+  await sleep(300);
+  expect(loco(2013)!.speed).toBe(0); // kein Sprung auf die Zielstufe beim Einschalten
 });
 
 it("Störung nur im Systemstatus (Rundruf verloren) räumt die Rampen", async () => {
