@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hilfe – OpenStellwerk</title>
+<meta name="description" content="Hilfe zu OpenStellwerk: Fahren, Einstellungen, realistische Beschleunigung, Stellwerk, Fahrplan, Automatik und Verwaltung.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E %3Crect width='64' height='64' rx='14' fill='%231b2320'/%3E %3Cg transform='translate(7 3) scale(0.5)'%3E %3Cpath d='M50 22C60 22 66 30 66 40C66 48 72 52 77 60C82 68 81 80 76 90C70 101 60 106 50 106C40 106 30 101 24 90C19 80 18 68 23 60C28 52 34 48 34 40C34 30 40 22 50 22Z' fill='%231b2320' stroke='%23e5ebe6' stroke-width='5' stroke-linejoin='round'/%3E %3Ccircle cx='50' cy='78' r='25' fill='%23f2b90f' opacity='.25'/%3E%3Ccircle cx='50' cy='78' r='21' fill='none' stroke='%23e5ebe6' stroke-width='2.5'/%3E%3Ccircle cx='50' cy='78' r='13' fill='%23f2b90f'/%3E %3Cpath d='M38 22C38 4 62 4 62 22' fill='none' stroke='%23e5ebe6' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M35 24Q35 14 50 14Q65 14 65 24Z' fill='%23e5ebe6'/%3E%3Cpath d='M42 21.5H58' stroke='%231b2320' stroke-width='1.5' fill='none'/%3E %3Crect x='32' y='24' width='36' height='7' rx='2.5' fill='%23e5ebe6'/%3E%3Crect x='37' y='103' width='26' height='7' rx='2.5' fill='%23e5ebe6'/%3E%3Cpath d='M58 11C62 2 73 2 76 5C74 14 64 17 58 11Z' fill='%235cc088'/%3E %3C/g%3E %3C/svg%3E">
+<link rel="stylesheet" href="fonts.css">
+<style>
+/* Layout: Stelltisch. Heller Pultgrund, schwarze Gleislinie, Abfahrtstafel und Gleisbild laufen live im selben Takt. */
+:root {
+  --bg: #e7ebe4;
+  --surface: #f5f7f2;
+  --ink: #1b2320;
+  --muted: #4f5b55;
+  --line: #c2cac2;
+  --track: #1b2320;
+  --lit: #dba000;
+  --occ: #c5321f;
+  --free: #2f7d4f;
+  --car: #2f5c9e;
+  --freight: #8a6a3c;
+  --board: #10223f;
+  --board-ink: #f1f4fa;
+  --board-dim: #a9b8d1;
+  --board-line: #2a3f63;
+  --board-late: #ffd257;
+  --board-go: #8fe3ae;
+  --display: "Barlow Condensed", "Arial Narrow", "Helvetica Neue", sans-serif;
+  --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1518; --surface: #171f24; --ink: #e5ebe6; --muted: #9eaba4; --line: #2b363b;
+    --track: #cdd7d1; --lit: #f2b90f; --occ: #ef5a45; --free: #5cc088; --car: #5b8fd6; --freight: #b58f58;
+    --board: #0b1830; --board-ink: #f1f4fa; --board-dim: #a9b8d1; --board-line: #25395c; --board-late: #ffd257; --board-go: #8fe3ae;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1518; --surface: #171f24; --ink: #e5ebe6; --muted: #9eaba4; --line: #2b363b;
+  --track: #cdd7d1; --lit: #f2b90f; --occ: #ef5a45; --free: #5cc088; --car: #5b8fd6; --freight: #b58f58;
+  --board: #0b1830; --board-ink: #f1f4fa; --board-dim: #a9b8d1; --board-line: #25395c; --board-late: #ffd257; --board-go: #8fe3ae;
+  color-scheme: dark;
+}
+
+body { background: var(--bg); color: var(--ink); font: 400 18px/1.6 var(--body); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
+a { color: inherit; text-underline-offset: 3px; }
+a:focus-visible, summary:focus-visible, button:focus-visible { outline: 2px solid var(--lit); outline-offset: 3px; }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; line-height: 1.04; margin: 0; text-wrap: balance; }
+p { margin: 0; }
+.label { font: 500 13px/1.3 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+
+/* ---------- Kopf ---------- */
+.top { display: flex; align-items: baseline; gap: 16px; padding-block: 22px; }
+.top .name { font: 700 28px/1 var(--display); letter-spacing: .03em; text-transform: uppercase; }
+.top nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 16px; }
+.top nav a { text-decoration: none; color: var(--muted); }
+.top nav a:hover { color: var(--ink); text-decoration: underline; }
+
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 48px; align-items: end; padding-block: 28px 44px; }
+.hero h1 { font-size: clamp(50px, 7.6vw, 100px); font-weight: 700; letter-spacing: -.01em; text-transform: uppercase; }
+.hero h1 em { font-style: normal; display: block; color: var(--muted); font-weight: 500; }
+.hero .lead { margin-top: 22px; max-width: 32em; font-size: 20px; }
+.hero .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+.btn { display: inline-block; font: 600 21px/1 var(--display); letter-spacing: .04em; text-transform: uppercase; text-decoration: none; padding: 14px 20px 13px; border: 2px solid var(--ink); border-radius: 3px; background: transparent; color: var(--ink); cursor: pointer; }
+.btn.go { background: var(--ink); color: var(--bg); }
+.btn:hover { border-color: var(--lit); }
+
+/* ---------- Abfahrtstafel (live) ---------- */
+.board { position: relative; overflow: hidden; background: var(--board); color: var(--board-ink); border-radius: 6px; padding: 18px 20px 8px; min-width: 0; box-shadow: 0 14px 0 -8px var(--line); }
+.board-head { display: flex; align-items: baseline; gap: 14px; padding-bottom: 12px; border-bottom: 2px solid var(--board-ink); }
+.board-head h2 { font-size: 34px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.clock { margin-left: auto; font: 500 30px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.board table { width: 100%; border-collapse: collapse; font-size: 17px; table-layout: fixed; }
+.board th { font: 400 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; text-align: left; color: var(--board-dim); padding: 12px 8px 6px 0; }
+.board td { height: 40px; padding: 0 8px 0 0; border-top: 1px solid var(--board-line); vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board col.c-t { width: 64px; } .board col.c-z { width: 21%; } .board col.c-g { width: 56px; } .board col.c-s { width: 32%; }
+.board td.t { font: 500 17px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.board td.d { font-weight: 500; }
+.board td.g { font: 500 17px/1 var(--mono); text-align: right; padding-right: 18px; }
+.board th.g { text-align: right; padding-right: 18px; }
+.board td.s { font: 400 14px/1.2 var(--mono); }
+.board td.s.late { color: var(--board-late); }
+.board td.s.go { color: var(--board-go); }
+.board tr.ch td.s { animation: flash 1.2s ease-out; }
+@keyframes flash { from { background: rgba(255, 210, 87, .35); } to { background: transparent; } }
+.board .note { font-size: 14px; line-height: 1.45; color: var(--board-dim); padding: 10px 0 8px; border-top: 1px solid var(--board-line); }
+.award { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 14px; background: var(--board-late); color: #10223f; border-radius: 4px; padding: 12px 16px; transform: translateY(140%); transition: transform .5s cubic-bezier(.2, .8, .2, 1); }
+.award.show { transform: none; }
+.award svg { flex: none; width: 38px; height: 38px; }
+.award b { display: block; font: 700 26px/1 var(--display); letter-spacing: .03em; text-transform: uppercase; }
+.award span { font: 500 13px/1.3 var(--mono); }
+
+/* ---------- Gleisbild (live) ---------- */
+.live { padding-top: 6px; }
+.livehead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding-bottom: 8px; }
+.livehead p { color: var(--muted); font-size: 16px; max-width: 46em; }
+.pause { margin-left: auto; font: 600 17px/1 var(--display); letter-spacing: .05em; text-transform: uppercase; padding: 10px 14px 9px; border: 2px solid var(--ink); border-radius: 3px; background: transparent; color: var(--ink); cursor: pointer; }
+.pause:hover { border-color: var(--lit); }
+.trackwrap { overflow-x: auto; }
+.track { display: block; width: 100%; min-width: 760px; height: auto; }
+.track .rail { stroke: var(--track); stroke-width: 6; fill: none; }
+.track .route { stroke: var(--lit); stroke-width: 6; fill: none; opacity: 0; transition: opacity .35s; }
+.track .route.on { opacity: 1; }
+.track .pf { fill: var(--free); transition: fill .3s; }
+.track .pf.busy { fill: var(--occ); }
+.track .post { fill: var(--track); }
+.track .sg { fill: var(--occ); transition: fill .3s; }
+.track .sg.go { fill: var(--free); }
+.track text { font: 500 12.5px var(--mono); fill: var(--muted); letter-spacing: .08em; }
+.track text.busy { fill: var(--occ); }
+.track .loco { fill: var(--ink); }
+.track .car { fill: var(--car); }
+.track .car.freight { fill: var(--freight); }
+.track .ln { font: 500 11px var(--mono); fill: var(--bg); letter-spacing: 0; }
+.hid { fill: none; stroke: none; }
+
+/* ---------- Abschnitte ---------- */
+section { padding-block: 56px; }
+section > .wrap > h2 { font-size: clamp(38px, 5vw, 60px); text-transform: uppercase; margin-top: 10px; }
+.intro { max-width: 38em; margin-top: 14px; color: var(--muted); }
+
+.features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px 40px; margin-top: 38px; }
+.features article { border-top: 3px solid var(--track); padding-top: 14px; min-width: 0; }
+.features h3 { font-size: 29px; display: flex; align-items: center; gap: 10px; }
+.lamp { width: 12px; height: 12px; border-radius: 50%; flex: none; background: var(--free); }
+.features p { margin-top: 8px; font-size: 17px; color: var(--muted); }
+
+/* ---------- Video ---------- */
+.film { margin-top: 34px; }
+.film video { display: block; width: 100%; max-width: 1120px; aspect-ratio: 16 / 9; background: #111514; border-radius: 8px; border: 2px solid var(--track); box-shadow: 0 14px 0 -8px var(--line); }
+.film .fine { margin-top: 18px; font-size: 14px; color: var(--muted); max-width: 46em; }
+.scenes { display: flex; flex-wrap: wrap; gap: 8px 22px; list-style: none; margin: 18px 0 0; padding: 0; font: 600 18px/1.2 var(--display); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.scenes li::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--lit); margin-right: 8px; }
+
+.needs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-top: 34px; }
+.need { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 18px 20px 20px; min-width: 0; }
+.need h3 { font-size: 27px; }
+.need p { margin-top: 8px; font-size: 17px; color: var(--muted); }
+
+.steps { list-style: none; margin: 34px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; counter-reset: halt; }
+.steps li { counter-increment: halt; border-top: 7px solid var(--track); padding: 18px 28px 0 0; position: relative; min-width: 0; }
+.steps li::before { content: counter(halt); position: absolute; top: -22px; left: 0; width: 34px; height: 34px; border-radius: 50%; background: var(--bg); border: 5px solid var(--track); font: 600 17px/24px var(--mono); text-align: center; box-sizing: border-box; }
+.steps h3 { font-size: 29px; margin-top: 14px; }
+.steps p { margin-top: 8px; font-size: 17px; color: var(--muted); }
+.help { margin-top: 30px; max-width: 40em; padding: 16px 20px; border-left: 7px solid var(--lit); background: var(--surface); font-size: 17px; }
+
+.faq { margin-top: 30px; max-width: 46em; border-top: 3px solid var(--track); }
+.faq details { border-bottom: 1px solid var(--line); }
+.faq summary { cursor: pointer; padding: 16px 0; font: 600 26px/1.15 var(--display); }
+.faq details p { padding: 0 0 18px; color: var(--muted); max-width: 40em; }
+
+footer { border-top: 3px solid var(--track); }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22px 34px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+
+@media (max-width: 860px) {
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .features, .needs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .steps { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+}
+@media (max-width: 540px) {
+  body { font-size: 17px; }
+  .features, .needs { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .board { padding: 14px 14px 6px; }
+  .board .g, .board col.c-g { display: none; }
+  .board col.c-s { width: 44%; }
+  .top nav a.opt { display: none; }
+  section { padding-block: 40px; }
+  .pause { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .board tr.ch td.s { animation: none; }
+  .award { transition: none; }
+}
+</style>
+<style>
+main.page{max-width:1000px;margin:0 auto;padding:40px 20px 72px}
+main.page h1{font-size:48px;text-transform:uppercase;margin:0 0 8px}
+main.page h2{font-size:30px;margin:0 0 10px}
+main.page h3{font-size:21px;margin:22px 0 6px}
+main.page p,main.page li{font-size:17px;line-height:1.6}
+main.page p+p{margin-top:10px}
+main.page ul,main.page ol{margin:8px 0 8px 1.2em;padding:0}
+main.page li{margin:4px 0}
+.back{display:inline-block;margin-bottom:20px}
+.hlead{color:var(--muted);font-size:19px;max-width:44em;margin-bottom:24px}
+.toc{margin-left:0 !important;display:flex;flex-wrap:wrap;gap:8px 10px;margin:0 0 36px;padding:0;list-style:none}
+.toc a{display:inline-block;padding:7px 14px;border:1px solid var(--line);border-radius:3px;background:var(--surface);text-decoration:none;font:500 15px/1.3 var(--mono)}
+.toc a:hover{border-color:var(--lit)}
+.hsec{padding:28px 0;border-top:2px solid var(--ink);scroll-margin-top:12px}
+.hsec .tip{border-left:4px solid var(--lit);background:var(--surface);padding:10px 14px;margin:14px 0;font-size:16px}
+.hsec kbd,.hsec .k{font:500 15px var(--mono);background:var(--surface);border:1px solid var(--line);border-radius:3px;padding:1px 6px;white-space:nowrap}
+.vid{margin:16px 0 8px}
+.vid video{display:block;width:100%;max-width:880px;border:2px solid var(--ink);border-radius:3px;background:#000}
+.vid figcaption{color:var(--muted);font-size:15px;margin-top:8px}
+.tiles{display:grid;margin-left:0 !important;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:14px 0;padding:0;list-style:none}
+.tiles li{border:1px solid var(--line);background:var(--surface);padding:12px 14px;margin:0}
+.tiles strong{display:block;font:600 20px/1.1 var(--display);margin-bottom:4px}
+.sw{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-1px;margin-right:4px}
+table.ht{border-collapse:collapse;width:100%;margin:12px 0;font-size:16px}
+table.ht th,table.ht td{border-bottom:1px solid var(--line);padding:8px 12px 8px 0;text-align:left;vertical-align:top}
+table.ht th{color:var(--muted);font-weight:500}
+</style>
+</head>
+<body>
+<main class="page">
+<a class="back" href="./">← Zur Projektseite</a>
+<h1>Hilfe</h1>
+<p class="hlead">So bedienst du OpenStellwerk: von der ersten Fahrt über die Einstellungen einer Lok bis zu Stellwerk, Fahrplan und Verwaltung. Alles lässt sich im Demo-Modus ohne Zentrale ausprobieren.</p>
+<ul class="toc" aria-label="Inhalt">
+  <li><a href="#start">Erste Schritte</a></li>
+  <li><a href="#fahren">Fahren</a></li>
+  <li><a href="#beschleunigung">Realistische Beschleunigung</a></li>
+  <li><a href="#einstellungen">Einstellungen einer Lok</a></li>
+  <li><a href="#automatik">Automatik je Lok</a></li>
+  <li><a href="#stellwerk">Stellwerk und Fahrstraßen</a></li>
+  <li><a href="#fahrplan">Fahrplan und Abfahrtstafel</a></li>
+  <li><a href="#selbstfahren">Selbst fahren lassen</a></li>
+  <li><a href="#regeln">Regeln der Anlage</a></li>
+  <li><a href="#verwaltung">Verwaltung und Sicherung</a></li>
+  <li><a href="#hilfe">Probleme und Fragen</a></li>
+</ul>
+
+<section class="hsec" id="start">
+<h2>Erste Schritte</h2>
+<p>OpenStellwerk läuft als kleiner Server (zum Beispiel auf einem Raspberry Pi) und wird im Browser bedient, auch auf dem Handy und Tablet. Der Server spricht mit deiner Roco/Fleischmann Z21 über das Netzwerk.</p>
+<ol>
+  <li><b>Installieren.</b> Die Schritt-für-Schritt-Anleitung für den Raspberry Pi steht auf <a href="https://github.com/zap2021/openstellwerk/blob/main/docs/INSTALLATION-RASPBERRY-PI.md" rel="noopener">GitHub</a>.</li>
+  <li><b>Anmelden.</b> Beim ersten Start gibt es den Benutzer <span class="k">admin</span> mit dem Passwort aus der Installation. Weitere Konten legst du unter Verwaltung → Anlage → Benutzer an.</li>
+  <li><b>Verbinden.</b> Unter Verwaltung findest du die Z21 im Netz oder trägst ihre Adresse ein. Oben in der Kopfzeile siehst du Verbindung und Gleisspannung.</li>
+  <li><b>Ausprobieren ohne Anlage.</b> Der <b>Demo-Modus</b> (Verwaltung) startet eine simulierte Zentrale mit Beispiel-Gleisbild, Zügen und Fahrplan. Zur Wahl stehen ein Bahnhof mit Zufahrt und ein Rundkurs.</li>
+</ol>
+<div class="tip">Die Gleisspannung ist oben rechts mit „Einschalten“ und „Ausschalten“ steuerbar. Der rote Knopf <b>Nothalt</b> unten rechts ist immer erreichbar.</div>
+</section>
+
+<section class="hsec" id="fahren">
+<h2>Fahren</h2>
+<p>Unter <b>Bedienen → Fahren</b> wählst du links eine Lok aus der Liste oder legst sie mit ihrer Adresse an. Jede Lok hat drei Untermenüs: <b>Fahren</b>, <b>Automatik</b> und <b>Einstellungen</b>.</p>
+<ul>
+  <li><b>Fahrregler:</b> Schieberegler für die Fahrstufe, dazu −10, −1, +1 und +10 und zwei Pfeile für die Fahrtrichtung.</li>
+  <li><b>Stopp</b> hält die Lok an, <b>Lok-Nothalt</b> sofort und ohne Bremsweg.</li>
+  <li><b>Funktionen:</b> Licht, Horn und weitere Funktionstasten F0–F31 mit Symbol und Namen. Welche Tasten sichtbar sind, stellst du in den Einstellungen der Lok ein.</li>
+  <li><b>Lok-Liste:</b> zeigt Bild, Name, Adresse und die aktuelle Fahrstufe. „belegt (anderer Regler)“ erscheint, wenn eine Lok von einem Handregler oder einer anderen App gesteuert wird.</li>
+</ul>
+</section>
+
+<section class="hsec" id="beschleunigung">
+<h2>Realistische Beschleunigung</h2>
+<p>Standardmäßig folgt die Lok dem Regler sofort. Für mehr Vorbildtreue stellst du je Lok ein, wie träge sie anfährt und bremst. Der Server führt die Fahrstufe dann in kleinen Schritten an die Zielgeschwindigkeit heran, beim Anfahren und beim Abbremsen.</p>
+<figure class="vid">
+  <video controls playsinline preload="metadata" poster="poster-beschleunigung.jpg" aria-label="Anleitung zur realistischen Beschleunigung: Fahrverhalten einstellen, Zielgeschwindigkeit setzen, Stopp, Gleisspannung aus">
+    <source src="beschleunigung.mp4" type="video/mp4">
+    Dein Browser kann das Video nicht abspielen. <a href="beschleunigung.mp4">Video herunterladen</a>.
+  </video>
+  <figcaption>Anleitung, gut eine Minute, ohne Ton: Beschleunigung wählen, Ziel setzen, bremsen, Gleisspannung aus.</figcaption>
+</figure>
+<h3>So stellst du sie ein</h3>
+<p>Öffne die Lok, wähle <b>Einstellungen → Fahrverhalten</b> und tippe eine Kachel an:</p>
+<ul class="tiles">
+  <li><strong>Sofort</strong>Keine Verzögerung, wie bisher. Das ist der Standard.</li>
+  <li><strong>Rangierlok</strong>Etwa 15 Sekunden von Stillstand bis Höchstgeschwindigkeit.</li>
+  <li><strong>Reisezug</strong>Etwa 40 Sekunden.</li>
+  <li><strong>Schwerer Güterzug</strong>Etwa 70 Sekunden.</li>
+</ul>
+<h3>So liest du den Fahrregler</h3>
+<ul>
+  <li>Die große Zahl ist die <b>tatsächliche</b> Geschwindigkeit der Lok.</li>
+  <li>Darunter steht <b>„Ziel N“</b>, solange die Lok noch beschleunigt oder bremst.</li>
+  <li>Im Leuchtband des Reglers ist <span class="sw" style="background:var(--lit)"></span><b>Gelb</b> die aktuelle Geschwindigkeit und <span class="sw" style="background:#4aa3ff"></span><b>Blau</b> der Weg bis zum Ziel. Hat die Lok das Ziel erreicht, verschwindet das Blau.</li>
+</ul>
+<h3>Bremsen und Anhalten</h3>
+<ul>
+  <li><b>Stopp</b> bremst ebenfalls entlang der Rampe, doppelt so schnell wie normales Langsamerwerden.</li>
+  <li>Ein <b>zweiter Druck</b>, während die Lok schon auf 0 bremst, hält sie sofort an.</li>
+  <li><b>Sofort</b> wirken immer: Lok-Nothalt, Notaus, Gleisspannung aus, ein Richtungswechsel in der Fahrt und ein Verbindungsverlust. Das gilt auch, wenn ein Handregler die Lok anhält.</li>
+</ul>
+<h3>Gleisspannung aus</h3>
+<p>Wird die Gleisspannung ausgeschaltet (von dir, durch Nothalt, Kurzschluss oder die Zentrale), gehen <b>alle Loks</b> auf Fahrstufe 0, auch solche ohne Beschleunigung. Die Fahrtrichtung bleibt erhalten. Solange die Spannung aus ist, lehnt OpenStellwerk jede Fahrstufe über 0 mit einer Meldung ab. Nach dem Einschalten fährt keine Lok von selbst los.</p>
+<div class="tip">Fahrautomat, Zielfahrt und Einmessen fahren ohne Rampe, ebenso Befehle vom Fahrpult, solange der Server die Lok gerade selbst fährt. Die Funktion ist gegen den Simulator geprüft, noch nicht an einer echten Z21. Probiere sie zuerst mit einer Lok aus.</div>
+</section>
+
+<section class="hsec" id="einstellungen">
+<h2>Einstellungen einer Lok</h2>
+<p>Unter <b>Fahren → Einstellungen</b> ist alles in vier Abschnitte sortiert:</p>
+<table class="ht">
+  <tr><th>Abschnitt</th><th>Was du dort einstellst</th></tr>
+  <tr><td><b>Allgemein</b></td><td>Name und Bild der Lok. Auf dem Handy kannst du das Bild direkt mit der Kamera aufnehmen. Der Browser verkleinert es, und es erscheint in der Lok-Liste und am Fahrregler.</td></tr>
+  <tr><td><b>Fahrverhalten</b></td><td>Die Beschleunigung: Sofort, Rangierlok, Reisezug oder Güterzug (siehe oben).</td></tr>
+  <tr><td><b>Funktionen</b></td><td>Namen und Symbole der Funktionstasten. Eine <b>Vorlage</b> für ein bekanntes Modell füllt sie für dich aus. Zuerst sind F0–F12 sichtbar, „Alle Funktionen anzeigen“ blendet den Rest ein. Mit der Option „nur beschriftete Funktionen zeigen“ bleibt der Fahrbildschirm aufgeräumt.</td></tr>
+  <tr><td><b>Zentrale (Experten)</b></td><td>Eingeklappt, weil selten nötig: Ausgabeformat DCC oder Motorola, „Lok abfragen“, Binärzustände und „Lok aus Zentrale entfernen“.</td></tr>
+</table>
+<p>Alles, was du hier einstellst, gehört zur Lok und ist Teil der Datensicherung.</p>
+</section>
+
+<section class="hsec" id="automatik">
+<h2>Automatik je Lok</h2>
+<p>Im Untermenü <b>Automatik</b> verknüpfst du Ereignisse einer Lok mit Aktionen, nach dem Muster <b>Auslöser → Bedingungen → Aktionen</b>. Ein Beispiel: Fährt die Lok an, schaltet das Fahrlicht ein; steht sie, geht die Innenbeleuchtung an.</p>
+<ul>
+  <li><b>Auslöser:</b> Lok fährt an oder hält an, beschleunigt oder bremst, Richtung wechselt, Lok-Nothalt, Funktion wird ein- oder ausgeschaltet.</li>
+  <li><b>Bedingungen:</b> Richtung, fährt oder steht, Funktion ein oder aus. Alle müssen zutreffen.</li>
+  <li><b>Aktionen:</b> Funktion ein-, ausschalten oder umschalten, auf Wunsch mit Verzögerung und Dauer.</li>
+</ul>
+</section>
+
+<section class="hsec" id="stellwerk">
+<h2>Stellwerk und Fahrstraßen</h2>
+<p>Im <b>Gleisbild-Editor</b> (Verwaltung) zeichnest du deine Anlage auf einem Kachelraster und verknüpfst Felder mit Weichen, Signalen und Besetztmeldern. Gleisfelder fasst du zu <b>Blöcken</b> zusammen; ein Block gilt als belegt, sobald einer seiner Melder belegt meldet.</p>
+<ul>
+  <li><b>Gesicherte Fahrstraßen:</b> Eine Fahrstraße wird nur eingestellt, wenn alle ihre Blöcke sicher frei sind. Die Weichen werden zuerst gestellt, das Signal erst, wenn alle Lagen zurückgemeldet sind.</li>
+  <li><b>Verriegelung:</b> Die Weichen einer Fahrstraße lassen sich nicht von Hand umstellen. Fährt der Zug ein, geht das Signal auf Halt. Die Fahrstraße löst sich auf, sobald der Zug angekommen ist.</li>
+  <li><b>Störung:</b> Wird eine Weiche verstellt, fällt ein Block aus oder melden die Weichen nicht rechtzeitig, geht die Fahrstraße in Störung. Das Signal steht dann auf Halt, bis du quittierst.</li>
+  <li><b>Fahren + Stellwerk:</b> Dieser Reiter zeigt Fahrregler und Gleisbild nebeneinander, auf schmalen Bildschirmen schaltest du zwischen beiden um.</li>
+  <li><b>Weichen und Signale</b> schaltest du auch einzeln in den Reitern „Weichen“ und „Signale“.</li>
+</ul>
+<div class="tip">Die Sicherung braucht Besetztmelder (R-BUS, LocoNet oder CAN). Ohne sie lassen sich gesicherte Fahrstraßen nicht einstellen.</div>
+</section>
+
+<section class="hsec" id="fahrplan">
+<h2>Fahrplan und Abfahrtstafel</h2>
+<ul>
+  <li><b>Züge</b> (Verwaltung → Züge): Name, Nummer wie „RE 1“ und Lokadresse. Den Standort setzt du von Hand. Ist er unsicher, startet der Zug keine Fahrplanfahrt.</li>
+  <li><b>Fahrten</b> (Verwaltung → Fahrplan): Ein Zug fährt zu einer Abfahrtszeit auf einer gesicherten Fahrstraße, mit Haltezeit und Zieltext. Mit <b>Takt</b> wiederholt sich die Fahrt alle N Minuten.</li>
+  <li><b>Fahrplanuhr</b> (Bedienen → Fahrplan): eigene Modellzeit mit Faktor 1 bis 120, unabhängig von der Z21-Uhr.</li>
+  <li><b>Abfahrtstafel:</b> Die Adresse <span class="k">/#/anzeige</span> deines Servers zeigt auf einem zweiten Bildschirm Fahrplanuhr, nächste Abfahrten, eingestellte Fahrstraßen und das Gleisbild live, ohne Bedienelemente.</li>
+</ul>
+</section>
+
+<section class="hsec" id="selbstfahren">
+<h2>Selbst fahren lassen</h2>
+<ul>
+  <li><b>Fahrautomat:</b> Der Server fährt eine Lok über eine gesicherte Fahrstraße, bremst beim Einfahren in den Zielblock auf Kriechfahrt und hält dort an. Weichen und Signale bleiben Sache der Sicherung.</li>
+  <li><b>Zielfahrt</b> (Bedienen → Fahrplan): Du wählst Zug und Zielblock, der Server sucht die kürzeste Kette gesicherter Fahrstraßen und stellt sie Abschnitt für Abschnitt.</li>
+  <li><b>Einmessen</b> (Verwaltung → Programmieren): Misst die Geschwindigkeit einer Lok je Fahrstufe über zwei Blöcke und erstellt eine Kennlinie. Sie zeigt am Fahrregler die Geschwindigkeit in km/h.</li>
+</ul>
+<div class="tip">Diese drei Funktionen sind mit Tests und im Demo-Modus geprüft, noch nicht an einer echten Anlage. Beginne mit niedriger Fahrstufe und bleib beim ersten Versuch am Nothalt.</div>
+</section>
+
+<section class="hsec" id="regeln">
+<h2>Regeln der Anlage</h2>
+<p>Unter Verwaltung → Anlage → Regeln legst du Regeln an, die von Rückmeldern ausgelöst werden: <b>Auslöser → Bedingungen → Aktionen</b>.</p>
+<ul>
+  <li><b>Auslöser:</b> Ein Block wird belegt oder frei, auf Wunsch erst nach einer einstellbaren Zeit. Oder ein <b>Taster</b>: Die Regel erscheint als Knopf oben in der Bedienung, auch für Benutzer ohne Admin-Rolle.</li>
+  <li><b>Aktionen:</b> Weiche oder Signal stellen, Fahrstraße anfordern oder auflösen, die Lok im Block anhalten. Alle Stellbefehle laufen über die Sicherung.</li>
+</ul>
+</section>
+
+<section class="hsec" id="verwaltung">
+<h2>Verwaltung und Sicherung</h2>
+<table class="ht">
+  <tr><th>Thema</th><th>Wo und was</th></tr>
+  <tr><td><b>Benutzer und Rollen</b></td><td>Zwei Rollen: <b>Benutzer</b> dürfen fahren, schalten und ansehen. <b>Admin</b> darf zusätzlich die ganze Verwaltung nutzen. Passwörter liegen nur als Hash auf dem Server.</td></tr>
+  <tr><td><b>Datensicherung</b></td><td>Verwaltung → Datensicherung lädt Loks, Gleisbild, Züge, Fahrplan, Lok-Bilder, Automatismen, Regeln, Kennlinien, Erfolge und Benutzer herunter. Beim Wiederherstellen wählst du die Teile einzeln aus, vorher wird alles geprüft.</td></tr>
+  <tr><td><b>Verlauf</b></td><td>Verwaltung → Diagnose → Verlauf zeigt, was die Anlage getan hat, mit Zeit und Ergebnis. „nur Probleme“ filtert auf Fehlschläge.</td></tr>
+  <tr><td><b>CV-Programmierung</b></td><td>Programmiergleis und Programmieren auf dem Hauptgleis (POM) für Loks und Zubehör.</td></tr>
+  <tr><td><b>Kamera</b></td><td>Kameras richtest du in der Verwaltung ein. Der Schalter „Kamera“ in der Kopfzeile blendet sie ein und aus.</td></tr>
+  <tr><td><b>Als App</b></td><td>Auf dem Handy: im Browser „Zum Home-Bildschirm“. Das Vollbild-Symbol in der Kopfzeile blendet die Browserleisten aus.</td></tr>
+  <tr><td><b>Erfolge</b></td><td>Eine kleine Wertung je Anlage und Benutzer, etwa „Anfahrer“ nach zehn Fahrten.</td></tr>
+</table>
+</section>
+
+<section class="hsec" id="hilfe">
+<h2>Probleme und Fragen</h2>
+<ul>
+  <li><b>Problem melden:</b> Die Kopfzeile jeder Seite hat den Knopf „Problem melden“. Du siehst vorher genau den Text, der gesendet wird.</li>
+  <li><b>Die Lok fährt nicht los:</b> Prüfe, ob die Gleisspannung an ist. Bei „aus“ werden Fahrstufen über 0 abgelehnt. Prüfe außerdem, ob die Lok im Simulator oder in der Zentrale vorhanden ist.</li>
+  <li><b>„belegt (anderer Regler)“:</b> Die Lok wird von einem Handregler oder einer anderen App gesteuert. Eine Lok, die der Server selbst fährt, wird nicht so markiert.</li>
+  <li><b>Fragen und Wünsche:</b> <a href="https://github.com/zap2021/openstellwerk/issues" rel="noopener">Issues auf GitHub</a> oder <a href="mailto:mail@openstellwerk.de">mail@openstellwerk.de</a>.</li>
+</ul>
+</section>
+</main>
+</body>
+</html>
