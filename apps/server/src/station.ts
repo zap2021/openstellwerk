@@ -264,7 +264,11 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
           : m.programmingMode ? "programming" : m.trackVoltageOff ? "off" : "on";
         this.stopRampsUnlessPowered();
         break;
-      case "systemState": this.systemState = m.state; break;
+      case "systemState":
+        this.systemState = m.state;
+        // Notaus (0x01), Gleisspannung aus (0x02), Kurzschluss (0x04) oder Programmiermodus (0x20) auch dann beachten, wenn der Rundruf verloren ging
+        if (m.state.centralState & 0x27) this.ramp.cancelAll();
+        break;
       case "locoInfo": {
         const prev = this.locos.get(m.info.address);
         this.locos.set(m.info.address, m.info);
@@ -454,7 +458,10 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   }
 
   /* ---- more driving ---- */
-  locoEStop(addr: number) { this.client.send(cmd.locoEStop(addr)); }
+  locoEStop(addr: number) {
+    this.ramp.cancel(addr); // nicht auf die Rückmeldung der Zentrale warten
+    this.client.send(cmd.locoEStop(addr));
+  }
   purgeLoco(addr: number) {
     this.client.send(cmd.purgeLoco(addr));
     this.locos.delete(addr);
@@ -602,7 +609,9 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   }
   /** Regler/REST: bei Trägheit in der Garage über die Rampe, sonst sofort; ohne Rampe auch, solange der Server die Lok selbst fährt. */
   drive(addr: number, speed: number, forward: boolean) {
-    if (this.drivesItself(addr)) this.ramp.direct(addr, speed, forward);
+    // Keine Rampe bei bekanntem Notaus, Kurzschluss, Gleisspannung aus oder Programmiermodus: sie würde beim Einschalten weiter anfahren.
+    const unpowered = this.power !== undefined && this.power !== "on";
+    if (unpowered || this.drivesItself(addr)) this.ramp.direct(addr, speed, forward);
     else this.ramp.request(addr, speed, forward);
   }
   /** Fahrautomat, Kalibrierung: laufende Rampe aufheben und sofort senden. */

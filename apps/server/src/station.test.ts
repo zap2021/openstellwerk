@@ -105,6 +105,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Lok mit Trägheit „rangier“ auf bekannte Stufe 0 bringen und eine Rampe auf 100 starten. */
 async function startRamp(addr: number) {
   station.setPower(true);
+  await until(() => station.snapshot().power === "on"); // vorher fährt drive() ohne Rampe
   station.setGarageEntry(addr, { inertia: "rangier" });
   station.driveDirect(addr, 0, true);
   await until(() => loco(addr)?.speed === 0);
@@ -226,6 +227,35 @@ it("setPower(false) hebt die Rampen sofort auf", async () => {
   expect(station.snapshot().ramps).toBeUndefined();
   station.setPower(true);
   await until(() => station.snapshot().power === "on");
+});
+
+it("locoEStop hebt die Rampe sofort auf, ohne auf die Rückmeldung zu warten", async () => {
+  await startRamp(2012);
+  station.locoEStop(2012);
+  expect(station.snapshot().ramps).toBeUndefined();
+  await until(() => !!loco(2012)?.emergencyStop);
+  station.driveDirect(2012, 0, true);
+});
+
+it("drive startet keine Rampe, solange die Gleisspannung nicht an ist", async () => {
+  station.setGarageEntry(2013, { inertia: "rangier" });
+  station.driveDirect(2013, 0, true);
+  await until(() => loco(2013)?.speed === 0);
+  station.client.send(cmd.trackPowerOff());
+  await until(() => station.snapshot().power === "off");
+  station.drive(2013, 100, true);
+  expect(station.snapshot().ramps).toBeUndefined();
+  station.driveDirect(2013, 0, true);
+  station.setPower(true);
+  await until(() => station.snapshot().power === "on");
+});
+
+it("Störung nur im Systemstatus (Rundruf verloren) räumt die Rampen", async () => {
+  await startRamp(2014);
+  // Systemstatus mit Bit „Gleisspannung aus“, ohne dass ein trackPower-Rundruf kommt
+  (station as unknown as { apply(m: unknown): void }).apply({ type: "systemState", state: { centralState: 0x02, centralStateEx: 0, mainCurrent: 0, progCurrent: 0, filteredMainCurrent: 0, temperature: 0, supplyVoltage: 0, vccVoltage: 0, capabilities: 0 } });
+  expect(station.snapshot().ramps).toBeUndefined();
+  station.driveDirect(2014, 0, true);
 });
 
 it("drive fährt ohne Rampe, solange der Server die Lok selbst fährt (Fahrautomat, Einmessen)", async () => {

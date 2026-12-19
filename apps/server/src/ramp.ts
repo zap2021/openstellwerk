@@ -68,7 +68,8 @@ export class RampController {
   observe(addr: number, speed: number, forward: boolean): void {
     const r = this.ramps.get(addr);
     if (!r) return;
-    if (forward !== r.forward || (speed !== r.sent && speed !== r.prevSent)) this.cancel(addr);
+    // Ein gemeldeter Halt gilt immer, sobald wir schon eine Stufe über 0 gesendet haben: er darf nicht als altes Echo der Stufe 0 gelten.
+    if (forward !== r.forward || (speed === 0 && r.sent > 0) || (speed !== r.sent && speed !== r.prevSent)) this.cancel(addr);
   }
 
   /** Rampe aufheben und sofort senden. */

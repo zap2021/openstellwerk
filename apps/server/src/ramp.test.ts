@@ -164,6 +164,18 @@ describe("RampController", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("observe: gemeldeter Halt gilt auch in der ersten Anfahrstufe (nicht als altes Echo der Stufe 0)", () => {
+    const { ramp, send, sent } = setup({ inertia: "rangier" });
+    ramp.request(ADDR, 126, true);
+    vi.advanceTimersByTime(250);
+    expect(sent.filter((x) => x > 0).length).toBe(1); // erst eine Stufe über 0 gesendet, prevSent ist noch 0
+    send.mockClear();
+    ramp.observe(ADDR, 0, true);
+    expect(ramp.targets()).toEqual({});
+    vi.advanceTimersByTime(5000);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("observe: fremder Richtungswechsel hebt die Rampe auf", () => {
     const { ramp, send, sent } = setup({ inertia: "rangier" });
     ramp.request(ADDR, 126, true);
