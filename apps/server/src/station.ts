@@ -622,7 +622,11 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
     // Bekannter Notaus, Kurzschluss, Gleisspannung aus oder Programmiermodus: eine Lok mit Trägheit bekommt keine Fahrstufe über 0
     // (weder Rampe noch Sprung), sonst führe sie beim Einschalten sofort mit der vollen Zielstufe los. Die Richtung wird gesetzt.
     const unpowered = this.power !== undefined && this.power !== "on";
-    if (unpowered && this.garage.get(addr)?.inertia) { this.ramp.direct(addr, 0, forward); return; }
+    if (unpowered && this.garage.get(addr)?.inertia) {
+      this.ramp.direct(addr, 0, forward);
+      if (speed > 0) throw Object.assign(new Error("Die Gleisspannung ist aus. Bitte erst einschalten, dann die Fahrstufe einstellen."), { statusCode: 409 });
+      return;
+    }
     if (this.drivesItself(addr)) this.ramp.direct(addr, speed, forward);
     else this.ramp.request(addr, speed, forward);
   }

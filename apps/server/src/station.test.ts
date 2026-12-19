@@ -243,7 +243,7 @@ it("drive startet keine Rampe, solange die Gleisspannung nicht an ist", async ()
   await until(() => loco(2013)?.speed === 0);
   station.client.send(cmd.trackPowerOff());
   await until(() => station.snapshot().power === "off");
-  station.drive(2013, 100, true);
+  expect(() => station.drive(2013, 100, true)).toThrow(/Gleisspannung ist aus/); // klare Meldung statt stillem Verwerfen
   expect(station.snapshot().ramps).toBeUndefined();
   station.setPower(true);
   await until(() => station.snapshot().power === "on");
@@ -257,7 +257,7 @@ it("Störung nur im Systemstatus (Rundruf verloren) räumt die Rampen", async ()
   (station as unknown as { apply(m: unknown): void }).apply({ type: "systemState", state: { centralState: 0x02, centralStateEx: 0, mainCurrent: 0, progCurrent: 0, filteredMainCurrent: 0, temperature: 0, supplyVoltage: 0, vccVoltage: 0, capabilities: 0 } });
   expect(station.snapshot().ramps).toBeUndefined();
   expect(station.snapshot().power).toBe("off");
-  station.drive(2014, 100, true); // bekannte Störung: keine neue Rampe
+  expect(() => station.drive(2014, 100, true)).toThrow(/Gleisspannung/); // bekannte Störung: keine neue Rampe
   expect(station.snapshot().ramps).toBeUndefined();
   // Erholung nur über den Systemstatus
   (station as unknown as { apply(m: unknown): void }).apply({ type: "systemState", state: { centralState: 0, centralStateEx: 0, mainCurrent: 0, progCurrent: 0, filteredMainCurrent: 0, temperature: 0, supplyVoltage: 0, vccVoltage: 0, capabilities: 0 } });
