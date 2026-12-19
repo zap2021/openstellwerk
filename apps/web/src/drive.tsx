@@ -58,11 +58,12 @@ function useCandidates(state: StationState): Candidate[] {
       c.name = g.name;
       c.imageVersion = g.imageVersion;
     }
+    const own = new Set(state.ownLocos ?? []);
     for (const l of state.locos) {
       if (!isActive(l)) continue;
       const c = get(l.address);
       c.active = true;
-      c.busy = l.busy;
+      c.busy = l.busy && !own.has(l.address); // „busy“ nach eigenem Befehl kommt von uns, nicht von einem anderen Regler
       via(c, "Zentrale");
     }
     const now = Date.now();
@@ -75,7 +76,7 @@ function useCandidates(state: StationState): Candidate[] {
     for (const d of state.loconetDetectors) if (d.locoAddress && d.occupied !== false) { const c = get(d.locoAddress); c.onTrack = true; via(c, "Melder"); }
     for (const d of state.canDetectors) for (const p of d.ports) for (const l of p.locos) if (l.address > 0) { const c = get(l.address); c.onTrack = true; via(c, "Melder"); }
     return [...map.values()].sort((a, b) => a.address - b.address);
-  }, [state.garage, state.locos, state.railcom, state.loconetDetectors, state.canDetectors]);
+  }, [state.garage, state.locos, state.ownLocos, state.railcom, state.loconetDetectors, state.canDetectors]);
 }
 
 function status(c: Candidate) {

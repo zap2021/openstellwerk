@@ -79,6 +79,8 @@ export interface StationState {
   calibration?: { tables: Record<string, Calibration>; run?: MeasureView };
   /** Zielfahrstufe je Adresse, nur für Loks, deren Rampe (Trägheit) gerade läuft (apps/server/src/ramp.ts) */
   ramps?: Record<number, number>;
+  /** Adressen, die der Server selbst befehligt hat: deren „busy“ heißt nicht „anderer Regler“ */
+  ownLocos?: number[];
 }
 
 /** Identität im letzten Zustandsabzug. Ein Wechsel darf keine wartenden Aktionen übernehmen. */

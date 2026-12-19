@@ -139,6 +139,8 @@ export interface StationState {
   calibration?: { tables: Record<string, Calibration>; run?: MeasureView };
   /** Zielfahrstufe je Adresse, nur für Loks, deren Rampe (Trägheit) gerade läuft. */
   ramps?: Record<number, number>;
+  /** Adressen, die dieser Server selbst befehligt hat (siehe Station.driven). */
+  ownLocos?: number[];
 }
 
 /** Progress of a route that is being set. */
@@ -180,11 +182,13 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   drivesItself: (addr: number) => boolean = () => false;
   /** Führt Regler-Fahrbefehle bei Loks mit Trägheit langsam an das Ziel heran. */
   private ramp: RampController;
+  /** Loks, die wir selbst befehligt haben: ihr „busy“-Flag in der Zentrale kommt von uns und heißt nicht „anderer Regler“. */
+  private driven = new Set<number>();
 
   constructor(readonly garage = new Garage()) {
     super();
     this.ramp = new RampController({
-      send: (addr, speed, forward) => this.client.send(cmd.setLocoDrive(addr, speed, forward)),
+      send: (addr, speed, forward) => { this.client.send(cmd.setLocoDrive(addr, speed, forward)); this.driven.add(addr); },
       currentSpeed: (addr) => this.locos.get(addr)?.speed,
       currentForward: (addr) => this.locos.get(addr)?.forward,
       inertia: (addr) => this.garage.get(addr)?.inertia,
@@ -194,6 +198,7 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
     this.client.on("close", () => {
       this.monitors = { ...NO_MONITORS };
       this.ramp.cancelAll();
+      this.driven.clear();
       this.emit("state", this.snapshot());
     });
   }
@@ -225,6 +230,7 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
       scan: this.scanState,
       demo: this.demo || undefined,
       ...(Object.keys(ramps).length ? { ramps } : {}),
+      ...(this.driven.size ? { ownLocos: [...this.driven].sort((a, b) => a - b) } : {}),
       ...Object.assign({}, ...this.extras.map((f) => f())),
     };
   }
@@ -625,8 +631,9 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   stopLoco(addr: number, forward: boolean) {
     this.ramp.cancel(addr);
     this.client.send(cmd.setLocoDrive(addr, 0, forward, 128, true));
+    this.driven.add(addr);
   }
-  setFunction(addr: number, fn: number, action: "on" | "off" | "toggle") { this.client.send(cmd.setLocoFunction(addr, fn, action)); }
+  setFunction(addr: number, fn: number, action: "on" | "off" | "toggle") { this.client.send(cmd.setLocoFunction(addr, fn, action)); this.driven.add(addr); }
   setTurnout(addr: number, output: 0 | 1) {
     // Activate, then release shortly after so the magnet coil is not held (standard Z21 practice).
     this.client.send(cmd.setTurnout(addr, output, true));

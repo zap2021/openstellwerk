@@ -265,6 +265,15 @@ it("Störung nur im Systemstatus (Rundruf verloren) räumt die Rampen", async ()
   station.driveDirect(2014, 0, true);
 });
 
+it("ownLocos nennt Loks, die der Server selbst befehligt hat; nach Verbindungsende leer", async () => {
+  expect(station.snapshot().ownLocos ?? []).not.toContain(2015);
+  station.setPower(true);
+  station.drive(2015, 10, true);
+  station.setFunction(2016, 0, "on");
+  expect(station.snapshot().ownLocos).toEqual(expect.arrayContaining([2015, 2016]));
+  station.driveDirect(2015, 0, true);
+});
+
 it("drive fährt ohne Rampe, solange der Server die Lok selbst fährt (Fahrautomat, Einmessen)", async () => {
   station.setPower(true);
   station.setGarageEntry(2012, { inertia: "rangier" });
@@ -283,6 +292,8 @@ it("drive fährt ohne Rampe, solange der Server die Lok selbst fährt (Fahrautom
 
 it("Verbindung schließen räumt ramps", async () => {
   await startRamp(2006);
+  expect(station.snapshot().ownLocos).toBeDefined();
   station.client.disconnect();
   expect(station.snapshot().ramps).toBeUndefined();
+  expect(station.snapshot().ownLocos).toBeUndefined();
 });
