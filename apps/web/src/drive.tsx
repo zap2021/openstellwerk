@@ -315,12 +315,12 @@ function Throttle({ addr, state, run, garage, fresh }: { addr: number; state: St
       <div className="speedo">
         <strong className="big">{actual}</strong>
         <span className="dir">{actual === 0 ? "steht" : forward ? "vorwärts" : "rückwärts"}{actual > 0 && cal ? `, ≈ ${kmh(cal, actual)} km/h` : ""}</span>
-        {target !== undefined && <span className="dir ramp-target">Ziel {target}</span>}
+        {target !== undefined && <span className="dir ramp-target"><i className="ramp-swatch" aria-hidden="true" />Ziel {target}</span>}
       </div>
       <input
         className="slider"
         aria-label="Fahrstufe"
-        style={{ "--p": speed / 126 } as React.CSSProperties}
+        style={{ "--lo": Math.min(actual, speed) / 126, "--hi": Math.max(actual, speed) / 126 } as React.CSSProperties}
         type="range"
         min={0}
         max={126}

@@ -2,7 +2,7 @@
    Zustände leuchten wie am Gleisbildstellwerk: gelb = gestellt/gewählt, rot = belegt/Störung, grün nur für Signal „Fahrt“ und Gleisspannung.
    Nachtschaltung ist der Standard (dunkle Felder für den abgedunkelten Anlagenraum); data-theme="day" am <html> schaltet helle Felder ein. */
 :root {
-  --lit: #ffb81c; --lamp-red: #e3262d; --lamp-green: #2fa84f; --slot: #0a1016; --slot-ink: #f0f4f7;
+  --lit: #ffb81c; --ramp: #4aa3ff; --lamp-red: #e3262d; --lamp-green: #2fa84f; --slot: #0a1016; --slot-ink: #f0f4f7;
   /* Pult */
   --bg: #0d151c; --fg: #e3eaf0; --muted: #8fa1b0; --line: #2b3a47;
   --surface: #25333f; --surface-2: #2c3b48;
@@ -15,6 +15,7 @@
   color-scheme: dark;
 }
 :root[data-theme="day"] {
+  --ramp: #1f6fd6;
   --bg: #dfe6ec; --fg: #0f1a24; --muted: #43566a; --line: #aab8c5; --surface: #e8eef3; --surface-2: #dbe4eb;
   --accent: #6d4e00; --danger: #b3141b; --ok: #1b6f33; --warn: #8f4700; --focus: #0f1a24;
   --field: #f5f8fa; --field-2: #dbe4eb; --field-fg: #0f1a24; --field-muted: #43566a; --field-line: #aab8c5; --field-key: #e8eef3;
@@ -349,9 +350,12 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 @keyframes melder { 50% { opacity: .35; } }
 /* Fahrstufe als Leuchtband im Schlitz; --p (0..1) setzt das Fahrpult */
 .slider { appearance: none; -webkit-appearance: none; height: 36px; border: 0; background: transparent; }
-.slider::-webkit-slider-runnable-track { height: 14px; border-radius: 2px; background: linear-gradient(to right, var(--lit) calc(var(--p, 0) * 100%), var(--slot) 0); border: 3px solid var(--slot); }
-.slider::-moz-range-track { height: 8px; border-radius: 2px; background: var(--slot); border: 3px solid var(--slot); }
-.slider::-moz-range-progress { height: 8px; background: var(--lit); }
+/* Ist (gelb) bis --lo, dann der Weg zum Ziel (blau) bis --hi; ohne Rampe fallen --lo und --hi zusammen */
+.slider::-webkit-slider-runnable-track { height: 14px; border-radius: 2px; background: linear-gradient(to right, var(--lit) calc(var(--lo, 0) * 100%), var(--ramp) 0 calc(var(--hi, 0) * 100%), var(--slot) 0); border: 3px solid var(--slot); }
+.slider::-moz-range-track { height: 8px; border-radius: 2px; background: linear-gradient(to right, var(--lit) calc(var(--lo, 0) * 100%), var(--ramp) 0 calc(var(--hi, 0) * 100%), var(--slot) 0); border: 3px solid var(--slot); }
+.slider::-moz-range-progress { height: 8px; background: transparent; }
+.ramp-target { color: var(--fg); display: inline-flex; align-items: center; gap: 6px; }
+.ramp-swatch { width: 12px; height: 12px; border-radius: 2px; background: var(--ramp); display: inline-block; }
 .slider::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 34px; margin-top: -13px; border-radius: 2px; background: var(--surface); border: 2px solid var(--fg); }
 .slider::-moz-range-thumb { width: 18px; height: 30px; border-radius: 2px; background: var(--surface); border: 2px solid var(--fg); }
 button.danger, .big-stop { font-weight: 600; }
