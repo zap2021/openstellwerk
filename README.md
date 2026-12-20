@@ -85,6 +85,10 @@ Bei Netzwerkkameras einen kleinen Stream (Substream) wählen, jedes Bild läuft 
 
 Build und manueller Produktionsstart wurden auf einem Raspberry Pi mit Raspbian 11 (ARMv7) getestet; die vollständige Installation als Dienst noch nicht.
 
+### Systemstatus
+
+Verwaltung → Verbindung → Systemstatus (nur Admin) zeigt den Zustand des Rechners, auf dem OpenStellwerk läuft: Prozessorauslastung (gesamt und je Kern), Last, Temperatur, Arbeitsspeicher und Auslagerung, Größe und Füllstand der Datenträger bzw. der SD-Karte, Netzwerkadressen, Laufzeit und auf dem Raspberry Pi einen Hinweis auf Unterspannung oder Drosselung. Die Werte stammen aus dem Betriebssystem (`/proc`, `/sys`) und werden alle 3 Sekunden aufgefrischt, solange die Seite offen ist; `GET /api/system` liefert sie als JSON.
+
 ### Version und Update
 
 Die installierte Version steht oben in der Kopfzeile neben „OpenStellwerk“ (z. B. `v0.11.0`) und über `GET /api/version`. Sie kommt aus dem `version`-Feld der `package.json`; Releases sind Git-Tags der Form `vX.Y.Z` mit einem GitHub-Release im öffentlichen Repository `zap2021/openstellwerk`.

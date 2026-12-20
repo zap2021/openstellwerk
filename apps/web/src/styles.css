@@ -496,3 +496,24 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
 .set-expert > summary h3 { margin: 0; }
 .set-expert > summary::before { content: "▸"; color: var(--muted); }
 .set-expert[open] > summary::before { content: "▾"; }
+
+/* Verwaltung → Systemstatus */
+.sysstatus { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+.sysstatus > .hint { grid-column: 1 / -1; margin: 0; }
+.sysstatus .set-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--field-2); padding: 4px 14px 14px; margin: 0; }
+.sysstatus .set-card h3 { margin: 10px 0 6px; font-size: 15px; color: var(--fg); }
+.sysstatus .big { font-size: 28px; font-weight: 600; margin: 4px 0 8px; font-variant-numeric: tabular-nums; }
+.sysstatus .big .hint { font-size: 13px; font-weight: 400; }
+.sysstatus .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 10px 0 0; font-size: 14px; }
+.sysstatus .kv > div { display: contents; }
+.sysstatus .kv dt { color: var(--muted); }
+.sysstatus .kv dd { margin: 0; overflow-wrap: anywhere; }
+.sysstatus .kv dd.warn { color: var(--warn, #d99100); } .sysstatus .kv dd.crit { color: var(--danger, #e5484d); font-weight: 600; }
+.meter { height: 10px; border-radius: 5px; background: var(--field); border: 1px solid var(--line); overflow: hidden; }
+.meter > i { display: block; height: 100%; background: var(--ok, #3fb071); transition: width .6s ease; }
+.meter.warn > i { background: var(--warn, #d99100); } .meter.crit > i { background: var(--danger, #e5484d); }
+.sysstatus .cores { display: grid; grid-template-columns: repeat(auto-fit, minmax(54px, 1fr)); gap: 6px 8px; margin: 10px 0 0; }
+.sysstatus .core { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); text-align: center; }
+.sysstatus .disk { margin: 10px 0 4px; } .sysstatus .disk .meter { margin: 4px 0 0; }
+.sysstatus .diskhead { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+.sysstatus .disk p.hint { margin: 4px 0 0; }

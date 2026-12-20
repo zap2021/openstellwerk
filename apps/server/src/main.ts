@@ -16,6 +16,7 @@ import { CalibrationRunner, CalibrationStore, registerCalibrationRoutes } from "
 import type { Train } from "@openstellwerk/timetable";
 import { EventLog, registerHistoryRoutes } from "./history.js";
 import { UpdateService, registerUpdateRoutes } from "./update.js";
+import { SystemInfoService, registerSystemRoutes } from "./system-info.js";
 import { LayoutRuleEngine, LayoutRuleStore, locosInBlock, registerLayoutRuleRoutes } from "./layout-rules.js";
 import { CameraStore, registerCameraRoutes } from "./cameras.js";
 import { discover } from "./z21-client.js";
@@ -337,6 +338,7 @@ const updates = new UpdateService({
   log: (text, ok) => history.add("update", text, ok),
 });
 registerUpdateRoutes(app, updates);
+registerSystemRoutes(app, new SystemInfoService(undefined, dataDir));
 station.addExtra(() => ({ update: updates.summary() }));
 if (setting("UPDATE_CHECK") !== "0") updates.startChecking();
 

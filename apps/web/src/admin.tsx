@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type Camera, type LocoNetLine, type SessionUser, type StationState } from "./api";
 import { BackupPanel } from "./backup";
+import { SystemStatusPage } from "./system-status";
 import { UsersPage } from "./users";
 import { AchievementsPanel } from "./achievements";
 import { CamerasTab } from "./camera";
@@ -24,11 +25,11 @@ const put = (url: string, body?: unknown) => api("PUT", url, body);
 
 export type AdminPage =
   | "station" | "network" | "update" | "history" | "layout" | "rules" | "trains" | "locos" | "timetable" | "cameras" | "users" | "achievements" | "backup" | "cv" | "calibration" | "rmbus" | "clock" | "boosters" | "device"
-  | "railcom" | "loconet" | "detectors" | "monitor";
+  | "railcom" | "loconet" | "detectors" | "monitor" | "system";
 
 /** The administration area, grouped; the order here is the order in the navigation. */
 export const ADMIN_GROUPS: { title: string; icon: IconName; pages: [AdminPage, string][] }[] = [
-  { title: "Verbindung", icon: "connection", pages: [["station", "Zentrale und Demo"], ["network", "Netzwerk"], ["update", "Update"]] },
+  { title: "Verbindung", icon: "connection", pages: [["station", "Zentrale und Demo"], ["network", "Netzwerk"], ["update", "Update"], ["system", "Systemstatus"]] },
   { title: "Anlage", icon: "layout", pages: [["layout", "Gleisbild bearbeiten"], ["rules", "Regeln"], ["trains", "Züge"], ["locos", "Loks suchen"], ["timetable", "Fahrplan"], ["cameras", "Kameras einrichten"], ["users", "Benutzer"], ["achievements", "Erfolge"], ["backup", "Datensicherung"]] },
   { title: "Programmieren", icon: "program", pages: [["cv", "CV-Programmierung"], ["calibration", "Einmessen"]] },
   { title: "Hardware", icon: "hardware", pages: [["rmbus", "R-BUS"], ["clock", "Modellbahn-Uhr"], ["boosters", "Booster"], ["device", "Gerät"]] },
@@ -44,7 +45,7 @@ const HAS_OWN_HEADING: AdminPage[] = ["station", "update", "history", "layout", 
 /** A Z21 offers everything; zLink boosters/decoders (behind a 10838 Z21 pro LINK) only a small part of the protocol. */
 export function adminPages(state?: StationState): AdminPage[] {
   const kind = state?.hw?.kind;
-  const always: AdminPage[] = ["station", "update", "history", "cameras", "users", "achievements", "backup", "monitor"];
+  const always: AdminPage[] = ["station", "update", "system", "history", "cameras", "users", "achievements", "backup", "monitor"];
   if (!state?.connected) return [...always, ...(state ? (["layout", "rules", "trains", "timetable"] as AdminPage[]) : [])];
   if (kind === "booster") return [...always, "device"];
   if (kind === "decoder") return [...always, "device", "cv"];
@@ -297,6 +298,7 @@ export function AdminView({ me, state, wire, loconet, clearWire, clearLoconet, c
           {current === "station" && <StationTab state={state} run={run} />}
           {current === "cameras" && <CamerasTab cameras={cameras} reload={reloadCameras} run={run} />}
           {current === "update" && <UpdatePage run={run} />}
+          {current === "system" && <SystemStatusPage />}
           {current === "history" && <HistoryPage run={run} />}
           {current === "users" && <UsersPage me={me} run={run} />}
           {current === "achievements" && <AchievementsPanel view={state?.achievements} run={run} />}
