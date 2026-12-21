@@ -76,6 +76,15 @@ export const LOCO_PRESETS: LocoPreset[] = [
       "Glocke", "Lautstärke lauter", "Lautstärke leiser",
     ]),
   },
+  {
+    id: "roco-7310098", article: "Roco 7310098", name: "BR 211 (211 043-5)",
+    note: "Roco-Funktionsdatenblatt 7310098 (ZIMO MX645P22, Stand XI/2025). F7 und F10 wirken nur bei eingeschaltetem Fahrgeräusch (F1) und in Fahrt, F11 nur mit Licht (F0).",
+    functions: list([
+      "Licht", "Fahrgeräusch", "Horn kurz", "Horn lang", "Schaffnerpfiff", "An-/Abkuppeln", "Rangiergang + -licht", "Kurvenquietschen",
+      "Glocke", "Kompressor", "Leerlauf", "Fernlicht", "Licht aus Führerstand 2", "Licht aus Führerstand 1", "Lautlos", "Hilfsdiesel",
+      "Tür öffnen/schließen", "Webasto-Heizung", "Lüfter", "Lautstärke lauter", "Lautstärke leiser",
+    ]),
+  },
 ];
 
 export function findPreset(id: string): LocoPreset | undefined {
