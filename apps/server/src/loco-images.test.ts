@@ -158,4 +158,10 @@ describe("syncGarageImages", () => {
     expect(garage.get(2)!.imageVersion).toBeUndefined();
     expect(images.has(3)).toBe(false);
   });
+  it("keeps pictures of unlisted locos at start-up: garage.json may just be damaged", () => {
+    const images = new LocoImageStore();
+    images.set(3, jpeg());
+    syncGarageImages(new Garage(), images, true);
+    expect(images.has(3)).toBe(true);
+  });
 });

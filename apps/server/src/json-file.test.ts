@@ -1,8 +1,13 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { CalibrationStore } from "./calibration.js";
+import { CameraStore } from "./cameras.js";
+import { Garage } from "./garage.js";
+import { EventLog } from "./history.js";
 import { JsonFile } from "./json-file.js";
+import { UserStore } from "./users.js";
 
 const dir = mkdtempSync(path.join(tmpdir(), "json-file-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -37,5 +42,39 @@ describe("JsonFile.flushPending", () => {
     vi.useRealTimers();
     rmSync(path.join(dir, "blocker2"));
     JsonFile.flushPending(); // clean up the waiting set for the following tests
+  });
+});
+
+describe("beschädigte Dateien", () => {
+  const copies = (name: string) => readdirSync(dir).filter((f) => f.startsWith(`${name}.invalid-`));
+  it("bleiben liegen und werden erst vor dem ersten Schreiben aufbewahrt", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const file = path.join(dir, "kaputt.json");
+    writeFileSync(file, '[{"address": 3, "na');
+    const f = new JsonFile<number[]>(file, { delayMs: 60_000 });
+    expect(f.read()).toBeUndefined();
+    expect(f.damaged).toBe(true);
+    expect(JsonFile.damagedFiles.has("kaputt.json")).toBe(true);
+    expect(copies("kaputt.json")).toHaveLength(0);
+    f.write(() => [1]); f.flush();
+    f.write(() => [2]); f.flush();
+    expect(copies("kaputt.json")).toHaveLength(1);
+    expect(readFileSync(path.join(dir, copies("kaputt.json")[0]!), "utf8")).toBe('[{"address": 3, "na');
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([2]);
+    log.mockRestore();
+  });
+  it("gilt für jeden Speicher, auch bei lesbarem, aber falschem Inhalt", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const p = (n: string) => path.join(dir, n);
+    writeFileSync(p("g.json"), "{kaputt"); new Garage(p("g.json")).upsert(3, { source: "manual" });
+    writeFileSync(p("c.json"), '{"a":1}'); new CameraStore(p("c.json")).save({ name: "x", url: "http://192.168.0.9/x.jpg", kind: "snapshot" } as never);
+    writeFileSync(p("k.json"), '{"abc":{}}'); new CalibrationStore(p("k.json")).setPoint(3, 87, { step: 20, cmPerSec: 5 });
+    writeFileSync(p("h.json"), "{}"); new EventLog(p("h.json")).add("system", "x");
+    JsonFile.flushPending();
+    for (const n of ["g.json", "c.json", "k.json", "h.json"]) expect(copies(n), n).toHaveLength(1);
+    writeFileSync(p("u.json"), '[{"id":"x"}]');
+    expect(new UserStore(p("u.json")).damaged).toBe(true);
+    expect(new UserStore(p("fehlt.json")).damaged).toBe(false);
+    log.mockRestore();
   });
 });

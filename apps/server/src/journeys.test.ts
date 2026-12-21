@@ -165,3 +165,30 @@ describe("JourneyRunner", () => {
     expect(j.reason).toMatch(/nicht mehr im Startblock/);
   });
 });
+
+describe("Der Server gibt die Lok ab", () => {
+  it("fährt nach einem Stopp im nächsten Abschnitt nicht wieder los, stellt die Fahrstraßen aber weiter", () => {
+    const { runner, calls, trains } = setup();
+    runner.start({ trainId: "t1", targetBlockId: "c", drive: "forward" });
+    expect(calls).toEqual(["request ab", "drive ab forward"]);
+    runner.handOver("t1", "Von Hand angehalten");
+    expect(runner.list()[0]).toMatchObject({ status: "set", reason: expect.stringMatching(/von Hand/i) });
+    runner.onEnded({ routeId: "ab", reason: "completed" });
+    expect(calls).toEqual(["request ab", "drive ab forward", "request bc"]);
+    expect(runner.list()[0]!.reason).toMatch(/Server fährt nicht weiter/);
+    runner.onEnded({ routeId: "bc", reason: "completed" });
+    expect(runner.list()[0]).toMatchObject({ status: "done", reason: undefined });
+    expect(trains[0]!.location!.blockId).toBe("c");
+  });
+  it("startet ohne Gleisspannung keine Fahrt mit Server und gibt eine wartende ab", () => {
+    const s = setup({ refuse: new Set(["ab"]) });
+    let on = false;
+    (s.runner as unknown as { deps: { powered: () => boolean } }).deps.powered = () => on;
+    expect(() => s.runner.start({ trainId: "t1", targetBlockId: "c", drive: "forward" })).toThrow(/Gleisspannung/);
+    on = true;
+    s.runner.start({ trainId: "t1", targetBlockId: "c", drive: "forward" });
+    on = false; s.tick(2500);
+    on = true; s.tick(2500);
+    expect(s.runner.list()[0]!.drive).toBeUndefined();
+  });
+});

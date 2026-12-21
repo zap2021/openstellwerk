@@ -349,7 +349,7 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 /* ---- Stelltisch: Leuchtband, Blinken, Nothalt ---- */
 @keyframes melder { 50% { opacity: .35; } }
 /* Fahrstufe als Leuchtband im Schlitz; --p (0..1) setzt das Fahrpult */
-.slider { appearance: none; -webkit-appearance: none; height: 36px; border: 0; background: transparent; }
+.slider { touch-action: none; appearance: none; -webkit-appearance: none; height: 36px; border: 0; background: transparent; }
 /* Ist (gelb) bis --lo, dann der Weg zum Ziel (blau) bis --hi; ohne Rampe fallen --lo und --hi zusammen */
 .slider::-webkit-slider-runnable-track { height: 14px; border-radius: 2px; background: linear-gradient(to right, var(--lit) calc(var(--lo, 0) * 100%), var(--ramp) 0 calc(var(--hi, 0) * 100%), var(--slot) 0); border: 3px solid var(--slot); }
 .slider::-moz-range-track { height: 8px; border-radius: 2px; background: linear-gradient(to right, var(--lit) calc(var(--lo, 0) * 100%), var(--ramp) 0 calc(var(--hi, 0) * 100%), var(--slot) 0); border: 3px solid var(--slot); }

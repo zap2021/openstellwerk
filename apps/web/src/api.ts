@@ -1,3 +1,4 @@
+import { isCommand, learnClock, resetClock, stamp } from "./command";
 import { useEffect, useState } from "react";
 import type { Layout } from "@openstellwerk/protocol/layout";
 import type { TimetableSnapshot } from "@openstellwerk/timetable";
@@ -122,6 +123,10 @@ export interface WireLine { dir: "tx" | "rx"; hex: string; message?: { type: str
 /** What to show when a request never reached the server (browsers only say "Load failed" or "Failed to fetch"). */
 export const UNREACHABLE = "Der Server ist nicht erreichbar. Prüfe, ob dieses Gerät im selben Netz ist, und lade die Seite neu.";
 
+/** So lange darf ein Bedienbefehl ohne Antwort bleiben, dann gilt er als nicht angekommen. */
+export const COMMAND_TIMEOUT_MS = 4000;
+const NO_ANSWER = "Der Server antwortet nicht, der Befehl ist vielleicht nicht angekommen. Prüfe die WLAN-Verbindung.";
+
 /** fetch that reports a network failure in plain words; an aborted request stays an abort. */
 export async function request(url: string, init?: RequestInit): Promise<Response> {
   try { return await fetch(url, init); } catch (e) {
@@ -131,16 +136,40 @@ export async function request(url: string, init?: RequestInit): Promise<Response
 }
 
 export async function api<T = unknown>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await request(url, {
-    method,
-    headers: body ? { "content-type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const json = await res.json().catch(() => ({}));
+  const command = isCommand(method, url);
+  const order = command ? stamp() : undefined;
+  const abort = command ? new AbortController() : undefined;
+  const timer = abort && setTimeout(() => abort.abort(), COMMAND_TIMEOUT_MS);
+  let res: Response;
+  let json;
+  try {
+    res = await request(url, {
+      method,
+      headers: { ...(body ? { "content-type": "application/json" } : {}), ...(order ? { "x-command": order } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      ...(abort ? { signal: abort.signal } : {}),
+    });
+    json = await res.json().catch(() => ({}));
+  } catch (e) {
+    throw abort?.signal.aborted ? new Error(NO_ANSWER) : e;
+  } finally { clearTimeout(timer); }
   if (res.status === 401 && !url.startsWith("/api/login")) window.dispatchEvent(new Event("openstellwerk-unauthorized"));
   if (!res.ok) throw Object.assign(new Error(json.message ?? res.statusText), { status: res.status });
   return json as T;
 }
+
+/** Nothalt senden, bei fehlender Antwort sofort noch einmal: er ist beliebig oft wiederholbar. */
+export async function sendEmergencyStop(tries = 3): Promise<void> {
+  for (let i = 1; ; i++) {
+    try { await api("POST", "/api/estop"); return; } catch (e) {
+      if (i >= tries || (e as { status?: number }).status !== undefined) throw e; // the server did answer: repeating does not help
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+}
+
+/** Ohne Nachricht vom Server (Herzschlag alle 1,5 s) gilt die Anzeige nach dieser Zeit als veraltet. */
+const SILENCE_MS = 5000;
 
 /** Live station state + wire log via WebSocket (auto-reconnects). */
 export function useStation() {
@@ -154,26 +183,43 @@ export function useStation() {
     let ws: WebSocket | undefined;
     let timer: number | undefined;
     let closed = false;
+    let lastMessage = Date.now();
     const open = () => {
-      ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-      ws.onopen = () => { if (!closed) setOnline(true); };
-      ws.onmessage = (e) => {
-        if (closed) return;
+      const s = (ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`));
+      lastMessage = Date.now();
+      resetClock();
+      let opened = false;
+      s.onopen = () => { opened = true; if (!closed && ws === s) setOnline(true); };
+      s.onmessage = (e) => {
+        if (closed || ws !== s) return;
+        lastMessage = Date.now();
         const m = JSON.parse(e.data);
-        if (m.kind === "state") {
+        if (m.kind === "beat") learnClock(m);
+        else if (m.kind === "state") {
           setState(m.state);
           setFresh(true);
         }
         else if (m.kind === "loconet") setLoconet((l) => [...l.slice(-499), m.line]);
         else if (m.kind === "wire") setWire((w) => [...w.slice(-299), m.wire]);
       };
-      ws.onclose = () => {
-        if (closed) return;
+      s.onclose = () => {
+        if (closed || ws !== s) return;
         setOnline(false);
         setFresh(false);
         timer = window.setTimeout(open, 1500);
+        // Refused instead of cut off: after a server restart the login is gone, and only an answered request says so (401 opens the login).
+        if (!opened) void api("GET", "/api/state").catch(() => undefined);
       };
     };
+    // A dead Wi-Fi link does not close the socket for minutes: silence is the only sign. Then lock the controls and connect anew.
+    const watch = window.setInterval(() => {
+      if (closed || !ws || ws.readyState >= WebSocket.CLOSING || Date.now() - lastMessage < SILENCE_MS) return;
+      const dead = ws;
+      setOnline(false);
+      setFresh(false);
+      open(); // replaces ws, so late events of the dead socket are ignored
+      dead.close();
+    }, 1000);
     const offline = () => {
       setOnline(false);
       setFresh(false);
@@ -181,7 +227,7 @@ export function useStation() {
     };
     window.addEventListener("offline", offline);
     open();
-    return () => { closed = true; clearTimeout(timer); window.removeEventListener("offline", offline); ws?.close(); };
+    return () => { closed = true; clearTimeout(timer); clearInterval(watch); window.removeEventListener("offline", offline); ws?.close(); };
   }, []);
 
   return { state, wire, loconet, online, fresh, clearWire: () => setWire([]), clearLoconet: () => setLoconet([]) };

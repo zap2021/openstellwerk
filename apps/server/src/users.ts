@@ -109,12 +109,14 @@ export class UserStore {
     if (raw !== undefined) {
       try { for (const u of parseUsers(raw)) this.map.set(u.id, u); } catch (e) {
         console.error("users.json ignoriert:", (e as Error).message);
-        this.file.keepInvalid();
+        this.file.markDamaged();
       }
     }
   }
 
   count() { return this.map.size; }
+  /** true: es gibt eine users.json, aber sie ist nicht brauchbar. Der Server darf dann nicht so tun, als gäbe es keine Konten. */
+  get damaged() { return this.file.damaged; }
   get(id: string) { return this.map.get(id); }
   list(): PublicUser[] { return [...this.map.values()].sort((a, b) => a.name.localeCompare(b.name)).map(toPublic); }
   all(): User[] { return [...this.map.values()]; }

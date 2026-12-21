@@ -28,6 +28,7 @@ export class Garage {
     this.store = new JsonFile(file);
     {
       const raw = this.store.read();
+      if (raw !== undefined && !Array.isArray(raw)) this.store.markDamaged();
       for (const l of Array.isArray(raw) ? raw : []) {
         if (Number.isInteger(l.address) && l.address >= 1 && l.address <= 9999) {
           this.map.set(l.address, { address: l.address, name: l.name, sources: l.sources ?? [], functionNames: l.functionNames ?? {}, functionIcons: cleanIcons(l.functionIcons), lastSeen: l.lastSeen, imageVersion: typeof l.imageVersion === "number" ? l.imageVersion : undefined, inertia: isInertia(l.inertia) ? l.inertia : undefined });

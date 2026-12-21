@@ -43,6 +43,9 @@ import { AchievementStore, registerAchievementRoutes } from "./achievements.js";
 import { detectEvents } from "./automations.js";
 import { AutomationEngine, AutomationStore, registerAutomationRoutes } from "./automations.js";
 import { registerTimetableRoutes, TimetableRunner } from "./timetable.js";
+import { CommandGate, movesSomething, parseStamp } from "./command-gate.js";
+import { JsonFile } from "./json-file.js";
+import { LiveSocket, type RawSocket } from "./live-socket.js";
 import { readTls, tlsFilesFromEnv, watchTls } from "./tls.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
@@ -54,6 +57,11 @@ const connectionMemory = new ConnectionMemory(path.join(dataDir, "connection.jso
 
 /* Benutzer: ohne users.json und mit OPENSTELLWERK_PASSWORD entsteht beim ersten Start ein Admin "admin" mit diesem Passwort. */
 const users = new UserStore(path.join(dataDir, "users.json"));
+if (users.damaged) {
+  // Weiterlaufen hieße: keine Konten, also Anmeldung aus oder ein neuer Admin mit dem Installationspasswort.
+  console.error(`${path.join(dataDir, "users.json")} ist beschädigt. Der Server startet nicht, damit die Anlage nicht ungeschützt ist. Die Datei aus einer Sicherung wiederherstellen oder umbenennen; ohne sie wird das Konto „admin“ mit OPENSTELLWERK_PASSWORD neu angelegt.`);
+  process.exit(1);
+}
 if (users.count() === 0 && PASSWORD) {
   try {
     users.create({ name: "admin", displayName: "Administrator", role: "admin", password: PASSWORD });
@@ -82,6 +90,20 @@ app.addHook("preHandler", async (req) => {
   if (!req.user || req.method !== "POST") return;
   if (/^\/api\/loco\/:addr\/(?:drive|stop|estop|function\/:fn|function-group)$/.test(req.routeOptions.url ?? "")) achievements.touch(Number((req.params as { addr: string }).addr), req.user.id);
 });
+/* Bedienbefehle der Oberfläche: verspätete und überholte Befehle dürfen nichts mehr in Bewegung setzen. */
+const gate = new CommandGate();
+app.addHook("preHandler", async (req, reply) => {
+  const stamp = parseStamp(req.headers["x-command"]);
+  const route = req.routeOptions.url;
+  if (!stamp || !route) return;
+  if (movesSomething(req.method, route, req.body) && gate.late(stamp)) {
+    return reply.code(409).send({ statusCode: 409, error: "Conflict", message: "Der Befehl kam zu spät an und wurde verworfen. Bitte noch einmal versuchen." });
+  }
+  // Stopp und Lok-Nothalt werden immer ausgeführt, sie zählen aber als neuester Befehl.
+  if (/^\/api\/loco\/:addr\/(drive|stop|estop)$/.test(route) && gate.overtaken(stamp, Number((req.params as { addr: string }).addr)) && route.endsWith("/drive")) {
+    return reply.send({ ok: true, overtaken: true });
+  }
+});
 
 /** What the fields of a request are called in the interface (error messages are shown to the user as they are). */
 const FIELD: Record<string, string> = {
@@ -102,6 +124,7 @@ app.get("/api/version", async () => ({ version: appVersion }));
 app.get("/api/discover", async () => discover());
 
 app.post<{ Body: { host: string; port?: number } }>("/api/connect", async (req) => {
+  await haltEverything("Zentrale gewechselt");
   await demo.stop(); // a real connection replaces the demo
   await station.connect(String(req.body.host), req.body.port);
   connectionMemory.remember(String(req.body.host), req.body.port); // nach einem Neustart wieder vorbelegen
@@ -114,7 +137,7 @@ const reconnector = new Reconnector({
 });
 /** Für alle Angemeldeten: die hinterlegte Zentrale wieder verbinden (nach der Anmeldung, oder per Knopf, wenn sie vorher aus war). */
 app.post("/api/reconnect", async () => { await reconnector.attempt(); return station.snapshot(); });
-app.post("/api/disconnect", async () => { await demo.stop(); station.client.disconnect(); return station.snapshot(); });
+app.post("/api/disconnect", async () => { await haltEverything("Verbindung getrennt"); await demo.stop(); station.client.disconnect(); return station.snapshot(); });
 
 app.post<{ Body: { on: boolean } }>("/api/power", async (req) => { station.setPower(bool(req.body?.on, "Leistung")); return { ok: true }; });
 app.post("/api/estop", async () => { station.emergencyStop(); return { ok: true }; });
@@ -198,6 +221,7 @@ app.put<{ Params: { addr: string }; Body: { mode: string } }>("/api/turnout/:add
 /* ---------- history: what the layout and the server did ---------- */
 const history = new EventLog(path.join(dataDir, "history.json"));
 registerHistoryRoutes(app, history);
+for (const f of JsonFile.damagedFiles) history.add("system", `${f} war beschädigt und wurde nicht geladen; das Original bleibt als Kopie im Datenordner`, false);
 let wasConnected = false;
 station.on("state", (st) => {
   if (st.connected === wasConnected) return;
@@ -236,6 +260,7 @@ const calibrationRunner = new CalibrationRunner(calibrationStore, {
 const trainName = (id: string) => trains.get(id)?.name ?? id;
 const routeStatus = (id: string) => box.routeStates().find((r) => r.routeId === id)?.status;
 const driver = new AutoDriver({
+  gaveUp: (o, text) => journeys.handOver(o.trainId, text),
   layout: () => box.get(), routeStatus, drive: (a, sp, f) => station.driveDirect(a, sp, f), changed: later,
   log: (o, text, ok) => history.add("fahrautomat", `${trainName(o.trainId)} (Lok ${o.address}) auf „${routeName(o.routeId)}“: ${text}`, ok),
 });
@@ -245,11 +270,14 @@ const driveOrder = (train: Train, routeId: string, forward: boolean) => orderFor
 const runner = new TimetableRunner(station, box, trains, path.join(dataDir, "timetable.json"), {
   onDeparture: (trip, train) => driver.assign(driveOrder(train, trip.routeId, trip.drive === "forward")),
   trainBusy: (id) => journeys.isActive(id),
+  powered: () => station.powered,
+  onNotDriven: (trip, train) => history.add("fahrautomat", `${train.name} (Lok ${train.address}) auf „${routeName(trip.routeId)}“: nicht losgefahren, Gleisspannung aus`, false),
 });
 const journeys: JourneyRunner = new JourneyRunner({
   layout: () => box.get(),
   trains: () => trains.list(),
   connected: () => station.client.connected,
+  powered: () => station.powered,
   requestRoute: (id) => box.tryRequestRoute(id),
   releaseRoute: (id) => { box.releaseRoute(id); },
   routeStatus,
@@ -275,7 +303,20 @@ station.on("state", (st) => {
 });
 box.onEnded((e) => journeys.onEnded(e));
 station.on("state", (st) => { driver.onState(st); calibrationRunner.onState(st); });
-station.on("locoChange", (prev, next) => driver.onLoco(prev, next));
+station.on("locoChange", (prev, next) => { driver.onLoco(prev, next); calibrationRunner.onLoco(next); });
+station.on("operator", (c) => {
+  driver.onOperator(c);
+  calibrationRunner.onOperator(c);
+  // Auch zwischen zwei Abschnitten, wenn gerade kein Fahrauftrag läuft: nach einem Stopp fährt der Server die Lok nicht wieder los.
+  if (c.kind === "drive" && c.speed !== 0) return;
+  for (const t of trains.list()) if (c.address === undefined || t.address === c.address) journeys.handOver(t.id, c.kind === "estop" ? "Nothalt" : "Von Hand angehalten");
+});
+/** Vor dem Trennen, Wechseln oder Beenden: Der Server fährt nichts mehr und hält jede Lok an, die er gefahren hat. */
+async function haltEverything(reason: string) {
+  calibrationRunner.stop(reason);
+  driver.cancelAll(reason);
+  await station.haltDriven();
+}
 setInterval(() => { const st = station.snapshot(); journeys.tick(); driver.onState(st); calibrationRunner.onState(st); }, 1000).unref(); // time limits need a clock
 station.addExtra(() => ({ journeys: journeys.list(), autoDrive: driver.view(), calibration: { tables: calibrationStore.all(), run: calibrationRunner.view() } }));
 registerJourneyRoutes(app, journeys);
@@ -306,7 +347,7 @@ registerCameraRoutes(app, cameraStore);
 
 /* ---------- loco pictures ---------- */
 const locoImages = new LocoImageStore(path.join(dataDir, "loco-images"));
-syncGarageImages(station.garage, locoImages);
+syncGarageImages(station.garage, locoImages, true);
 registerLocoImageRoutes(app, station.garage, locoImages, () => station.notify());
 
 /* ---------- backup: everything the user maintains that the Z21 does not store ---------- */
@@ -335,6 +376,7 @@ const updates = new UpdateService({
     : runner.hasRunningDeparture() ? "Es läuft gerade eine Fahrt im Fahrplan"
     : calibrationRunner.view()?.running ? "Es läuft eine Messreihe" : undefined),
   log: (text, ok) => history.add("update", text, ok),
+  restart: () => { setTimeout(() => { void shutdown(75); }, 1500); }, // not 0: systemd (Restart=on-failure) starts the new version
 });
 registerUpdateRoutes(app, updates);
 registerSystemRoutes(app, new SystemInfoService(undefined, dataDir));
@@ -477,11 +519,10 @@ app.put<{ Body: { port: 1 | 2 | 3; on: boolean } }>("/api/device/booster-power",
 
 app.get("/ws", { websocket: true }, (socket, req) => {
   auth.trackSocket(req, socket);
-  const send = (o: unknown) => socket.readyState === 1 && socket.send(JSON.stringify(o, (_, v) => (v?.type === "Buffer" ? undefined : v)));
-  send({ kind: "state", state: station.snapshot() });
-  const onState = (state: unknown) => send({ kind: "state", state });
-  const onWire = (w: unknown) => send({ kind: "wire", wire: w });
-  const onLocoNet = (line: unknown) => send({ kind: "loconet", line });
+  const live = new LiveSocket(socket as unknown as RawSocket, () => ({ kind: "state", state: station.snapshot() }), () => gate.beat());
+  const onState = (state: unknown) => live.sendState({ kind: "state", state });
+  const onWire = (w: unknown) => live.send({ kind: "wire", wire: w });
+  const onLocoNet = (line: unknown) => live.send({ kind: "loconet", line });
   station.on("loconet", onLocoNet);
   station.on("state", onState);
   station.client.on("wire", onWire);
@@ -490,6 +531,21 @@ app.get("/ws", { websocket: true }, (socket, req) => {
 
 const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 if (existsSync(webDist)) await app.register(fastifyStatic, { root: webDist });
+
+/* Beenden (systemd, Strg+C, Neustart nach Update): erst Loks anhalten, dann alles speichern. */
+let stopping = false;
+async function shutdown(code: number) {
+  if (stopping) return;
+  stopping = true;
+  const giveUp = setTimeout(() => process.exit(code || 1), 5000);
+  try { await haltEverything("Server beendet"); station.client.disconnect(); } catch (e) { console.error("Anhalten beim Beenden:", (e as Error).message); }
+  try { JsonFile.flushPending(); } catch (e) { console.error((e as Error).message); }
+  await new Promise((r) => setTimeout(r, 100)); // the last datagrams leave the socket
+  clearTimeout(giveUp);
+  process.exit(code);
+}
+process.on("SIGTERM", () => { void shutdown(0); });
+process.on("SIGINT", () => { void shutdown(0); });
 
 await app.listen({ port: PORT, host: HOST });
 app.log.warn(`OpenStellwerk: ${tlsFiles ? "https" : "http"}://${HOST}:${PORT} – Anmeldung ${users.count() > 0 || PASSWORD ? "aktiv" : "aus"}`);

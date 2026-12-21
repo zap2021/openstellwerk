@@ -172,7 +172,7 @@ export class LayoutRuleStore {
     this.store = new JsonFile(file);
     const raw = this.store.read();
     if (raw !== undefined) {
-      try { this.rules = validateRules(raw); } catch (e) { console.error("layout-rules.json ignoriert:", (e as Error).message); }
+      try { this.rules = validateRules(raw); } catch (e) { console.error("layout-rules.json ignoriert:", (e as Error).message); this.store.markDamaged(); }
     }
   }
 

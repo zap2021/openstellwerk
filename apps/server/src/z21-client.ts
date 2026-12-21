@@ -36,7 +36,7 @@ export class Z21Client extends EventEmitter<{ message: [Message]; wire: [WireEve
     this.port = port;
     const s = (this.socket = dgram.createSocket("udp4"));
     s.on("message", (buf, rinfo) => {
-      if (rinfo.address !== this.host) return;
+      if (this.socket !== s || rinfo.address !== this.host) return; // a socket being closed may still deliver
       this.lastRx = Date.now();
       for (const f of decodeFrames(buf)) {
         const message = parseFrame(f);
@@ -44,7 +44,7 @@ export class Z21Client extends EventEmitter<{ message: [Message]; wire: [WireEve
         this.emit("message", message);
       }
     });
-    s.on("error", () => this.disconnect());
+    s.on("error", () => { if (this.socket === s) this.disconnect(); });
     await new Promise<void>((resolve) => s.bind(0, resolve));
     // Probe first: fail fast if nothing answers.
     try {
@@ -70,10 +70,16 @@ export class Z21Client extends EventEmitter<{ message: [Message]; wire: [WireEve
   }
 
   disconnect() {
-    if (!this.socket) return;
+    const s = this.socket;
+    if (!s) return;
     clearInterval(this.keepalive);
-    try { this.send(cmd.logoff()); } catch { /* socket already gone */ }
-    this.socket.close();
+    // close() discards datagrams that are not on the wire yet: close only after the last one (or shortly after, if that never reports back)
+    let closed = false;
+    const close = () => { if (closed) return; closed = true; clearTimeout(late); try { s.close(); } catch { /* already closed */ } };
+    const late = setTimeout(close, 500);
+    const bye = cmd.logoff();
+    this.emit("wire", { dir: "tx", hex: bye.toString("hex"), ts: Date.now() });
+    try { s.send(bye, this.port, this.host, close); } catch { close(); }
     this.socket = undefined;
     this.host = undefined;
     this.emit("close");

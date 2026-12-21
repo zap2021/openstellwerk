@@ -88,12 +88,13 @@ export class LocoImageStore {
 }
 
 /**
- * Make the garage agree with the files: a picture of a loco that is no longer listed is removed, a listed loco gets the
- * version of its picture, a version without a file is cleared. Used at start-up and after a restore.
+ * Make the garage agree with the files: a listed loco gets the version of its picture, a version without a file is cleared.
+ * After a restore, pictures of locos that are no longer listed are removed. At start-up they stay (`keepUnlisted`): an
+ * unlisted picture then most likely means that garage.json is damaged or missing, not that the loco was deleted.
  */
-export function syncGarageImages(garage: Garage, images: LocoImageStore) {
+export function syncGarageImages(garage: Garage, images: LocoImageStore, keepUnlisted = false) {
   const known = new Set(garage.list().map((l) => l.address));
-  for (const a of images.addresses()) if (!known.has(a)) images.remove(a);
+  if (!keepUnlisted) for (const a of images.addresses()) if (!known.has(a)) images.remove(a);
   for (const l of garage.list()) garage.setImageVersion(l.address, images.has(l.address) ? images.version(l.address) : undefined);
 }
 

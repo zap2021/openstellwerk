@@ -43,6 +43,7 @@ export class CameraStore {
   constructor(file?: string) {
     this.store = new JsonFile(file, { mode: 0o600, delayMs: 200 }); // holds camera passwords
     const raw = this.store.read();
+    if (raw !== undefined && !Array.isArray(raw)) this.store.markDamaged();
     for (const c of Array.isArray(raw) ? raw : []) if (c?.id && c.url) this.map.set(c.id, c);
   }
 

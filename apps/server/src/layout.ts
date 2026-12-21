@@ -32,8 +32,8 @@ export class SignalBox {
     this.layout = structuredClone(EMPTY_LAYOUT);
     const stored = this.file.read();
     if (stored) {
-      try { this.layout = validateLayout(stored); } catch (e) { console.error("layout.json ignoriert:", (e as Error).message); }
-    }
+      try { this.layout = validateLayout(stored); } catch (e) { console.error("layout.json ignoriert:", (e as Error).message); this.file.markDamaged(); }
+    } else if (stored !== undefined) this.file.markDamaged();
     this.il = new Interlocking(this.layout);
     station.addExtra(() => ({ layout: this.layout, routeRun: this.routeRun, interlocking: this.il.states() }));
     station.on("connected", () => {

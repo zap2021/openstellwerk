@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { LogoMark } from "./logo";
-import { api, stationKey, useStation, type LocoNetLine, type SessionUser, type StationState } from "./api";
+import { api, sendEmergencyStop, stationKey, useStation, type LocoNetLine, type SessionUser, type StationState } from "./api";
 import { ProfilePage } from "./profile";
 import { AdminView } from "./admin";
 import { SignalsTab, ToStellwerkHint } from "./devices";
@@ -85,7 +85,7 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
       {stopError && <p className="stop-error" role="alert">{stopError}</p>}
       <button type="button" className="estop" onClick={() => {
         setStopError(undefined);
-        void post("/api/estop").catch((reason: Error) => setStopError(`Nothalt konnte nicht gesendet werden: ${reason.message}`));
+        void sendEmergencyStop().catch((reason: Error) => setStopError(`Nothalt nicht bestätigt! Im Zweifel an der Zentrale oder am Handregler anhalten. ${reason.message}`));
       }}>Nothalt</button>
     </div>
   ) : undefined;

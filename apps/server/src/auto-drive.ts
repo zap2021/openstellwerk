@@ -11,6 +11,7 @@ import { cmPerSec, type Calibration } from "./calibration.js";
  *  - Anfahren nur bei gestellter Fahrstraße. Störung oder Auflösung unterwegs: Lok hält sofort.
  *  - Hält der Bediener die Lok an, wechselt er die Richtung oder löst er den Lok-Nothalt aus, lässt der Automat die
  *    Lok los und fährt nicht wieder an. Ändert der Bediener nur die Geschwindigkeit, hält der Automat trotzdem im Ziel.
+ *  - Fällt die Gleisspannung weg (Aus, Nothalt, Kurzschluss), enden alle Aufträge; beim Einschalten fährt nichts von selbst los.
  *  - Erreicht die Lok das Ziel nicht in der vorgegebenen Zeit, hält sie an.
  *  - Ohne Verbindung enden alle Aufträge (es lässt sich nichts mehr befehlen).
  */
@@ -41,13 +42,15 @@ export interface DriveDeps {
   changed?(): void;
   /** Lok steht im Ziel (nicht bei Abbruch) */
   arrived?(order: DriveOrder): void;
+  /** Der Automat hat die Lok vorzeitig losgelassen (Handbedienung, Nothalt, Störung …); wer den Auftrag gab, darf sie nicht wieder losschicken */
+  gaveUp?(order: DriveOrder, text: string): void;
   /** jedes Ende eines Auftrags, für den Verlauf */
   log?(order: DriveOrder, text: string, ok: boolean): void;
 }
 
 interface Job { order: DriveOrder; phase: DrivePhase; createdAt: number; startedAt?: number; commandedAt: number; timer?: NodeJS.Timeout }
 
-type Live = LayoutLiveState & { connected: boolean };
+type Live = LayoutLiveState & { connected: boolean; power?: string };
 
 /** Kriechfahrt im Zielblock: ein Drittel der Reisegeschwindigkeit, mindestens Fahrstufe 8, nie schneller als die Reise. */
 export const creepSpeed = (speed: number) => Math.max(1, Math.min(speed, Math.max(8, Math.round(speed / 3))));
@@ -93,6 +96,22 @@ export class AutoDriver {
     this.end(job, false, text, halt && job.phase !== "waiting");
   }
 
+  /** Alle Aufträge beenden (Trennen, Beenden des Servers, Nothalt). */
+  cancelAll(text: string) { for (const job of [...this.jobs.values()]) this.giveUp(job, text, job.phase !== "waiting"); }
+
+  /**
+   * Bedienung über OpenStellwerk: gilt sofort, ohne auf die Meldung der Zentrale zu warten (die in den ersten Sekunden nicht vom
+   * Echo eines eigenen Befehls zu unterscheiden ist). Der Befehl selbst ist schon gesendet, der Automat lässt nur los.
+   */
+  onOperator(c: { address?: number; kind: "drive" | "stop" | "estop"; speed?: number; forward?: boolean }) {
+    for (const job of [...this.jobs.values()]) {
+      if (c.address !== undefined && c.address !== job.order.address) continue;
+      if (c.kind === "estop") this.giveUp(job, c.address === undefined ? "Nothalt" : "Lok-Nothalt", false);
+      else if (c.kind === "stop" || c.speed === 0) this.giveUp(job, "Von Hand angehalten", false);
+      else if (job.phase !== "waiting" && c.forward !== undefined && c.forward !== job.order.forward) this.giveUp(job, "Von Hand übernommen (Richtung gewechselt)", false);
+    }
+  }
+
   has(trainId: string): boolean { return this.jobs.has(trainId); }
 
   view(): { jobs: DriveView[]; results: DriveResult[] } {
@@ -107,17 +126,18 @@ export class AutoDriver {
   /** Bei jeder Zustandsänderung der Zentrale und mindestens einmal pro Sekunde aufrufen. */
   onState(live: Live) {
     if (!live.connected) {
-      for (const job of [...this.jobs.values()]) this.end(job, false, "Verbindung getrennt", false);
+      for (const job of [...this.jobs.values()]) this.giveUp(job, "Verbindung getrennt", false);
       return;
     }
+    if (live.power !== undefined && live.power !== "on") { this.cancelAll(live.power === "emergencyStop" ? "Nothalt" : "Gleisspannung aus"); return; }
     const layout = this.deps.layout();
     const t = this.now();
     for (const job of [...this.jobs.values()]) {
       const { order } = job;
       const status = this.deps.routeStatus(order.routeId);
       const route = layout.routes.find((r) => r.id === order.routeId);
-      if (!route) { this.end(job, false, "Fahrstraße gibt es nicht mehr", job.phase !== "waiting"); continue; }
-      if (status === "fault") { this.end(job, false, "Störung der Fahrstraße", job.phase !== "waiting"); continue; }
+      if (!route) { this.giveUp(job, "Fahrstraße gibt es nicht mehr", job.phase !== "waiting"); continue; }
+      if (status === "fault") { this.giveUp(job, "Störung der Fahrstraße", job.phase !== "waiting"); continue; }
 
       if (job.phase === "waiting") {
         if (status === "set" || status === "running") {
@@ -126,7 +146,7 @@ export class AutoDriver {
           this.command(job, order.speed);
           this.deps.changed?.();
         } else if (status === undefined && t - job.createdAt > this.graceMs) {
-          this.end(job, false, "Fahrstraße nicht mehr angefordert", false);
+          this.giveUp(job, "Fahrstraße nicht mehr angefordert", false);
         }
         continue;
       }
@@ -134,21 +154,22 @@ export class AutoDriver {
 
       const target = route.to && route.to !== route.from ? (layout.blocks ?? []).find((b) => b.id === route.to) : undefined;
       if (target ? blockOccupied(layout, target, live) === true : status === undefined) { this.arrive(job); continue; }
-      if (status === undefined) { this.end(job, false, "Fahrstraße aufgelöst", true); continue; }
-      if (t - (job.startedAt ?? t) > this.maxRunMs) this.end(job, false, "Ziel nicht rechtzeitig erreicht", true);
+      if (status === undefined) { this.giveUp(job, "Fahrstraße aufgelöst", true); continue; }
+      if (t - (job.startedAt ?? t) > this.maxRunMs) this.giveUp(job, "Ziel nicht rechtzeitig erreicht", true);
     }
   }
 
   /** Lok-Meldung: Handbedienung erkennen. */
   onLoco(_prev: LocoInfo | undefined, next: LocoInfo) {
     for (const job of [...this.jobs.values()]) {
-      if (job.order.address !== next.address || job.phase === "waiting") continue;
+      if (job.order.address !== next.address) continue;
       // An emergency stop is never the echo of our own drive command, so it counts at once; speed and direction
       // right after a command are probably just that echo.
-      if (next.emergencyStop) { this.end(job, false, "Lok-Nothalt", false); continue; }
+      if (next.emergencyStop) { this.giveUp(job, "Lok-Nothalt", false); continue; }
+      if (job.phase === "waiting") continue;
       if (this.now() - job.commandedAt < this.echoMs) continue;
-      if (next.forward !== job.order.forward) this.end(job, false, "Von Hand übernommen (Richtung gewechselt)", false);
-      else if (next.speed === 0) this.end(job, false, "Von Hand angehalten", false);
+      if (next.forward !== job.order.forward) this.giveUp(job, "Von Hand übernommen (Richtung gewechselt)", false);
+      else if (next.speed === 0) this.giveUp(job, "Von Hand angehalten", false);
     }
   }
 
@@ -172,6 +193,13 @@ export class AutoDriver {
   private command(job: Job, speed: number) {
     job.commandedAt = this.now();
     try { this.deps.drive(job.order.address, speed, job.order.forward); } catch { /* getrennt: der nächste onState beendet den Auftrag */ }
+  }
+
+  /** Vorzeitiges Ende, das nicht vom Auftraggeber kommt: ihm Bescheid geben. */
+  private giveUp(job: Job, text: string, halt: boolean) {
+    if (this.jobs.get(job.order.trainId) !== job) return;
+    this.end(job, false, text, halt);
+    this.deps.gaveUp?.(job.order, text);
   }
 
   private end(job: Job, ok: boolean, text: string, halt: boolean) {

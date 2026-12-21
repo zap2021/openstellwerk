@@ -58,8 +58,8 @@ export class CalibrationStore {
     this.store = new JsonFile(file);
     const raw = this.store.read();
     if (raw && typeof raw === "object") {
-      try { this.map = CalibrationStore.parseAll(raw); } catch (e) { console.error("calibration.json ignoriert:", (e as Error).message); }
-    }
+      try { this.map = CalibrationStore.parseAll(raw); } catch (e) { console.error("calibration.json ignoriert:", (e as Error).message); this.store.markDamaged(); }
+    } else if (raw !== undefined) this.store.markDamaged();
   }
 
   get(address: number): Calibration | undefined { return this.map.get(address); }
@@ -111,6 +111,8 @@ export interface MeasureView {
 
 interface Run {
   address: number; startBlockId: string; endBlockId: string; distanceCm: number; steps: number[]; forward: boolean; scale: number; returnStep: number;
+  /** zuletzt gesendete Fahrstufe und Richtung, um Handbedienung zu erkennen */
+  sent?: { speed: number; forward: boolean; at: number };
   index: number; phase: MeasurePhase; phaseSince: number; t0?: number; results: SpeedPoint[]; timer?: NodeJS.Timeout;
 }
 
@@ -123,7 +125,7 @@ export interface MeasureDeps {
   log?(address: number, text: string, ok: boolean): void;
 }
 
-type Live = LayoutLiveState & { connected: boolean };
+type Live = LayoutLiveState & { connected: boolean; power?: string };
 
 /**
  * Messreihe: je Fahrstufe eine Messfahrt vom Startblock in den Zielblock, danach fährt die Lok selbst zurück vor die
@@ -149,6 +151,7 @@ export class CalibrationRunner {
   start(input: unknown): MeasureView {
     if (this.run) fail("Es läuft schon eine Messreihe", 409);
     if (!this.live?.connected) fail("Keine Verbindung zur Zentrale", 409);
+    if (this.live?.power !== undefined && this.live.power !== "on") fail("Die Gleisspannung ist aus. Bitte erst einschalten.", 409);
     const o = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
     const int = (v: unknown, min: number, max: number, what: string) => (Number.isInteger(v) && (v as number) >= min && (v as number) <= max ? (v as number) : fail(`${what} muss ${min}..${max} sein`));
     const address = int(o.address, 1, 9999, "Lokadresse");
@@ -170,12 +173,28 @@ export class CalibrationRunner {
   /** Messreihe abbrechen; die Lok hält an. */
   stop(text = "Abgebrochen") { if (this.run) this.abort(text); }
 
+  /** Bedienung über OpenStellwerk: jeder Eingriff an der Messlok (oder Nothalt für alle) beendet die Messreihe, sie fährt nicht wieder an. */
+  onOperator(c: { address?: number; kind: "drive" | "stop" | "estop" }) {
+    if (!this.run || (c.address !== undefined && c.address !== this.run.address)) return;
+    this.abort(c.kind === "estop" ? "Nothalt" : c.kind === "stop" ? "Von Hand angehalten" : "Von Hand übernommen", false);
+  }
+
+  /** Lok-Meldung der Zentrale: Eingriff mit Handregler oder anderer App. Kurz nach einem eigenen Befehl ist es dessen Echo. */
+  onLoco(next: { address: number; speed: number; forward: boolean; emergencyStop?: boolean }) {
+    const r = this.run;
+    if (!r || next.address !== r.address) return;
+    if (next.emergencyStop) { this.abort("Lok-Nothalt", false); return; }
+    if (!r.sent || this.now() - r.sent.at < 2000) return;
+    if (next.speed !== r.sent.speed || (r.sent.speed > 0 && next.forward !== r.sent.forward)) this.abort("Von Hand übernommen", false);
+  }
+
   /** Bei jeder Zustandsänderung der Zentrale und mindestens einmal pro Sekunde aufrufen. */
   onState(live: Live) {
     this.live = live;
     const r = this.run;
     if (!r) return;
     if (!live.connected) { this.abort("Verbindung getrennt", false); return; }
+    if (live.power !== undefined && live.power !== "on") { this.abort(live.power === "emergencyStop" ? "Nothalt" : "Gleisspannung aus"); return; }
     const t = this.now();
     const start = this.occupied(r.startBlockId);
     const end = this.occupied(r.endBlockId);
@@ -234,7 +253,9 @@ export class CalibrationRunner {
   }
 
   private drive(speed: number, forward: boolean) {
-    try { this.deps.drive(this.run!.address, speed, forward); } catch { /* getrennt */ }
+    const r = this.run!;
+    r.sent = { speed, forward, at: this.now() };
+    try { this.deps.drive(r.address, speed, forward); } catch { /* getrennt oder ohne Spannung: der nächste onState bricht ab */ }
   }
 
   private later(ms: number, f: () => void): NodeJS.Timeout {

@@ -50,12 +50,16 @@ export class TimetableRunner {
   /** Instances whose departure has been announced (onDeparture), so each is announced once. */
   private announced = new Set<string>();
   private onDeparture?: (trip: Trip, train: Train) => void;
+  private onNotDriven?: (trip: Trip, train: Train) => void;
+  private powered: () => boolean;
   /** @param opts.trainBusy true while another dispatcher (a journey) is moving the train: no departure starts then */
   private trainBusy?: (trainId: string) => boolean;
 
   /** @param opts.onDeparture called once when the route of a trip with `drive` is set: the caller lets the loco drive */
-  constructor(private station: Station, private box: SignalBox, private trains: TrainStore, file?: string, opts: { tickMs?: number; clockSaveMs?: number; onDeparture?: (trip: Trip, train: Train) => void; trainBusy?: (trainId: string) => boolean } = {}) {
+  constructor(private station: Station, private box: SignalBox, private trains: TrainStore, file?: string, opts: { tickMs?: number; clockSaveMs?: number; onDeparture?: (trip: Trip, train: Train) => void; trainBusy?: (trainId: string) => boolean; powered?: () => boolean; onNotDriven?: (trip: Trip, train: Train) => void } = {}) {
     this.onDeparture = opts.onDeparture;
+    this.onNotDriven = opts.onNotDriven;
+    this.powered = opts.powered ?? (() => true);
     this.trainBusy = opts.trainBusy;
     this.tickMs = opts.tickMs ?? 1000;
     this.clockSaveMs = opts.clockSaveMs ?? 30_000;
@@ -261,18 +265,24 @@ export class TimetableRunner {
     this.publish();
   }
 
-  /** Trips with `drive`: hand the loco to the caller once, when the route is set. */
+  /**
+   * Trips with `drive`: hand the loco to the caller once, when the route is set. A departure that is due while the track
+   * power is off is never driven by the server, not even later: nothing may start by itself when power returns.
+   */
   private announce() {
+    const powered = this.powered();
+    // the id alone repeats every model day
+    const key = (i: Instance) => `${i.day}:${i.id}`;
     for (const i of this.instances) {
-      if (i.status !== "set" || this.announced.has(i.id)) continue;
-      this.announced.add(i.id);
+      if ((i.status !== "set" && (powered || i.status !== "waiting")) || this.announced.has(key(i))) continue;
+      this.announced.add(key(i));
       const trip = this.trips.find((t) => t.id === i.tripId);
       const train = trip && this.trains.get(trip.trainId);
       if (trip?.drive && train) {
-        try { this.onDeparture?.(trip, train); } catch (e) { console.error("Fahrplan, Abfahrt:", (e as Error).message); }
+        try { (powered ? this.onDeparture : this.onNotDriven)?.(trip, train); } catch (e) { console.error("Fahrplan, Abfahrt:", (e as Error).message); }
       }
     }
-    for (const id of this.announced) if (!this.instances.some((i) => i.id === id)) this.announced.delete(id);
+    for (const id of this.announced) if (!this.instances.some((i) => key(i) === id)) this.announced.delete(id);
   }
 
   /** Runs the actions; returns the answers to the route requests. */

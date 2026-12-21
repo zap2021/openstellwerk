@@ -1,0 +1,96 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+// @ts-expect-error ws ships no types and @types/ws is not a dependency; only the tests use it
+import { WebSocket } from "ws";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { Z21Simulator } from "@openstellwerk/simulator";
+import { Station } from "./station.js";
+
+/* Der ganze Server als eigener Prozess an einer simulierten Zentrale: was nur im Zusammenspiel stimmt. */
+const dir = mkdtempSync(path.join(tmpdir(), "openstellwerk-prozess-"));
+const sim = new Z21Simulator();
+const other = new Station();
+const SIM_PORT = 21591;
+let child: ChildProcess;
+let base = "";
+let log = "";
+
+const freePort = () => new Promise<number>((resolve) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const { port } = s.address() as { port: number }; s.close(() => resolve(port)); }); });
+const until = async (cond: () => boolean | Promise<boolean>, ms = 15_000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await cond()) return; await new Promise((r) => setTimeout(r, 50)); }
+  throw new Error(`Zeit abgelaufen\n${log}`);
+};
+const call = async (method: string, url: string, body?: unknown, headers: Record<string, string> = {}) => {
+  const res = await fetch(base + url, { method, headers: { ...(body ? { "content-type": "application/json" } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
+  return { status: res.status, json: await res.json().catch(() => undefined) as Record<string, any> };
+};
+const real = async (a: number) => (await other.getLoco(a))?.speed;
+async function boot(data: string, env: Record<string, string> = {}) {
+  const port = await freePort();
+  base = `http://127.0.0.1:${port}`;
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENSTELLWERK|Z21|TLS)_/.test(k)));
+  child = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], { cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), env: { ...clean, PORT: String(port), HOST: "127.0.0.1", DATA_DIR: data, UPDATE_CHECK: "0", OPENSTELLWERK_UPDATE_CHECK: "0", LOG_LEVEL: "warn", ...env } });
+  child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
+}
+const exited = () => new Promise<number | null>((r) => { if (child.exitCode !== null) r(child.exitCode); else child.once("exit", (c) => r(c)); });
+
+beforeAll(async () => {
+  await sim.listen(SIM_PORT, "127.0.0.1");
+  await other.connect("127.0.0.1", SIM_PORT);
+  const data = path.join(dir, "a");
+  mkdirSync(path.join(data, "loco-images"), { recursive: true });
+  writeFileSync(path.join(data, "garage.json"), '[{"address":3,"name":"Wert');
+  writeFileSync(path.join(data, "loco-images", "3.jpg"), "bild");
+  await boot(data);
+  await until(async () => (await call("GET", "/api/version").catch(() => undefined))?.status === 200, 40_000);
+  await call("POST", "/api/connect", { host: "127.0.0.1", port: SIM_PORT });
+  await call("POST", "/api/power", { on: true });
+  await until(() => other.snapshot().power === "on");
+}, 60_000);
+afterAll(async () => { child.kill("SIGKILL"); other.client.disconnect(); sim.close(); await exited(); rmSync(dir, { recursive: true, force: true }); });
+
+it("behält Lokbilder und Original, wenn garage.json beschädigt ist, und sagt es im Verlauf", async () => {
+  expect(readdirSync(path.join(dir, "a", "loco-images"))).toEqual(["3.jpg"]);
+  expect(JSON.stringify((await call("GET", "/api/history")).json)).toContain("garage.json war beschädigt");
+});
+
+it("verwirft verspätete Fahrbefehle, führt einen verspäteten Halt aus und lässt sich nicht überholen", async () => {
+  const beat = await new Promise<{ epoch: string; at: number }>((resolve) => {
+    const ws = new WebSocket(`${base.replace("http", "ws")}/ws`);
+    ws.on("message", (d: Buffer) => { const m = JSON.parse(String(d)); if (m.kind === "beat") { ws.close(); resolve(m); } });
+  });
+  const cmd = (seq: number, age = 0) => ({ "x-command": `test.${seq}.${beat.epoch}.${Math.max(0, beat.at - age)}` });
+  expect((await call("POST", "/api/loco/8/drive", { speed: 30, forward: true }, cmd(1))).json).toEqual({ ok: true });
+  await until(async () => (await real(8)) === 30);
+  const late = await call("POST", "/api/loco/8/drive", { speed: 90, forward: true }, { "x-command": "test.2.alter-lauf.5" });
+  expect(late).toMatchObject({ status: 409, json: { message: expect.stringMatching(/zu spät/) } });
+  expect((await call("POST", "/api/loco/8/drive", { speed: 0, forward: true }, { "x-command": "test.4.alter-lauf.5" })).status).toBe(200);
+  expect((await call("POST", "/api/loco/8/drive", { speed: 40, forward: true }, cmd(3))).json).toEqual({ ok: true, overtaken: true });
+  await until(async () => (await real(8)) === 0);
+});
+
+it("hält beim Beenden alle selbst gefahrenen Loks an und speichert, was noch wartet", async () => {
+  await call("POST", "/api/loco/9/drive", { speed: 70, forward: true });
+  await until(async () => (await real(9)) === 70);
+  await call("PUT", "/api/garage/9", { name: "Kurz vor Schluss" });
+  child.kill("SIGTERM");
+  expect(await exited()).toBe(0);
+  expect(await real(9)).toBe(0);
+  const saved = readdirSync(path.join(dir, "a"));
+  expect(readFileSync(path.join(dir, "a", "garage.json"), "utf8")).toContain("Kurz vor Schluss");
+  expect(saved.some((f) => f.startsWith("garage.json.invalid-"))).toBe(true);
+});
+
+it("startet mit beschädigter users.json nicht, statt die Anmeldung abzuschalten", async () => {
+  const data = path.join(dir, "b");
+  mkdirSync(data);
+  writeFileSync(path.join(data, "users.json"), "[{");
+  await boot(data);
+  expect(await exited()).toBe(1);
+  expect(log).toContain("users.json ist beschädigt");
+}, 40_000);

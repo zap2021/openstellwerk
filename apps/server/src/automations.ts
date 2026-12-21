@@ -140,9 +140,9 @@ export class AutomationStore {
     if (raw && typeof raw === "object") {
       for (const [k, v] of Object.entries(raw)) {
         const addr = Number(k);
-        try { if (Number.isInteger(addr)) this.map.set(addr, validateAutomations(v)); } catch (e) { console.error(`automations.json: Lok ${k} verworfen:`, (e as Error).message); }
+        try { if (Number.isInteger(addr)) this.map.set(addr, validateAutomations(v)); } catch (e) { console.error(`automations.json: Lok ${k} verworfen:`, (e as Error).message); this.store.markDamaged(); }
       }
-    }
+    } else if (raw !== undefined) this.store.markDamaged();
   }
 
   get(addr: number): Automation[] { return this.map.get(addr) ?? []; }

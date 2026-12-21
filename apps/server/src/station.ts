@@ -147,7 +147,12 @@ export interface StationState {
 export interface RouteRun { routeId: string; done: number; total: number; running: boolean; error?: string }
 
 /** Holds the live model of the connected command station and exposes high-level operations. */
-export class Station extends EventEmitter<{ state: [StationState]; loconet: [LocoNetLine]; connected: []; locoChange: [LocoInfo | undefined, LocoInfo]; locosReset: [] }> {
+/** Bedienung am Fahrregler oder über die REST-Schnittstelle. Ohne Adresse: Nothalt für alle. */
+export interface OperatorCommand { address?: number; kind: "drive" | "stop" | "estop"; speed?: number; forward?: boolean }
+
+const POWER_OFF = "Die Gleisspannung ist aus. Bitte erst einschalten, dann die Fahrstufe einstellen.";
+
+export class Station extends EventEmitter<{ state: [StationState]; loconet: [LocoNetLine]; connected: []; operator: [OperatorCommand]; locoChange: [LocoInfo | undefined, LocoInfo]; locosReset: [] }> {
   /** Set by the demo mode; shown in the snapshot so the UI can say it is not real. */
   demo = false;
   /** Parts that other modules (signal box, timetable, ...) add to the snapshot; later ones win. */
@@ -184,6 +189,10 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   private ramp: RampController;
   /** Loks, die wir selbst befehligt haben: ihr „busy“-Flag in der Zentrale kommt von uns und heißt nicht „anderer Regler“. */
   private driven = new Set<number>();
+  /** Loks, die beim Verbindungsverlust noch vom Server geführt wurden (Rampe, Fahrautomat): Halt, sobald die Zentrale wieder da ist. */
+  private orphans = new Map<number, boolean>();
+  /** Der Server hält gerade alles an (Trennen, Beenden): kein Fahrbefehl über 0 mehr. */
+  private halting = false;
 
   constructor(readonly garage = new Garage()) {
     super();
@@ -197,6 +206,10 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
     this.client.on("message", (m) => this.apply(m));
     this.client.on("close", () => {
       this.monitors = { ...NO_MONITORS };
+      if (!this.halting) {
+        const ramps = this.ramp.targets();
+        for (const a of this.driven) if (ramps[a] !== undefined || this.drivesItself(a)) this.orphans.set(a, this.locos.get(a)?.forward ?? true);
+      }
       this.ramp.cancelAll();
       this.driven.clear();
       this.emit("state", this.snapshot());
@@ -412,7 +425,10 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
     this.modes = { loco: {}, turnout: {} };
     this.hw = undefined;
     this.serial = undefined;
+    this.power = undefined; // gehört zur vorigen Verbindung; die Zentrale meldet ihren Zustand sofort
     await this.client.connect(host, port, BASE_FLAGS);
+    for (const [addr, forward] of this.orphans) this.driveDirect(addr, 0, forward);
+    this.orphans.clear();
     this.setMonitors({}); // pinned subscriptions (e.g. the diagram's detectors) must be on from the start
     this.emit("state", this.snapshot());
     this.emit("connected");
@@ -485,6 +501,7 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   locoEStop(addr: number) {
     this.ramp.cancel(addr); // nicht auf die Rückmeldung der Zentrale warten
     this.client.send(cmd.locoEStop(addr));
+    this.emit("operator", { address: addr, kind: "estop" });
   }
   purgeLoco(addr: number) {
     this.client.send(cmd.purgeLoco(addr));
@@ -562,6 +579,7 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   emergencyStop() {
     this.ramp.cancelAll();
     this.client.send(cmd.emergencyStop());
+    this.emit("operator", { kind: "estop" });
   }
 
   async getLoco(addr: number, timeoutMs?: number) {
@@ -635,20 +653,46 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   drive(addr: number, speed: number, forward: boolean) {
     // Bekannter Notaus, Kurzschluss, Gleisspannung aus oder Programmiermodus: für alle Loks keine Fahrstufe über 0, sonst führe
     // sie beim Einschalten sofort mit dieser Stufe los. Die Richtung wird gesetzt, der Fehler erklärt es der Bedienung.
-    if (this.power !== undefined && this.power !== "on") {
+    if (!this.powered) {
       this.ramp.direct(addr, 0, forward);
-      if (speed > 0) throw Object.assign(new Error("Die Gleisspannung ist aus. Bitte erst einschalten, dann die Fahrstufe einstellen."), { statusCode: 409 });
+      if (speed > 0) throw Object.assign(new Error(POWER_OFF), { statusCode: 409 });
+      this.emit("operator", { address: addr, kind: "drive", speed, forward });
       return;
     }
+    if (this.halting && speed > 0) throw Object.assign(new Error("Der Server hält gerade alle Loks an"), { statusCode: 409 });
     if (this.drivesItself(addr)) this.ramp.direct(addr, speed, forward);
     else this.ramp.request(addr, speed, forward);
+    this.emit("operator", { address: addr, kind: "drive", speed, forward });
   }
-  /** Fahrautomat, Kalibrierung: laufende Rampe aufheben und sofort senden. */
-  driveDirect(addr: number, speed: number, forward: boolean) { this.ramp.direct(addr, speed, forward); }
+  /** Fahrautomat, Kalibrierung: laufende Rampe aufheben und sofort senden. Ohne Gleisspannung gilt wie am Regler: keine Fahrstufe über 0. */
+  driveDirect(addr: number, speed: number, forward: boolean) {
+    if (speed > 0 && (!this.powered || this.halting)) throw Object.assign(new Error(POWER_OFF), { statusCode: 409 });
+    this.ramp.direct(addr, speed, forward);
+  }
+  /** false, sobald die Zentrale Aus, Notaus, Kurzschluss oder Programmiermodus gemeldet hat (unbekannt zählt als ein). */
+  get powered() { return this.power === undefined || this.power === "on"; }
+
+  /**
+   * Vor dem Trennen oder Beenden: jede Lok anhalten, die dieser Server gefahren hat. Danach könnte sie niemand mehr über
+   * OpenStellwerk stoppen. Zweimal gesendet, weil UDP keine Zustellung garantiert.
+   */
+  async haltDriven(): Promise<void> {
+    if (!this.client.connected) return;
+    this.halting = true;
+    try {
+      const forward = new Map([...this.driven].map((a) => [a, this.locos.get(a)] as const).filter(([a, l]) => !l || l.speed > 0 || this.ramp.targets()[a] !== undefined).map(([a, l]) => [a, l?.forward ?? true]));
+      this.ramp.cancelAll();
+      for (let i = 0; i < 2 && forward.size; i++) {
+        for (const [addr, f] of forward) { try { this.client.send(cmd.setLocoDrive(addr, 0, f)); } catch { return; } }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    } finally { this.halting = false; }
+  }
   stopLoco(addr: number, forward: boolean) {
     this.ramp.cancel(addr);
     this.client.send(cmd.setLocoDrive(addr, 0, forward, 128, true));
     this.driven.add(addr);
+    this.emit("operator", { address: addr, kind: "stop" });
   }
   setFunction(addr: number, fn: number, action: "on" | "off" | "toggle") { this.client.send(cmd.setLocoFunction(addr, fn, action)); this.driven.add(addr); }
   setTurnout(addr: number, output: 0 | 1) {

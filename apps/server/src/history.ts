@@ -23,7 +23,7 @@ export class EventLog {
         .filter((e): e is HistoryEvent => !!e && typeof e === "object" && typeof e.ts === "number" && typeof e.text === "string" && KINDS.has(e.kind as string))
         .map((e) => ({ ts: e.ts, kind: e.kind, text: e.text.slice(0, 300), ok: e.ok !== false }))
         .slice(-max);
-    }
+    } else if (raw !== undefined) this.store.markDamaged();
   }
 
   add(kind: EventKind, text: string, ok = true) {

@@ -198,3 +198,49 @@ describe("AutoDriver", () => {
     expect(orderFor({ ...train, drive: { speed: 60, stopCm: 2000 } }, "r1", true, cal).stopDelayMs).toBe(30_000); // capped
   });
 });
+
+describe("Eingriffe und Gleisspannung", () => {
+  const start = () => {
+    const s = setup();
+    const gaveUp: string[] = [];
+    (s.driver as unknown as { deps: { gaveUp: (o: DriveOrder, t: string) => void } }).deps.gaveUp = (_o, t) => { gaveUp.push(t); };
+    s.driver.assign(order());
+    return { ...s, gaveUp };
+  };
+  it("lässt sofort los, wenn der Bediener kurz nach dem Anfahren stoppt (kein Verwechseln mit dem Echo)", () => {
+    const { driver, sent, route, gaveUp } = start();
+    route("set"); driver.onState(live(true, false));
+    driver.onOperator({ address: 3, kind: "drive", speed: 0, forward: true });
+    driver.onState(live(true, true));
+    expect(sent).toEqual(["3 60 v"]);
+    expect(gaveUp).toEqual(["Von Hand angehalten"]);
+  });
+  it("fährt nach einem Lok-Nothalt nicht los, auch wenn die Fahrstraße erst danach steht", () => {
+    for (const stop of ["operator", "loco"] as const) {
+      const { driver, sent, route } = start();
+      if (stop === "operator") driver.onOperator({ address: 3, kind: "estop" }); else driver.onLoco(undefined, loco({ speed: 0, emergencyStop: true }));
+      route("set"); driver.onState(live(true, false));
+      expect(sent).toEqual([]);
+    }
+  });
+  it("beendet alles, wenn die Gleisspannung wegfällt, und fährt beim Einschalten nicht weiter", () => {
+    const { driver, sent, route, gaveUp } = start();
+    route("set"); driver.onState({ ...live(true, false), power: "on" });
+    driver.onState({ ...live(true, false), power: "emergencyStop" });
+    driver.onState({ ...live(true, false), power: "on" });
+    expect(sent).toEqual(["3 60 v", "3 0 v"]);
+    expect(gaveUp).toEqual(["Nothalt"]);
+  });
+  it("behält den Auftrag bei bloßer Tempoänderung und bei anderen Loks", () => {
+    const { driver, route } = start();
+    route("set"); driver.onState(live(true, false));
+    driver.onOperator({ address: 3, kind: "drive", speed: 30, forward: true });
+    driver.onOperator({ address: 4, kind: "stop" });
+    expect(driver.has("t")).toBe(true);
+  });
+  it("meldet dem Auftraggeber nicht, was er selbst abbricht", () => {
+    const { driver, gaveUp } = start();
+    driver.cancel("t");
+    expect(gaveUp).toEqual([]);
+  });
+});

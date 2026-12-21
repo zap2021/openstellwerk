@@ -6,6 +6,7 @@ import { api, stationKey, type GarageLoco, type StationState } from "./api";
 import { Automations } from "./automations";
 import { sure } from "./confirm";
 import { LOCO_PRESETS, findPreset } from "./loco-presets";
+import { Trailing } from "./command";
 import { FN_ICON_IDS, FnIcon, fnIconFor, fnIconLabel, type FnIconId } from "./fn-icons";
 import { UiIcon } from "./ui-icon";
 
@@ -282,26 +283,35 @@ export function useNarrow(query = "(max-width: 800px)"): boolean {
 function Throttle({ addr, state, run, garage, fresh }: { addr: number; state: StationState; run: Run; garage?: GarageLoco; fresh: boolean }) {
   const loco = state.locos.find((l) => l.address === addr);
   const [local, setLocal] = useState<number>();
-  const last = useRef(0);
   const target = state.ramps?.[addr];
   const actual = loco?.speed ?? 0;
-  const speed = local ?? target ?? actual;
+  /** Was der Server weiß; die Schritt-Tasten rechnen damit, nie mit einem Reglerwert, der vielleicht nicht mehr gilt. */
+  const known = target ?? actual;
+  const speed = local ?? known;
   const forward = loco?.forward ?? true;
   const cal = state.calibration?.tables[String(addr)];
 
   // Subscribe to the loco's state once so that sliders and function buttons show the truth.
   useEffect(() => { if (fresh && !loco) void api("GET", `/api/loco/${addr}`).catch(() => undefined); }, [addr, fresh]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!fresh) setLocal(undefined); }, [fresh]);
+  useEffect(() => { if (!fresh) { slider.current?.cancel(); setLocal(undefined); } }, [fresh]);
 
   const drive = (sp: number, fw: boolean) => run(post(`/api/loco/${addr}/drive`, { speed: Math.max(0, Math.min(126, sp)), forward: fw }));
+  // Der Regler sendet laufend, höchstens alle 100 ms, und den letzten Wert immer: auch wenn der Finger danach liegen bleibt.
+  const driveNow = useRef(drive);
+  driveNow.current = drive;
+  const slider = useRef<Trailing<{ sp: number; fw: boolean }>>(undefined);
+  slider.current ??= new Trailing(({ sp, fw }) => { void driveNow.current(sp, fw); });
+  useEffect(() => () => slider.current?.flush(), []); // Ansicht gewechselt: der gezeigte Wert gilt
+  /** Stopp bei noch gehaltenem Regler: dessen Wert darf danach nicht mehr gesendet werden. */
+  const dropSlider = () => { slider.current!.cancel(); setLocal(undefined); };
   const slide = (sp: number) => {
     setLocal(sp);
-    const now = Date.now();
-    if (now - last.current > 100) { last.current = now; void drive(sp, forward); }
+    slider.current!.push({ sp, fw: forward });
   };
   const release = (event: React.SyntheticEvent<HTMLInputElement>) => {
     if (local === undefined) return;
-    if (!event.currentTarget.matches(":disabled")) void drive(local, forward);
+    if (event.currentTarget.matches(":disabled")) slider.current!.cancel();
+    else { slider.current!.push({ sp: local, fw: forward }); slider.current!.flush(); }
     setLocal(undefined);
   };
 
@@ -328,15 +338,17 @@ function Throttle({ addr, state, run, garage, fresh }: { addr: number; state: St
         value={speed}
         onChange={(e) => slide(Number(e.target.value))}
         onPointerUp={release}
+        onPointerCancel={release}
+        onLostPointerCapture={release}
         onKeyUp={release}
         onBlur={release}
       />
       <div className="row throttle-actions">
         <div className="throttle-keys" role="group" aria-label="Fahrstufe ändern">
-          <button aria-label="Fahrstufe um 10 senken" onClick={() => drive(speed - 10, forward)}>−10</button>
-          <button aria-label="Fahrstufe um 1 senken" onClick={() => drive(speed - 1, forward)}>−1</button>
-          <button aria-label="Fahrstufe um 1 erhöhen" onClick={() => drive(speed + 1, forward)}>+1</button>
-          <button aria-label="Fahrstufe um 10 erhöhen" onClick={() => drive(speed + 10, forward)}>+10</button>
+          <button aria-label="Fahrstufe um 10 senken" onClick={() => drive(known - 10, forward)}>−10</button>
+          <button aria-label="Fahrstufe um 1 senken" onClick={() => drive(known - 1, forward)}>−1</button>
+          <button aria-label="Fahrstufe um 1 erhöhen" onClick={() => drive(known + 1, forward)}>+1</button>
+          <button aria-label="Fahrstufe um 10 erhöhen" onClick={() => drive(known + 10, forward)}>+10</button>
         </div>
         {/* Richtungswechsel mit der Ist-Geschwindigkeit, damit die Lok nicht auf die Zielstufe springt. */}
         <div className="throttle-keys" role="group" aria-label="Fahrtrichtung">
@@ -350,8 +362,8 @@ function Throttle({ addr, state, run, garage, fresh }: { addr: number; state: St
         {/* Mit Trägheit bremst Stopp entlang der Rampe; läuft schon eine Bremsrampe auf 0, hält der zweite Druck sofort an. */}
         <button className="big-stop"
           title={target === 0 ? "Bremst schon auf Fahrstufe 0. Nochmal drücken: sofort anhalten" : "Lok anhalten (Fahrstufe 0). Mit eingestellter Beschleunigung bremst sie entlang der Rampe, doppelt so schnell wie normales Langsamerwerden. Nochmal drücken: sofort anhalten"}
-          onClick={() => (target === 0 ? run(post(`/api/loco/${addr}/stop`, { forward })) : drive(0, forward))}>Stopp</button>
-        <button className="danger" onClick={() => run(post(`/api/loco/${addr}/estop`))} title="DCC-Not-Halt nur für diese Lok (Firmware ab 1.43)">Lok-Nothalt</button>
+          onClick={() => { dropSlider(); void (target === 0 ? run(post(`/api/loco/${addr}/stop`, { forward })) : drive(0, forward)); }}>Stopp</button>
+        <button className="danger" onClick={() => { dropSlider(); void run(post(`/api/loco/${addr}/estop`)); }} title="DCC-Not-Halt nur für diese Lok (Firmware ab 1.43)">Lok-Nothalt</button>
       </div>
     </div>
   );

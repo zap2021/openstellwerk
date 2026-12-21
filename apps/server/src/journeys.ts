@@ -22,6 +22,8 @@ export interface Journey {
   status: JourneyStatus;
   /** der Server fährt die Lok in dieser Richtung; ohne: der Bediener fährt */
   drive?: "forward" | "reverse";
+  /** der Server fuhr die Lok und hat sie abgegeben; Text für die Anzeige */
+  handed?: string;
   /** warum es gerade nicht weitergeht oder warum die Fahrt endete */
   reason?: string;
   since: number;
@@ -65,6 +67,8 @@ export interface JourneyDeps {
   busy(trainId: string): boolean;
   /** Lok fahren lassen (Fahrautomat); nur bei Fahrten mit `drive` */
   drive(journey: Journey, routeId: string, train: Train): void;
+  /** false: Gleisspannung aus oder Nothalt; dann fährt der Server keine Lok los */
+  powered?(): boolean;
   /** Fahrautomat für diesen Zug beenden und die Lok anhalten */
   stopDriving(trainId: string, text: string): void;
   now?(): number;
@@ -107,6 +111,7 @@ export class JourneyRunner {
     const routeIds = findPath(layout, train.location.blockId, target.id);
     if (!routeIds) throw err(`Keine Fahrstraßen von „${(layout.blocks ?? []).find((b) => b.id === train.location!.blockId)?.name ?? train.location.blockId}“ nach „${target.name}“`, 409);
     const journey: Journey = { id: randomBytes(4).toString("hex"), trainId: train.id, targetBlockId: target.id, routeIds, leg: 0, status: "waiting", since: this.now() };
+    if (o.drive && this.deps.powered?.() === false) throw err("Die Gleisspannung ist aus. Bitte erst einschalten, dann kann der Server fahren.", 409);
     if (o.drive) journey.drive = o.drive as "forward" | "reverse";
     this.journeys.push(journey);
     this.deps.log?.(journey, `gestartet (${routeIds.length} ${routeIds.length === 1 ? "Abschnitt" : "Abschnitte"}${journey.drive ? ", Server fährt" : ""})`, true);
@@ -127,6 +132,20 @@ export class JourneyRunner {
     return j;
   }
 
+  /**
+   * Der Server gibt die Lok aus der Hand (Stopp, Nothalt, Gleisspannung aus, Zeitgrenze …) und nimmt sie auf dieser Fahrt nicht
+   * wieder auf. Die Fahrstraßen werden weiter gestellt, damit der Bediener den Zug von Hand ans Ziel bringen kann.
+   */
+  handOver(trainId: string, text: string) {
+    const j = this.journeys.find((x) => x.trainId === trainId && (x.status === "waiting" || x.status === "set"));
+    if (!j?.drive) return;
+    j.drive = undefined;
+    j.handed = `Server fährt nicht weiter (${text}); bitte von Hand fahren oder abbrechen`;
+    j.reason = j.handed;
+    this.deps.log?.(j, `Server fährt nicht weiter: ${text}`, false);
+    this.deps.changed?.();
+  }
+
   /** Die Sicherung meldet das Ende einer Fahrstraße. */
   onEnded(e: { routeId: string; reason: string }) {
     const j = this.journeys.find((x) => x.status === "set" && x.routeIds[x.leg] === e.routeId);
@@ -141,7 +160,7 @@ export class JourneyRunner {
     if (j.leg + 1 >= j.routeIds.length) { this.finish(j, "done"); return; }
     j.leg++;
     j.status = "waiting";
-    j.reason = undefined;
+    j.reason = j.handed;
     j.since = this.now();
     this.lastTry.delete(j.id);
     this.tick();
@@ -160,6 +179,7 @@ export class JourneyRunner {
         continue;
       }
       if (j.status !== "waiting") continue;
+      if (j.drive && this.deps.powered?.() === false) this.handOver(j.trainId, "Gleisspannung aus");
       if (!this.deps.connected()) { this.finish(j, "failed", "Verbindung getrennt"); continue; }
       const train = this.deps.trains().find((x) => x.id === j.trainId);
       if (!train) { this.finish(j, "failed", "Zug gibt es nicht mehr"); continue; }
@@ -174,7 +194,7 @@ export class JourneyRunner {
       const r = this.deps.requestRoute(routeId);
       if (r.ok) {
         j.status = "set";
-        j.reason = undefined;
+        j.reason = j.handed;
         j.since = t;
         if (j.drive) this.deps.drive(j, routeId, train);
       } else if (t - j.since > this.waitLimitMs) {

@@ -142,3 +142,49 @@ describe("CalibrationRunner", () => {
     expect(stopped.sent).toHaveLength(2); // nothing drives on afterwards
   });
 });
+
+describe("Eingriffe während der Messreihe", () => {
+  /** bis in die Pause nach der ersten Messung: Lok steht, die Rückfahrt käme von selbst */
+  const pause = () => {
+    const s = setup();
+    s.runner.onState({ ...live(false, false), power: "on" });
+    s.runner.start({ address: 3, startBlockId: "a", endBlockId: "b", distanceCm: 100, steps: [20, 40] });
+    s.tick(1000); s.runner.onState(live(true, false));
+    s.tick(4000); s.runner.onState(live(true, true));
+    expect(s.sent).toEqual(["3 20 v", "3 0 v"]);
+    return s;
+  };
+  const loco = { address: 3, speed: 0, forward: true };
+  it.each([
+    ["Stopp", (r: CalibrationRunner) => r.onOperator({ address: 3, kind: "stop" as const })],
+    ["Fahrregler", (r: CalibrationRunner) => r.onOperator({ address: 3, kind: "drive" as const })],
+    ["Nothalt", (r: CalibrationRunner) => r.onOperator({ kind: "estop" as const })],
+    ["Lok-Nothalt am Handregler", (r: CalibrationRunner) => r.onLoco({ ...loco, emergencyStop: true })],
+    ["Gleisspannung aus", (r: CalibrationRunner) => r.onState({ ...live(true, true), power: "off" })],
+  ])("%s in der Pause: die Lok fährt nicht wieder an", (_n, act) => {
+    const { runner, sent, tick } = pause();
+    act(runner);
+    expect(runner.view()).toMatchObject({ running: false });
+    tick(10_000);
+    runner.onState({ ...live(false, false), power: "on" });
+    tick(10_000);
+    expect(sent.filter((x) => !x.startsWith("3 0"))).toEqual(["3 20 v"]);
+  });
+  it("erkennt den Handregler während der Fahrt, hält das eigene Echo aber nicht dafür", () => {
+    const { runner, tick } = setup();
+    runner.onState(live(false, false));
+    runner.start({ address: 3, startBlockId: "a", endBlockId: "b", distanceCm: 100, steps: [20] });
+    runner.onLoco(loco); // altes Echo
+    expect(runner.view()!.running).toBe(true);
+    tick(2500);
+    runner.onLoco({ ...loco, speed: 20 });
+    expect(runner.view()!.running).toBe(true);
+    runner.onLoco({ ...loco, speed: 0 });
+    expect(runner.view()).toMatchObject({ running: false, error: "Von Hand übernommen" });
+  });
+  it("startet nicht ohne Gleisspannung", () => {
+    const { runner } = setup();
+    runner.onState({ ...live(false, false), power: "off" });
+    expect(() => runner.start({ address: 3, startBlockId: "a", endBlockId: "b", distanceCm: 100, steps: [20] })).toThrow(/Gleisspannung/);
+  });
+});

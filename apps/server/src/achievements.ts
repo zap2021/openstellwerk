@@ -101,7 +101,7 @@ export class AchievementStore {
   constructor(file: string | undefined, private onUnlock: () => void = () => {}, private nameOf: (userId: string) => string | undefined = () => undefined) {
     this.file = new JsonFile(file);
     const raw = this.file.read();
-    if (raw) { try { this.data = parseAchievements(raw); } catch (e) { console.error("achievements.json ignoriert:", (e as Error).message); } }
+    if (raw) { try { this.data = parseAchievements(raw); } catch (e) { console.error("achievements.json ignoriert:", (e as Error).message); this.file.markDamaged(); } }
     this.announceSeq = this.countUnlocks();
   }
 
