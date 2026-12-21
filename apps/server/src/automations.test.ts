@@ -102,6 +102,23 @@ describe("AutomationEngine", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("switches a timed function off again even if the link was gone meanwhile", () => {
+    vi.useFakeTimers();
+    try {
+      let linked = true;
+      const store = new AutomationStore();
+      store.set(3, [auto({ actions: [{ type: "function", fn: 2, do: "on", forMs: 1000 }] })]);
+      const calls: string[] = [];
+      const engine = new AutomationEngine(store, (a, fn, act) => { if (!linked) throw new Error("getrennt"); calls.push(`${a}:${fn}:${act}`); });
+      engine.onLoco(loco(), loco({ speed: 10 }));
+      linked = false; engine.cancelPending();
+      vi.advanceTimersByTime(5000);
+      expect(calls).toEqual(["3:2:on"]);
+      linked = true; engine.settle(); engine.settle();
+      expect(calls).toEqual(["3:2:on", "3:2:off"]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("cancelPending drops open delays", () => {
     vi.useFakeTimers();
     try {

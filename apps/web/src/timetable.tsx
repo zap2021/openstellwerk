@@ -225,8 +225,8 @@ export function formatHMS(model: number): string {
   return `${pad2(Math.floor(t / 3600))}:${pad2(Math.floor(t / 60) % 60)}:${pad2(t % 60)}`;
 }
 
-/** Loads the trips; the board has no other trigger, so it can refresh them periodically. */
-export function useTrips(everyMs?: number): Trip[] {
+/** Loads the trips; the board has no other trigger, so it can refresh them periodically. A new `key` loads them again. */
+export function useTrips(everyMs?: number, key = ""): Trip[] {
   const [trips, setTrips] = useState<Trip[]>([]);
   useEffect(() => {
     let alive = true;
@@ -234,7 +234,7 @@ export function useTrips(everyMs?: number): Trip[] {
     load();
     const t = everyMs ? setInterval(load, everyMs) : undefined;
     return () => { alive = false; if (t) clearInterval(t); };
-  }, [everyMs]);
+  }, [everyMs, key]);
   return trips;
 }
 
@@ -243,7 +243,8 @@ export function TimetableOperate({ state, run, toAdmin }: { state: StationState;
   const tt = state.timetable;
   const clock = tt?.clock ?? { running: false, factor: 1, baseModel: 0, baseReal: 0 };
   const model = useModelTime(clock, tt?.serverNow);
-  const trips = useTrips();
+  // a trip somebody else has just added shows up in the departures first: then its details are needed
+  const trips = useTrips(60_000, [...new Set(tt?.instances.map((i) => i.tripId))].sort().join());
   const [factor, setFactor] = useState(clock.factor);
   const [time, setTime] = useState("08:00");
   const [error, setError] = useState<string>();

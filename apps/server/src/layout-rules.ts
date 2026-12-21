@@ -168,7 +168,7 @@ export class LayoutRuleStore {
   private rules: LayoutRule[] = [];
   private store: JsonFile<LayoutRule[]>;
 
-  constructor(file?: string, private onChange: () => void = () => {}) {
+  constructor(file?: string, private onChange: (changedIds: string[]) => void = () => {}) {
     this.store = new JsonFile(file);
     const raw = this.store.read();
     if (raw !== undefined) {
@@ -181,9 +181,11 @@ export class LayoutRuleStore {
   set(raw: unknown): LayoutRule[] { return this.replaceAll(validateRules(raw)); }
 
   replaceAll(rules: LayoutRule[]): LayoutRule[] {
+    const after = new Map(rules.map((r) => [r.id, JSON.stringify(r)]));
+    const changed = this.rules.filter((r) => after.get(r.id) !== JSON.stringify(r)).map((r) => r.id);
     this.rules = rules;
     this.store.write(() => this.rules);
-    this.onChange();
+    this.onChange(changed);
     return this.rules;
   }
 }
@@ -208,7 +210,8 @@ export class LayoutRuleEngine {
   private gen = new Map<string, number>();
   private lastFired = new Map<string, number>();
   private status = new Map<string, RuleStatus>();
-  private timers = new Set<NodeJS.Timeout>();
+  /** offene Haltezeiten und Verzögerungen mit der Regel, zu der sie gehören */
+  private timers = new Map<NodeJS.Timeout, string>();
   private live?: Live;
 
   constructor(
@@ -248,7 +251,7 @@ export class LayoutRuleEngine {
         if (!rule.enabled || tr.type !== "block" || tr.blockId !== blockId || tr.occupied !== occupied) continue;
         if (missingRefs(rule, layout).length) continue;
         const g = this.gen.get(blockId);
-        if (tr.holdMs) this.later(tr.holdMs, () => { if (this.known.get(blockId) === occupied && this.gen.get(blockId) === g) this.fire(rule.id); });
+        if (tr.holdMs) this.later(rule.id, tr.holdMs, () => { if (this.known.get(blockId) === occupied && this.gen.get(blockId) === g) this.fire(rule.id); });
         else this.fire(rule.id);
       }
     }
@@ -293,7 +296,7 @@ export class LayoutRuleEngine {
     const report = (text: string, ok: boolean) => { status.results.push({ text, ok }); this.log(rule, text, ok); this.changed(); };
     for (const a of rule.actions) {
       const run = () => { void this.run(rule, a, report); };
-      if (a.delayMs) this.later(a.delayMs, run); else run();
+      if (a.delayMs) this.later(rule.id, a.delayMs, run); else run();
     }
     this.changed();
   }
@@ -326,14 +329,16 @@ export class LayoutRuleEngine {
     }
   }
 
-  private later(delay: number, f: () => void) {
+  private later(ruleId: string, delay: number, f: () => void) {
     const h = setTimeout(() => { this.timers.delete(h); f(); }, delay);
     h.unref?.();
-    this.timers.add(h);
+    this.timers.set(h, ruleId);
   }
 
-  /** Offene Haltezeiten und Verzögerungen verwerfen (Regeln geändert). */
-  cancelPending() { for (const h of this.timers) clearTimeout(h); this.timers.clear(); }
+  /** Offene Haltezeiten und Verzögerungen verwerfen: die der genannten Regeln (geändert, gelöscht) oder alle (getrennt). */
+  cancelPending(ruleIds?: string[]) {
+    for (const [h, id] of this.timers) if (!ruleIds || ruleIds.includes(id)) { clearTimeout(h); this.timers.delete(h); }
+  }
 
   /** Getrennt: nichts merken, damit das erste Lesen nach dem Verbinden nichts auslöst. */
   private reset() {

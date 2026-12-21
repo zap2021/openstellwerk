@@ -103,3 +103,18 @@ it("fills {user}/{password} placeholders into the request and skips Basic auth t
   expect(seenAuth).toBeUndefined();
   srv.close();
 });
+
+it("zeigt Benutzern ohne Admin-Rolle weder Adresse noch Benutzername der Kameras", async () => {
+  const store = new CameraStore();
+  store.save({ name: "Hof", kind: "snapshot", url: "http://10.0.0.5/snap?password=geheim", username: "chef", password: "geheim" });
+  store.save({ name: "Seite", kind: "iframe", url: "http://10.0.0.6/" });
+  const a = Fastify();
+  let role: string | undefined = "user";
+  a.addHook("onRequest", async (req) => { if (role) (req as unknown as { user: object }).user = { role }; });
+  registerCameraRoutes(a, store);
+  const text = (await a.inject("/api/cameras")).body;
+  expect(text).not.toMatch(/geheim|chef|10\.0\.0\.5/);
+  expect(JSON.parse(text)).toMatchObject([{ name: "Hof", kind: "snapshot", refreshMs: 1000 }, { name: "Seite", url: "http://10.0.0.6/" }]);
+  for (role of ["admin", undefined]) expect((await a.inject("/api/cameras")).json()[0]).toMatchObject({ username: "chef", hasPassword: true });
+  await a.close();
+});

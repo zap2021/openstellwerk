@@ -110,7 +110,7 @@ export function registerTrainRoutes(
   app.put<{ Params: { id: string }; Body: unknown }>("/api/trains/:id", async (req) => store.save(req.body, req.params.id));
   app.delete<{ Params: { id: string } }>("/api/trains/:id", async (req) => {
     if (!store.get(req.params.id)) throw err("Zug nicht gefunden", 404);
-    if (deps.hasActiveDeparture(req.params.id)) throw err("Der Zug hat eine aktive Abfahrt", 409); // before anything is removed
+    if (deps.hasActiveDeparture(req.params.id)) throw err("Der Zug ist gerade unterwegs (Abfahrt oder Zielfahrt)", 409); // before anything is removed
     deps.onRemove(req.params.id);
     return { removed: store.remove(req.params.id) };
   });

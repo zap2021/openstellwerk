@@ -45,6 +45,8 @@ import { AutomationEngine, AutomationStore, registerAutomationRoutes } from "./a
 import { registerTimetableRoutes, TimetableRunner } from "./timetable.js";
 import { CommandGate, movesSomething, parseStamp } from "./command-gate.js";
 import { JsonFile } from "./json-file.js";
+import { MonitorLeases } from "./monitor-leases.js";
+import { Z21Client } from "./z21-client.js";
 import { LiveSocket, type RawSocket } from "./live-socket.js";
 import { readTls, tlsFilesFromEnv, watchTls } from "./tls.js";
 
@@ -95,6 +97,9 @@ const gate = new CommandGate();
 app.addHook("preHandler", async (req, reply) => {
   const stamp = parseStamp(req.headers["x-command"]);
   const route = req.routeOptions.url;
+  if (route && updates.switching && movesSomething(req.method, route, req.body)) {
+    return reply.code(409).send({ statusCode: 409, error: "Conflict", message: "Ein Update wird gerade eingespielt, der Server startet gleich neu. Bitte so lange nichts fahren." });
+  }
   if (!stamp || !route) return;
   if (movesSomething(req.method, route, req.body) && gate.late(stamp)) {
     return reply.code(409).send({ statusCode: 409, error: "Conflict", message: "Der Befehl kam zu spät an und wurde verworfen. Bitte noch einmal versuchen." });
@@ -124,6 +129,11 @@ app.get("/api/version", async () => ({ version: appVersion }));
 app.get("/api/discover", async () => discover());
 
 app.post<{ Body: { host: string; port?: number } }>("/api/connect", async (req) => {
+  if (station.client.connected && !demo.active) {
+    // Look first whether the new address answers: a typo must not cost the working connection.
+    const probe = new Z21Client();
+    try { await probe.connect(String(req.body.host), req.body.port); } finally { probe.disconnect(); }
+  }
   await haltEverything("Zentrale gewechselt");
   await demo.stop(); // a real connection replaces the demo
   await station.connect(String(req.body.host), req.body.port);
@@ -163,10 +173,12 @@ app.post<{ Params: { addr: string }; Body: { output: 0 | 1 } }>("/api/turnout/:a
   return { ok: true };
 });
 
-app.put<{ Body: Partial<Record<"railcom" | "loconet" | "detectors" | "rmbus" | "boosters" | "clock", boolean>> }>("/api/monitors", async (req) => {
-  const patch: Record<string, boolean> = {};
-  for (const k of ["railcom", "loconet", "detectors", "rmbus", "boosters", "clock"] as const) if (req.body?.[k] !== undefined) patch[k] = !!req.body[k];
-  station.setMonitors(patch);
+const MONITORS = ["railcom", "loconet", "detectors", "rmbus", "boosters", "clock"] as const;
+const leases = new MonitorLeases<(typeof MONITORS)[number]>((patch) => { if (station.client.connected) station.setMonitors(patch); });
+station.on("connected", () => station.setMonitors(leases.current())); // a new connection starts without subscriptions
+const clientId = (v: unknown) => (typeof v === "string" && /^[\w-]{1,32}$/.test(v) ? v : undefined);
+app.put<{ Body: Partial<Record<(typeof MONITORS)[number], boolean>> & { client?: string } }>("/api/monitors", async (req) => {
+  for (const k of MONITORS) if (req.body?.[k] !== undefined) leases.set(k, !!req.body[k], clientId(req.body.client));
   return station.snapshot().monitors;
 });
 
@@ -244,6 +256,7 @@ station.addExtra(() => ({ achievements: achievements.view(), lastHost: connectio
 registerAchievementRoutes(app, achievements);
 station.on("locoChange", (prev, next) => { automations.onLoco(prev, next); achievements.onLocoEvents(detectEvents(prev, next), achievements.actorOf(next.address)); });
 station.on("locosReset", () => automations.cancelPending());
+station.on("connected", () => automations.settle());
 station.on("state", (s) => { if (s.timetable) achievements.onInstances(s.timetable.instances); });
 registerAutomationRoutes(app, automationStore);
 
@@ -317,20 +330,22 @@ station.on("operator", (c) => {
 async function haltEverything(reason: string) {
   calibrationRunner.stop(reason);
   driver.cancelAll(reason);
+  automations.settle(true); // a horn that was to sound for two seconds must not sound on without us
   await station.haltDriven();
 }
 setInterval(() => { const st = station.snapshot(); journeys.tick(); driver.onState(st); calibrationRunner.onState(st); }, 1000).unref(); // time limits need a clock
 station.addExtra(() => ({ journeys: journeys.list(), autoDrive: driver.view(), calibration: { tables: calibrationStore.all(), run: calibrationRunner.view() } }));
 registerJourneyRoutes(app, journeys);
 registerCalibrationRoutes(app, calibrationStore, calibrationRunner);
-registerTrainRoutes(app, trains, { blockIds: () => new Set((box.get().blocks ?? []).map((b) => b.id)), onRemove: (id) => runner.removeTripsOf(id), hasActiveDeparture: (id) => runner.trainHasActiveDeparture(id) });
+registerTrainRoutes(app, trains, { blockIds: () => new Set((box.get().blocks ?? []).map((b) => b.id)), onRemove: (id) => runner.removeTripsOf(id), hasActiveDeparture: (id) => runner.trainHasActiveDeparture(id) || journeys.isActive(id) });
+box.inUse = () => (journeys.list().some((j) => j.status === "waiting" || j.status === "set") ? "Es läuft eine Zielfahrt; zuerst beenden" : undefined);
 registerTimetableRoutes(app, runner);
 runner.start();
 const demo = new Demo(station, box, 1, runner); // used by /api/connect above, which only runs after start-up
 registerDemoRoutes(app, demo);
 
 /* ---------- layout rules: a detector triggers turnouts, signals, routes or a loco stop ---------- */
-const ruleStore = new LayoutRuleStore(path.join(dataDir, "layout-rules.json"), () => layoutRules.cancelPending());
+const ruleStore = new LayoutRuleStore(path.join(dataDir, "layout-rules.json"), (ids) => layoutRules.cancelPending(ids));
 const layoutRules: LayoutRuleEngine = new LayoutRuleEngine(ruleStore, () => box.get(), {
   setTile: (id, state) => box.setTile(id, state), // refuses tiles locked by a route
   requestRoute: (id) => box.tryRequestRoute(id),
@@ -520,11 +535,25 @@ app.put<{ Body: { port: 1 | 2 | 3; on: boolean } }>("/api/device/booster-power",
   return { ok: true };
 });
 
-app.get("/ws", { websocket: true }, (socket, req) => {
+/** Die letzten Telegramme: nur wer die Rohdaten ansieht, bekommt sie; dafür dann mit etwas Vorgeschichte. */
+const recentWire: unknown[] = [];
+station.client.on("wire", (w) => { recentWire.push(w); if (recentWire.length > 300) recentWire.shift(); });
+
+app.get<{ Querystring: { client?: string } }>("/ws", { websocket: true }, (socket, req) => {
   auth.trackSocket(req, socket);
   const live = new LiveSocket(socket as unknown as RawSocket, () => ({ kind: "state", state: station.snapshot() }), () => gate.beat());
   const onState = (state: unknown) => live.sendState({ kind: "state", state });
-  const onWire = (w: unknown) => live.send({ kind: "wire", wire: w });
+  let wantsWire = false;
+  const onWire = (w: unknown) => { if (wantsWire) live.send({ kind: "wire", wire: w }); };
+  socket.on("message", (data: unknown) => {
+    let m: { wire?: unknown };
+    try { m = JSON.parse(String(data)) as { wire?: unknown }; } catch { return; }
+    if (typeof m?.wire !== "boolean" || m.wire === wantsWire) return;
+    wantsWire = m.wire;
+    if (wantsWire) live.send({ kind: "wires", wires: recentWire });
+  });
+  const client = clientId(req.query.client);
+  if (client) { leases.back(client); socket.on("close", () => leases.gone(client)); }
   const onLocoNet = (line: unknown) => live.send({ kind: "loconet", line });
   station.on("loconet", onLocoNet);
   station.on("state", onState);

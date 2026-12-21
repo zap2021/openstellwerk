@@ -10,7 +10,7 @@ import { WebSocket } from "ws";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import websocket from "@fastify/websocket";
 import { afterAll, describe, expect, it } from "vitest";
-import { exposureProblem, registerAuth, type AuthOptions } from "./auth.js";
+import { exposureProblem, foreignOrigin, registerAuth, type AuthOptions } from "./auth.js";
 import { readTls, tlsFilesFromEnv } from "./tls.js";
 
 async function build(opts: AuthOptions, server: FastifyServerOptions = {}): Promise<FastifyInstance> {
@@ -41,6 +41,18 @@ describe("without a password", () => {
     const app = await build({});
     expect((await app.inject("/api/state")).statusCode).toBe(200);
     expect((await app.inject("/api/session")).json()).toEqual({ required: false, authenticated: true });
+    await app.close();
+  });
+  it("refuses commands sent by another web page, but not the own page or scripts", async () => {
+    const app = await build({});
+    const post = (headers: Record<string, string>, url = "/api/login") => app.inject({ method: "POST", url, headers: { host: "pi.local:3001", ...headers } }).then((r) => r.statusCode);
+    expect(await post({})).toBe(200);
+    expect(await post({ origin: "http://pi.local:3001" })).toBe(200);
+    for (const origin of ["http://boese.example", "http://pi.local:8080", "null", "http://pi.local.boese.example:3001"]) expect(await post({ origin }), origin).toBe(403);
+    expect((await app.inject({ url: "/ws", headers: { host: "pi.local:3001", origin: "http://boese.example", upgrade: "websocket", connection: "Upgrade" } })).statusCode).toBe(403);
+    expect((await app.inject({ url: "/api/state", headers: { host: "pi.local:3001", origin: "http://boese.example" } })).statusCode, "lesen verhindert schon der Browser").toBe(200);
+    expect(foreignOrigin("https://stellwerk.example.de", "stellwerk.example.de")).toBe(false);
+    expect(foreignOrigin("https://stellwerk.example.de", "stellwerk.example.de:443")).toBe(false);
     await app.close();
   });
 });

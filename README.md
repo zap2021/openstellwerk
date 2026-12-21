@@ -219,6 +219,13 @@ Die Sicherung braucht Belegtmelder. Ohne sie lassen sich Fahrstraßen nicht eins
 
 Hört die Oberfläche 5 Sekunden nichts vom Server, sperrt sie die Bedienung, zeigt „Server offline“ und verbindet sich neu; der Nothalt bleibt bedienbar und wird mehrmals versucht. Fahrbefehle, die nach einer Funklücke verspätet ankommen (älter als 3 Sekunden) oder von einem neueren Befehl derselben Seite überholt wurden, führt der Server nicht mehr aus. Ein Halt gilt immer. Skripte an der REST-Schnittstelle sind davon nicht betroffen.
 
+### Zugriff und Diagnose
+
+- **Kameras:** Benutzer ohne Admin-Rolle sehen das Bild, aber weder Adresse noch Zugangsdaten. Ausnahme ist der Typ „Webseite“: Die Seite lädt jeder Browser selbst und braucht dafür die Adresse.
+- **Ohne Anmeldung** lehnt der Server Befehle ab, die ein Browser im Namen einer fremden Webseite schickt. Aufrufe aus Skripten (ohne `Origin`) funktionieren weiter. Ein Reverse Proxy muss dann den ursprünglichen `Host` durchreichen (Caddy tut das von selbst).
+- **Diagnose-Anzeigen** (RailCom, LocoNet, Melder …) bleiben an, solange sie auf irgendeinem Gerät offen sind. Rohdaten bekommt nur, wer die Seite „Rohdaten“ ansieht.
+- **Datensicherung:** Eine Datei darf beim Wiederherstellen höchstens 64 MB groß sein.
+
 ### Realistische Beschleunigung
 
 Unter **Fahren → Einstellungen** (Feld „Beschleunigung“) stellst du je Lok ein, wie träge sie anfährt und bremst: **Sofort** (Standard, wie bisher), **Rangierlok** (ca. 15 s), **Reisezug** (ca. 40 s) oder **Schwerer Güterzug** (ca. 70 s) von Stillstand bis Höchstgeschwindigkeit. Der Server führt die Fahrstufe dann in kleinen Schritten an die Zielgeschwindigkeit heran, beim Anfahren wie beim Abbremsen. Der Stopp-Knopf bremst ebenfalls entlang der Rampe, doppelt so schnell wie normales Langsamerwerden; ein zweiter Druck, während die Lok schon auf 0 bremst, hält sie sofort an. Das Fahrpult zeigt die tatsächliche Geschwindigkeit groß und darunter „Ziel N“, solange die Lok noch rollt. Sofort wirken dagegen Lok-Nothalt, Notaus, Gleisspannung aus, Richtungswechsel in Fahrt und Verbindungsverlust; dasselbe gilt, wenn ein Handregler oder eine andere App die Lok anhält oder umsteuert. Fahrautomat, Zielfahrt und Einmessen fahren weiter ohne Rampe. Auch Befehle vom Fahrpult wirken sofort, solange der Server diese Lok gerade selbst fährt. Die Einstellung gehört zur Lok, steht in der Garage und ist Teil der Datensicherung.

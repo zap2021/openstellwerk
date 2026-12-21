@@ -42,7 +42,7 @@ unset PASSWORD_CONFIRM
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y ca-certificates curl xz-utils
+apt-get install -y ca-certificates curl rsync xz-utils
 
 # Ein systemweit installiertes Node.js ab Version 22 kann weiterverwendet werden.
 NODE_BIN=$(command -v node || true)

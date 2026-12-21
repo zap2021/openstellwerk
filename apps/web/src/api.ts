@@ -1,5 +1,5 @@
-import { isCommand, learnClock, resetClock, stamp } from "./command";
-import { useEffect, useState } from "react";
+import { client, isCommand, learnClock, resetClock, stamp } from "./command";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Layout } from "@openstellwerk/protocol/layout";
 import type { TimetableSnapshot } from "@openstellwerk/timetable";
 
@@ -179,6 +179,13 @@ export function useStation() {
   const [wire, setWire] = useState<WireLine[]>([]);
   const [loconet, setLoconet] = useState<LocoNetLine[]>([]);
   const [online, setOnline] = useState(false);
+  const socket = useRef<WebSocket>();
+  const wantsWire = useRef(false);
+  /** Rohdaten nur anfordern, solange sie jemand ansieht. */
+  const watchWire = useCallback((on: boolean) => {
+    wantsWire.current = on;
+    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify({ wire: on }));
+  }, []);
   const [fresh, setFresh] = useState(false);
 
   useEffect(() => {
@@ -187,11 +194,12 @@ export function useStation() {
     let closed = false;
     let lastMessage = Date.now();
     const open = () => {
-      const s = (ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`));
+      const s = (ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?client=${client}`));
+      socket.current = s;
       lastMessage = Date.now();
       resetClock();
       let opened = false;
-      s.onopen = () => { opened = true; if (!closed && ws === s) setOnline(true); };
+      s.onopen = () => { opened = true; if (!closed && ws === s) { setOnline(true); if (wantsWire.current) s.send(JSON.stringify({ wire: true })); } };
       s.onmessage = (e) => {
         if (closed || ws !== s) return;
         lastMessage = Date.now();
@@ -202,6 +210,7 @@ export function useStation() {
           setFresh(true);
         }
         else if (m.kind === "loconet") setLoconet((l) => [...l.slice(-499), m.line]);
+        else if (m.kind === "wires") setWire(m.wires);
         else if (m.kind === "wire") setWire((w) => [...w.slice(-299), m.wire]);
       };
       s.onclose = () => {
@@ -232,7 +241,7 @@ export function useStation() {
     return () => { closed = true; clearTimeout(timer); clearInterval(watch); window.removeEventListener("offline", offline); ws?.close(); };
   }, []);
 
-  return { state, wire, loconet, online, fresh, clearWire: () => setWire([]), clearLoconet: () => setLoconet([]) };
+  return { state, watchWire, wire, loconet, online, fresh, clearWire: () => setWire([]), clearLoconet: () => setLoconet([]) };
 }
 
 export interface Camera {

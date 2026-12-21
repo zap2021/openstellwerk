@@ -76,7 +76,7 @@ it("restores everything into a fresh state and keeps the camera password without
 
   const res = await restore({ backup });
   expect(res.statusCode).toBe(200);
-  expect(res.json()).toEqual({ restored: { garage: 2, layout: 2, cameras: 1, trains: 0, timetable: 0, automations: 0, achievements: 0 } });
+  expect(res.json()).toEqual({ restored: { garage: 2, layout: 2, cameras: 1, trains: 0, timetable: 0, automations: 0, layoutRules: 0, achievements: 0 } });
   expect(garage.list().map((l) => l.address)).toEqual([3, 1000]);
   expect(garage.get(3)?.functionNames).toEqual({ 0: "Licht", 2: "Horn" });
   expect(box.get().blocks).toHaveLength(1);
@@ -117,8 +117,19 @@ it("rejects broken files and changes nothing, even when another part is fine", a
   await bad((b) => { b.garage = [{ address: 5 }, { address: 5 }]; }, /doppelt/);
   await bad((b) => { (b.layout as { cols: number }).cols = 1; }, /Spaltenzahl/); // garage is valid, layout is not
   await bad((b) => { (b.cameras as { url: string }[])[0]!.url = "rtsp://cam"; }, /Kamera 1.*RTSP/);
-  await bad((b) => { delete b.garage; delete b.layout; delete b.cameras; delete b.trains; delete b.timetable; delete b.automations; delete b.achievements; }, /nichts/);
+  await bad((b) => { delete b.garage; delete b.layout; delete b.cameras; delete b.trains; delete b.timetable; delete b.automations; delete b.layoutRules; delete b.achievements; }, /nichts/);
   expect((await restore({ backup: null })).statusCode).toBe(400);
+  expect((await restore({ backup: good, parts: "garage" } as never)).statusCode).toBe(400);
+});
+
+it("does not replace the diagram while a journey is on its way", async () => {
+  const good = await get();
+  box.inUse = () => "Es läuft eine Zielfahrt; zuerst beenden";
+  try {
+    const res = await restore({ backup: good });
+    expect(res.statusCode).toBe(409);
+    expect(() => box.save(layout)).toThrow(/Zielfahrt/);
+  } finally { box.inUse = () => undefined; }
 });
 
 /* ---------- trains and timetable ---------- */
@@ -140,7 +151,7 @@ it("round-trips trains (without location) and the timetable", async () => {
   const expected = trainsOf();
   trains.replaceAll([]); runner.replaceAll({ trips: [], lateLimit: 5 });
   const res = await restore({ backup: b });
-  expect(res.json()).toEqual({ restored: { garage: expect.any(Number), layout: 2, cameras: 1, trains: 1, timetable: 1, automations: expect.any(Number), achievements: expect.any(Number) } });
+  expect(res.json()).toEqual({ restored: { garage: expect.any(Number), layout: 2, cameras: 1, trains: 1, timetable: 1, automations: expect.any(Number), layoutRules: 0, achievements: expect.any(Number) } });
   expect(trainsOf()).toEqual(expected);
   expect(runner.get().trips).toEqual(b.timetable.trips);
   expect(runner.get().lateLimit).toBe(7);

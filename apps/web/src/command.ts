@@ -3,7 +3,8 @@
  * so erkennt der Server Befehle, die nach einer Funklücke verspätet ankommen oder sich überholt haben.
  */
 
-const client = Array.from({ length: 12 }, () => Math.floor(Math.random() * 36).toString(36)).join("");
+/** Kennung dieser Seite (bis zum Neuladen) */
+export const client = Array.from({ length: 12 }, () => Math.floor(Math.random() * 36).toString(36)).join("");
 let seq = 0;
 let clock: { epoch: string; offset: number } | undefined;
 

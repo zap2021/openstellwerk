@@ -33,7 +33,7 @@ const rule = (o: Partial<LayoutRule> = {}): LayoutRule => ({
   id: "x", name: "Halt", enabled: true, trigger: { type: "block", blockId: "b1", occupied: true }, conditions: [], actions: [{ type: "tile", tileId: "s1", state: 0 }], ...o,
 });
 
-function setup(rules: LayoutRule[], over: Partial<RuleActions> = {}) {
+function setup(rules: LayoutRule[], over: Partial<RuleActions> = {}, store = new LayoutRuleStore()) {
   const calls: string[] = [];
   const act: RuleActions = {
     setTile: async (id, state) => { calls.push(`tile ${id} ${state}`); },
@@ -44,7 +44,6 @@ function setup(rules: LayoutRule[], over: Partial<RuleActions> = {}) {
     stopLoco: (a) => { calls.push(`stop ${a}`); },
     ...over,
   };
-  const store = new LayoutRuleStore();
   store.replaceAll(rules);
   let t = 1_000_000;
   const engine = new LayoutRuleEngine(store, () => layout, act, () => t);
@@ -185,6 +184,25 @@ describe("LayoutRuleEngine", () => {
     engine.cancelPending();
     tick(5000);
     expect(calls).toEqual(["stop 3", "request r1", "stop 3"]);
+  });
+
+  it("saving one rule keeps the waiting actions of the others", () => {
+    const store: LayoutRuleStore = new LayoutRuleStore(undefined, (ids) => engine?.cancelPending(ids));
+    let engine: LayoutRuleEngine | undefined;
+    const s = setup([rule({ actions: [{ type: "stopLoco", delayMs: 3000 }] })], {}, store);
+    const { calls, tick } = s;
+    engine = s.engine;
+    const own = store.list()[0]!;
+    engine.onState(live(false, false));
+    engine.onState(live(true, false));
+    store.replaceAll([own, { ...own, id: "neu", name: "Neue Regel", enabled: false }]);
+    tick(3000);
+    expect(calls).toEqual(["stop 3"]);
+    engine.onState(live(false, false)); tick(3000);
+    engine.onState(live(true, false));
+    store.replaceAll([{ ...own, name: "geändert" }]);
+    tick(5000);
+    expect(calls).toEqual(["stop 3"]);
   });
 
   it("reports a locked tile, a refused route and a block without a known loco", async () => {

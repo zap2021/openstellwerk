@@ -238,6 +238,9 @@ export class UpdateService {
     return this.view();
   }
 
+  /** Die Dateien werden gerade getauscht, gleich startet der Server neu: jetzt darf nichts mehr losfahren. */
+  get switching(): boolean { return this.phase === "switching" || this.phase === "restarting"; }
+
   private step(text: string) { this.log.push(text); if (this.log.length > 40) this.log.shift(); }
 
   private async perform(target: { version: string; tag: string }) {
@@ -249,6 +252,9 @@ export class UpdateService {
     // Der Dienst läuft mit NODE_ENV=production; dann ließe npm ci die devDependencies (vite, tsx) weg, und der Bau fände vite nicht (Code 127).
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${nodeDir}:${process.env.PATH ?? "/usr/bin:/bin"}`, NODE_OPTIONS: "--max-old-space-size=384", npm_config_include: "dev" };
     delete env.NODE_ENV; delete env.npm_config_production; delete env.NPM_CONFIG_PRODUCTION; delete env.npm_config_omit; delete env.NPM_CONFIG_OMIT; delete env.NPM_CONFIG_INCLUDE;
+    // Scripts of dependencies run during npm ci; they have no business with passwords and tokens.
+    for (const k of Object.keys(env)) if (/^(OPENSTELLWERK|Z21)_|^TLS_|TOKEN|PASSWORD|SECRET/i.test(k)) delete env[k];
+    try { await this.run("rsync", ["--version"], { timeoutMs: 10_000 }); } catch { throw new Error("rsync fehlt auf diesem Rechner. Einmalig installieren: sudo apt install rsync"); }
     this.deps.log?.(`Update von ${this.cfg.current} auf ${target.version} gestartet`, true);
 
     this.step(`Lade Version ${target.version} …`);

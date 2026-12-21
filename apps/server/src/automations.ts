@@ -212,10 +212,7 @@ export class AutomationEngine {
     const fire = () => {
       this.touched.set(`${addr}:${act.fn}`, this.now());
       try { this.setFunction(addr, act.fn, act.do); } catch { /* getrennt: Aktion verfällt */ }
-      if (act.forMs) this.later(act.forMs, () => {
-        this.touched.set(`${addr}:${act.fn}`, this.now());
-        try { this.setFunction(addr, act.fn, "off"); } catch { /* getrennt */ }
-      });
+      if (act.forMs) this.offLater(addr, act.fn, act.forMs);
     };
     if (act.delayMs) this.later(act.delayMs, fire); else fire();
   }
@@ -225,6 +222,29 @@ export class AutomationEngine {
     h.unref?.();
     this.timers.add(h);
   }
+
+  /** Funktionen, die wieder aus müssen (Horn, Ansage): das gilt auch über eine Trennung hinweg, sonst tönen sie weiter. */
+  private offs = new Map<string, { addr: number; fn: number; timer?: NodeJS.Timeout }>();
+
+  private offLater(addr: number, fn: number, delay: number) {
+    const key = `${addr}:${fn}`;
+    clearTimeout(this.offs.get(key)?.timer);
+    const timer = setTimeout(() => this.off(key), delay);
+    timer.unref?.();
+    this.offs.set(key, { addr, fn, timer });
+  }
+
+  private off(key: string) {
+    const o = this.offs.get(key);
+    if (!o) return;
+    clearTimeout(o.timer);
+    this.touched.set(key, this.now());
+    // getrennt: bleibt vorgemerkt, settle() holt es nach dem Verbinden nach
+    try { this.setFunction(o.addr, o.fn, "off"); this.offs.delete(key); } catch { o.timer = undefined; }
+  }
+
+  /** Nach dem Verbinden: nachholen, was während der Trennung fällig war. Mit `all` (Trennen, Beenden) sofort alles abschalten. */
+  settle(all = false) { for (const [key, o] of [...this.offs]) if (all || o.timer === undefined) this.off(key); }
 
   /** Offene Verzögerungen verwerfen (Trennen, Beenden). */
   cancelPending() { for (const h of this.timers) clearTimeout(h); this.timers.clear(); }

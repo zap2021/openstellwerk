@@ -121,12 +121,15 @@ function prepare(input: Partial<Camera>, cur?: Camera): Camera {
 
 export const toPublic = ({ password, ...rest }: Camera): PublicCamera => ({ ...rest, hasPassword: !!password });
 
+/** For people who only look: the server fetches the picture, so address and user name are none of their business. An embedded page needs its address. */
+export const toViewer = (c: Camera) => ({ id: c.id, name: c.name, kind: c.kind, url: c.kind === "iframe" ? c.url : "", refreshMs: c.refreshMs, hasPassword: false });
+
 /**
  * Routes for configuring cameras and for the image proxy. Only cameras the user configured can be fetched,
  * and only image data is passed on, so the proxy cannot be used to read arbitrary pages through this server.
  */
 export function registerCameraRoutes(app: FastifyInstance, store: CameraStore, opts: { connectTimeoutMs?: number } = {}) {
-  app.get("/api/cameras", async () => store.publicList());
+  app.get("/api/cameras", async (req) => (req.user && req.user.role !== "admin" ? store.list().map(toViewer) : store.publicList()));
   app.post<{ Body: Partial<Camera> }>("/api/cameras", async (req) => toPublic(store.save({ ...req.body, id: undefined })));
   app.put<{ Params: { id: string }; Body: Partial<Camera> }>("/api/cameras/:id", async (req) => toPublic(store.save({ ...req.body, id: req.params.id })));
   app.delete<{ Params: { id: string } }>("/api/cameras/:id", async (req) => ({ removed: store.remove(req.params.id) }));

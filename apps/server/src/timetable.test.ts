@@ -422,7 +422,7 @@ it("DELETE /api/trains/:id is refused while the train has an active departure", 
   await until(() => inst(id)?.status === "set");
   const del = await app.inject({ method: "DELETE", url: `/api/trains/${t3}` });
   expect(del.statusCode).toBe(409);
-  expect(del.json().message).toBe("Der Zug hat eine aktive Abfahrt");
+  expect(del.json().message).toMatch(/gerade unterwegs/);
   expect(trains.get(t3)).toBeDefined();
   expect(runner.get().trips.map((t) => t.id)).toContain(trip.id);
   expect(inst(id)?.status).toBe("set");

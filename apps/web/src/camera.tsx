@@ -156,6 +156,9 @@ export function CamerasTab({ cameras, reload, run }: { cameras: Camera[]; reload
             {selected && cam?.hasPassword && <button onClick={() => run(api("PUT", `/api/cameras/${selected}`, { password: "" }).then(() => reload()))}>Passwort entfernen</button>}
             {selected && <button className="danger" onClick={async () => await sure(`Kamera „${cam?.name}“ löschen?`) && run(api("DELETE", `/api/cameras/${selected}`).then(() => { edit(); reload(); }))}>Löschen</button>}
           </div>
+          {form.kind === "iframe" && /\/\/[^/]*@|[?&](pass|pwd|password|token|key)[^=&]*=/i.test(form.url) && (
+            <p className="hint warn">Diese Adresse enthält offenbar Zugangsdaten. Eine eingebettete Webseite lädt jeder Browser selbst: Alle angemeldeten Benutzer können die Adresse samt Zugangsdaten sehen.</p>
+          )}
           <p className="hint">
             Der Server holt das Bild und reicht es weiter, die Zugangsdaten bleiben auf dem Server (<code>apps/server/data/cameras.json</code>, nicht in Git, im Klartext).
             Unterstützt wird HTTP Basic-Authentifizierung. RTSP-Kameras kann der Browser nicht anzeigen – dafür den Stream z. B. mit go2rtc oder ffmpeg in MJPEG umwandeln.

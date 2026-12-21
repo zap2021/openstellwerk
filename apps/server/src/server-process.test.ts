@@ -74,6 +74,27 @@ it("verwirft verspätete Fahrbefehle, führt einen verspäteten Halt aus und lä
   await until(async () => (await real(8)) === 0);
 });
 
+it("behält die Verbindung, wenn eine neue Adresse nicht antwortet", async () => {
+  const res = await call("POST", "/api/connect", { host: "127.0.0.1", port: 9 });
+  expect(res.status).toBe(504);
+  expect((await call("GET", "/api/state")).json).toMatchObject({ connected: true, power: "on" });
+});
+
+it("schickt Rohdaten nur an Seiten, die sie ansehen", async () => {
+  const kinds: string[] = [];
+  const ws = new WebSocket(`${base.replace("http", "ws")}/ws?client=test1`);
+  ws.on("message", (d: Buffer) => kinds.push(JSON.parse(String(d)).kind));
+  await until(() => kinds.includes("state"));
+  await call("POST", "/api/loco/8/function/1", { action: "on" });
+  await new Promise((r) => setTimeout(r, 200));
+  expect(kinds.filter((k) => k.startsWith("wire"))).toEqual([]);
+  ws.send(JSON.stringify({ wire: true }));
+  await until(() => kinds.includes("wires"));
+  await call("POST", "/api/loco/8/function/1", { action: "off" });
+  await until(() => kinds.includes("wire"));
+  ws.close();
+});
+
 it("hält beim Beenden alle selbst gefahrenen Loks an und speichert, was noch wartet", async () => {
   await call("POST", "/api/loco/9/drive", { speed: 70, forward: true });
   await until(async () => (await real(9)) === 70);

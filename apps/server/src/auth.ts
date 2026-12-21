@@ -53,6 +53,12 @@ export function protectionTarget(route: string | undefined, url: string): string
   try { return decodeURIComponent(raw); } catch { return undefined; }
 }
 
+/** true, wenn der Browser den Aufruf im Namen einer anderen Webseite schickt. Ohne Origin (Skripte, curl) gibt es nichts zu vergleichen. */
+export function foreignOrigin(origin: string | undefined, host: string): boolean {
+  if (origin === undefined) return false;
+  try { return new URL(origin).host.toLowerCase() !== new URL(`${origin.split("://")[0]}://${host}`).host.toLowerCase(); } catch { return true; }
+}
+
 const digest = (s: string) => createHash("sha256").update(s).digest();
 
 function cookieOf(req: FastifyRequest): string | undefined {
@@ -104,7 +110,12 @@ export function registerAuth(app: FastifyInstance, opts: AuthOptions): { trackSo
     `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${req.protocol === "https" ? "; Secure" : ""}`;
 
   app.addHook("onRequest", async (req, reply) => {
-    if (!enabled()) return;
+    if (!enabled()) {
+      // Without a login there is no SameSite cookie to stop other web pages open in the same browser from sending commands.
+      const acts = req.headers.upgrade !== undefined || !["GET", "HEAD", "OPTIONS"].includes(req.method);
+      if (acts && foreignOrigin(req.headers.origin, req.host)) return reply.code(403).send({ statusCode: 403, error: "Forbidden", message: "Aufruf von einer fremden Webseite abgelehnt" });
+      return;
+    }
     const url = protectionTarget(req.routeOptions.url, req.url);
     if (url === undefined) return reply.code(400).send({ statusCode: 400, error: "Bad Request", message: "Ungültiges Anfrageziel" });
     if (!isProtected(url) || OPEN_PATHS.has(url)) return;

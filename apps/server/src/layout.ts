@@ -51,9 +51,15 @@ export class SignalBox {
 
   get(): Layout { return this.layout; }
 
+  /** Weiterer Grund, das Gleisbild gerade nicht zu ersetzen (Zielfahrt zwischen zwei Abschnitten); main.ts setzt das. */
+  inUse: () => string | undefined = () => undefined;
+  /** Warum das Gleisbild gerade nicht ersetzt werden darf, oder undefined. */
+  busyReason(): string | undefined { return this.il.states().length ? "Es sind noch Fahrstraßen angefordert; zuerst auflösen" : this.inUse(); }
+
   /** Replace the diagram (validated); returns the normalised version. */
   save(input: unknown): Layout {
-    if (this.il.states().length) throw httpError(409, "Es sind noch Fahrstraßen angefordert; zuerst auflösen");
+    const busy = this.busyReason();
+    if (busy) throw httpError(409, busy);
     try { this.layout = validateLayout(input); } catch (e) { throw httpError(400, (e as Error).message); }
     this.collectEnded(); // a route that just completed must not get lost with the old interlocking
     this.il = new Interlocking(this.layout, { releaseHold: this.releaseHoldMs });

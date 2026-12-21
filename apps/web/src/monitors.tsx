@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type LocoNetLine, type MonitorKind, type StationState } from "./api";
+import { client } from "./command";
 import { sure } from "./confirm";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
@@ -7,10 +8,11 @@ type Run = (p: Promise<unknown>) => Promise<void>;
 /** Monitors create traffic on the layout network, so they are opt-in and switched off again when the tab closes. */
 export function useMonitor(kind: MonitorKind, state: StationState, run: Run) {
   const on = state.monitors[kind];
-  const set = (v: boolean) => run(api("PUT", "/api/monitors", { [kind]: v }));
+  const set = (v: boolean) => run(api("PUT", "/api/monitors", v ? { [kind]: true, client } : { [kind]: false }));
   useEffect(() => {
-    set(true);
-    return () => { api("PUT", "/api/monitors", { [kind]: false }).catch(() => {}); };
+    // Für diese Seite: andere, die dasselbe ansehen, behalten ihre Anzeige, wenn wir gehen. Der Schalter gilt dagegen für alle.
+    void run(api("PUT", "/api/monitors", { [kind]: true, client }));
+    return () => { api("PUT", "/api/monitors", { [kind]: false, client }).catch(() => {}); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return { on, set };

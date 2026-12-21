@@ -72,8 +72,9 @@ export class BackupService {
       timetable: { trips: this.timetable.get().trips, settings: { lateLimit: this.timetable.get().lateLimit } },
       ...(Object.keys(locoImages).length ? { locoImages } : {}),
       ...(this.extras.automations ? { automations: this.extras.automations.all() } : {}),
-      ...(this.extras.layoutRules?.list().length ? { layoutRules: this.extras.layoutRules.list() } : {}),
-      ...(this.extras.calibration && Object.keys(this.extras.calibration.all()).length ? { calibration: this.extras.calibration.all() } : {}),
+      // also when empty: restoring must bring back "none" as well
+      ...(this.extras.layoutRules ? { layoutRules: this.extras.layoutRules.list() } : {}),
+      ...(this.extras.calibration ? { calibration: this.extras.calibration.all() } : {}),
       ...(this.extras.achievements ? { achievements: this.extras.achievements.export() } : {}),
       ...(this.extras.users && this.extras.users.count() ? { users: this.extras.users.all() } : {}),
     };
@@ -96,7 +97,8 @@ export class BackupService {
     const layout = chosen.includes("layout") ? (check(() => validateLayout(b.layout)) as Layout) : undefined;
     const cameras = chosen.includes("cameras") ? b.cameras : undefined;
     if (cameras !== undefined) this.cameras.check(cameras);
-    if (layout && this.box.routeStates().length) throw httpError(409, "Es sind noch Fahrstraßen angefordert; zuerst auflösen");
+    const busy = layout && this.box.busyReason();
+    if (busy) throw httpError(409, busy);
 
     const t = (b.timetable ?? {}) as Record<string, unknown>;
     const layoutAfter = layout ?? this.box.get();
@@ -198,7 +200,8 @@ export function registerBackupRoutes(app: FastifyInstance, service: BackupServic
     reply.header("content-disposition", `attachment; filename="openstellwerk-backup-${date}.json"`).header("cache-control", "no-store");
     return service.create({ passwords: req.query.passwords === "1", images: req.query.images !== "0" });
   });
-  app.post<{ Body: { backup?: unknown; parts?: string[] } }>("/api/backup/restore", { bodyLimit: 300 * 1024 * 1024 }, async (req) => {
+  app.post<{ Body: { backup?: unknown; parts?: string[] } }>("/api/backup/restore", { bodyLimit: 64 * 1024 * 1024 }, async (req) => {
+    if (req.body?.parts !== undefined && !Array.isArray(req.body.parts)) throw httpError(400, "parts: Liste erwartet");
     const parts = (req.body?.parts ?? [...BACKUP_PARTS]).filter((p): p is BackupPart => (BACKUP_PARTS as readonly string[]).includes(p));
     return service.restore(req.body?.backup, parts);
   });

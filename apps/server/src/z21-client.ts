@@ -66,9 +66,11 @@ export class Z21Client extends EventEmitter<{ message: [Message]; wire: [WireEve
     try {
       await this.request(cmd.getSerialNumber(), (m) => m.type === "serial", 2000);
     } catch (e) {
-      this.disconnect();
+      if (this.socket === s) this.disconnect();
       throw e;
     }
+    // Another connect started meanwhile, and its station answered: that is not our success.
+    if (this.socket !== s) throw Object.assign(new Error("Abgebrochen: es wurde inzwischen neu verbunden"), { statusCode: 409 });
     this.setFlags(flags);
     this.send(cmd.getHwInfo());
     this.send(cmd.getStatus());

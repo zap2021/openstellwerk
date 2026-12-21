@@ -28,7 +28,7 @@ function setup(o: { release?: unknown; status?: number; archiveVersion?: string;
       calls.push(`${cmd} ${args.filter((a) => !a.includes(dir)).join(" ")}`.trim());
       if (cmd === "npm") npmEnvs.push(opts.env);
       if (cmd === "rsync" && o.failSwitch && args.includes("--exclude=.smoke-data")) throw new Error("rsync endete mit Code 11 (Platz?)");
-      if (cmd === "rsync" && o.failRestore && args.some((a) => a.endsWith("previous/"))  && calls.filter((c) => c.startsWith("rsync")).length > 2) throw new Error("rsync endete mit Code 12");
+      if (cmd === "rsync" && o.failRestore && args.some((a) => a.endsWith("previous/"))  && calls.filter((c) => c.startsWith("rsync -a")).length > 2) throw new Error("rsync endete mit Code 12");
       if (o.fail === `${cmd} ${args[0]}`) throw new Error(`${cmd} ${args[0]} endete mit Code 1`);
       if (cmd === "tar") writeFileSync(path.join(args[3]!, "package.json"), JSON.stringify({ version: o.archiveVersion ?? "0.4.0" }));
       void opts;
@@ -112,7 +112,7 @@ describe("UpdateService", () => {
     expect(() => service.install()).toThrow(/läuft schon/);
     await settle();
     expect(service.view().phase).toBe("restarting");
-    expect(calls).toEqual(["tar -xzf -C --strip-components=1", "npm ci", "npm run build", "smoke", "rsync -a --delete --exclude=/apps/server/data", "rsync -a --delete --exclude=/apps/server/data --exclude=.smoke-data"]);
+    expect(calls).toEqual(["rsync --version", "tar -xzf -C --strip-components=1", "npm ci", "npm run build", "smoke", "rsync -a --delete --exclude=/apps/server/data", "rsync -a --delete --exclude=/apps/server/data --exclude=.smoke-data"]);
     expect(requests[1]!.url).toBe("https://api.example/repos/me/openstellwerk/tarball/v0.4.0");
     expect(restarted()).toBe(true);
     expect(JSON.parse(readFileSync(path.join(dir, "work", "last.json"), "utf8"))).toEqual({ from: "0.3.0", to: "0.4.0", at: 1000 });
@@ -130,7 +130,7 @@ describe("UpdateService", () => {
     const v = service.view();
     expect(v.phase).toBe("failed");
     expect(v.log.at(-1)).toMatch(/Platz\?.*bisherige Version wurde wiederhergestellt/);
-    const rsyncs = calls.filter((c) => c.startsWith("rsync"));
+    const rsyncs = calls.filter((c) => c.startsWith("rsync -a"));
     expect(rsyncs).toHaveLength(3); // save, switch (fails), restore
     expect(rsyncs[2]).toBe("rsync -a --delete --exclude=/apps/server/data");
     expect(restarted()).toBe(false); // no restart into a half-copied installation
@@ -158,7 +158,7 @@ describe("UpdateService", () => {
       const v = service.view();
       expect(v.phase).toBe("failed");
       expect(v.log.at(-1)).toMatch(text);
-      expect(calls.some((c) => c.startsWith("rsync"))).toBe(false); // nothing was replaced
+      expect(calls.some((c) => c.startsWith("rsync -a"))).toBe(false); // nothing was replaced
       expect(restarted()).toBe(false);
       expect(logged.at(-1)).toMatch(/abgebrochen/);
       expect(service.install().phase).toBe("downloading"); // a failed update can be tried again

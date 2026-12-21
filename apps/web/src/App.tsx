@@ -42,7 +42,7 @@ function operatePages(state?: StationState): typeof OPERATE {
 }
 
 function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUser; refresh: () => void }) {
-  const { state, wire, loconet, online, fresh, clearWire, clearLoconet } = useStation();
+  const { state, watchWire, wire, loconet, online, fresh, clearWire, clearLoconet } = useStation();
   const [route, go] = useRoute();
   const { cameras, reload: reloadCameras } = useCameras();
   const [error, setError] = useState<string>();
@@ -147,7 +147,7 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
           <fieldset className="command-surface" disabled={!fresh}><ProfilePage user={user} state={state} run={run} done={refresh} /></fieldset>
         ) : admin ? (
           <AdminView
-            me={user} state={state} wire={wire} loconet={loconet as LocoNetLine[]} clearWire={clearWire} clearLoconet={clearLoconet}
+            me={user} state={state} wire={wire} watchWire={watchWire} loconet={loconet as LocoNetLine[]} clearWire={clearWire} clearLoconet={clearLoconet}
             cameras={cameras} reloadCameras={reloadCameras} run={run} page={route.area === "admin" ? route.page : undefined} go={go} fresh={fresh}
           />
         ) : (

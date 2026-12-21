@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type Camera, type LocoNetLine, type SessionUser, type StationState } from "./api";
 import { BackupPanel } from "./backup";
 import { SystemStatusPage } from "./system-status";
@@ -223,7 +223,8 @@ function CvTab({ run, decoderOnly }: { run: Run; decoderOnly: boolean }) {
   );
 }
 
-function Monitor({ wire, clear }: { wire: { dir: string; hex: string; message?: { type: string }; ts: number }[]; clear: () => void }) {
+function Monitor({ wire, clear, watch }: { watch: (on: boolean) => void; wire: { dir: string; hex: string; message?: { type: string }; ts: number }[]; clear: () => void }) {
+  useEffect(() => { watch(true); return () => watch(false); }, [watch]);
   return (
     <section>
       <button onClick={clear}>Leeren</button>
@@ -234,8 +235,9 @@ function Monitor({ wire, clear }: { wire: { dir: string; hex: string; message?: 
   );
 }
 
-export function AdminView({ me, state, wire, loconet, clearWire, clearLoconet, cameras, reloadCameras, run, page, go, fresh }: {
+export function AdminView({ me, state, wire, watchWire, loconet, clearWire, clearLoconet, cameras, reloadCameras, run, page, go, fresh }: {
   me?: SessionUser;
+  watchWire: (on: boolean) => void;
   state?: StationState;
   wire: { dir: string; hex: string; message?: { type: string }; ts: number }[];
   loconet: LocoNetLine[];
@@ -303,7 +305,7 @@ export function AdminView({ me, state, wire, loconet, clearWire, clearLoconet, c
           {current === "users" && <UsersPage me={me} run={run} />}
           {current === "achievements" && <AchievementsPanel view={state?.achievements} run={run} />}
           {current === "backup" && <BackupPanel run={run} />}
-          {current === "monitor" && <Monitor wire={wire} clear={clearWire} />}
+          {current === "monitor" && <Monitor wire={wire} clear={clearWire} watch={watchWire} />}
           {current === "layout" && state && <LayoutEditorPage state={state} run={run} fresh={fresh} done={() => go({ area: "admin", page: "station" })} />}
           {current === "rules" && state && <LayoutRulesPage layout={state.layout} run={run} />}
           {current === "calibration" && state && <CalibrationPage state={state} run={run} />}

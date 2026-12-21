@@ -10,7 +10,7 @@ export interface RawSocket {
   send(data: string): void;
   ping(): void;
   terminate(): void;
-  on(event: "pong" | "message" | "close", f: () => void): unknown;
+  on(event: "pong" | "message" | "close", f: (data?: unknown) => void): unknown;
 }
 
 export interface LiveOptions {
