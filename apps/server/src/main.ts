@@ -21,7 +21,7 @@ import { LayoutRuleEngine, LayoutRuleStore, locosInBlock, registerLayoutRuleRout
 import { CameraStore, registerCameraRoutes } from "./cameras.js";
 import { discover } from "./z21-client.js";
 import { setting } from "./env.js";
-import { exposureProblem, registerAuth, requestPath } from "./auth.js";
+import { exposureProblem, registerAuth } from "./auth.js";
 import { ConnectionMemory } from "./connection-memory.js";
 import { Reconnector } from "./reconnect.js";
 import { FeedbackService, registerFeedbackRoutes } from "./feedback.js";
@@ -80,8 +80,7 @@ const auth = registerAuth(app, { password: users.count() > 0 ? undefined : PASSW
 // Wer einer Lok zuletzt einen Fahrbefehl gegeben hat, bekommt die Erfolge für Anfahren und Halten.
 app.addHook("preHandler", async (req) => {
   if (!req.user || req.method !== "POST") return;
-  const m = /^\/api\/loco\/(\d+)\/(?:drive|stop|estop|function\/\d+|function-group)$/.exec(requestPath(req.url) ?? "");
-  if (m) achievements.touch(Number(m[1]), req.user.id);
+  if (/^\/api\/loco\/:addr\/(?:drive|stop|estop|function\/:fn|function-group)$/.test(req.routeOptions.url ?? "")) achievements.touch(Number((req.params as { addr: string }).addr), req.user.id);
 });
 
 /** What the fields of a request are called in the interface (error messages are shown to the user as they are). */

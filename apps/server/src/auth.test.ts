@@ -72,6 +72,12 @@ describe("with a password", () => {
     expect((await app.inject({ url: "/api/state", headers: { cookie } })).statusCode).toBe(401);
   });
 
+  it("does not let a percent-encoded path around the check", async () => {
+    for (const url of ["/%61pi/state", "/a%70i/state", "/%61%70%69/state?x=1", "/api/%73tate", "/%77s", "/%61pi/camera/x/feed", "/%61pi/gibt-es-nicht"]) {
+      expect((await app.inject(url)).statusCode, url).toBe(401);
+    }
+  });
+
   it("does not let an absolute request target around the check", async () => {
     const a = await build({ password: "geheim" });
     await a.listen({ port: 0, host: "127.0.0.1" });

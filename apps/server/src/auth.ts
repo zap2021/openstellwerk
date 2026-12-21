@@ -39,6 +39,20 @@ export function requestPath(url: string): string | undefined {
   try { return new URL(url).pathname; } catch { return undefined; }
 }
 
+const isProtected = (p: string) => p.startsWith("/api/") || p === "/ws";
+
+/**
+ * Worüber Anmeldung und Rolle entscheiden: die Route, die Fastify wirklich ausführt (Parameter durch „1“ ersetzt), nicht die
+ * Schreibweise der Adresse. Der Router dekodiert den Pfad, „/%61pi/users“ ist für ihn „/api/users“. Trifft keine geschützte
+ * Route zu (unbekannter Pfad, statische Dateien), zählt der dekodierte Pfad. `undefined`: nicht lesbar, abweisen.
+ */
+export function protectionTarget(route: string | undefined, url: string): string | undefined {
+  if (route && isProtected(route)) return route.replace(/:[^/]+/g, "1");
+  const raw = requestPath(url);
+  if (raw === undefined) return undefined;
+  try { return decodeURIComponent(raw); } catch { return undefined; }
+}
+
 const digest = (s: string) => createHash("sha256").update(s).digest();
 
 function cookieOf(req: FastifyRequest): string | undefined {
@@ -91,9 +105,9 @@ export function registerAuth(app: FastifyInstance, opts: AuthOptions): { trackSo
 
   app.addHook("onRequest", async (req, reply) => {
     if (!enabled()) return;
-    const url = requestPath(req.url);
+    const url = protectionTarget(req.routeOptions.url, req.url);
     if (url === undefined) return reply.code(400).send({ statusCode: 400, error: "Bad Request", message: "Ungültiges Anfrageziel" });
-    if (!(url.startsWith("/api/") || url === "/ws") || OPEN_PATHS.has(url)) return;
+    if (!isProtected(url) || OPEN_PATHS.has(url)) return;
     const who = valid(req);
     if (!who) return reply.code(401).send({ statusCode: 401, error: "Unauthorized", message: "Anmeldung erforderlich" });
     if (who !== true) {

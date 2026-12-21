@@ -118,6 +118,8 @@ describe("login with users", () => {
   registerAuth(app, { users: store });
   app.get("/api/state", async (req) => ({ who: req.user?.name }));
   app.put("/api/layout", async () => ({ ok: true }));
+  app.post("/api/layout-rules/:id/run", async () => ({ ok: true }));
+  app.post("/api/layout-rules/:id", async () => ({ ok: true }));
   const ready = app.ready();
   afterAll(() => app.close());
   const login = async (name: string, password: string) => {
@@ -141,6 +143,16 @@ describe("login with users", () => {
     const a = (await login("admin", "adminadmin")).cookie;
     expect((await as(a, "PUT", "/api/layout")).statusCode).toBe(200);
     expect((await as(a, "GET", "/api/users")).json()).toHaveLength(2);
+  });
+  it("decides by the route, not by how the address is spelled", async () => {
+    const u = (await login("anna", "annaanna1")).cookie;
+    expect((await as(u, "GET", "/%61pi/users")).statusCode).toBe(403);
+    expect((await as(u, "PUT", "/api/%6cayout")).statusCode).toBe(403);
+    expect((await as(u, "POST", "/%61pi/users", { name: "boese", password: "boeseboese1", role: "admin" })).statusCode).toBe(403);
+    expect((await as(u, "POST", "/api/layout-rules/r1/run")).statusCode).toBe(200);
+    expect((await as(u, "POST", "/api/layout-rules/r1%2Frun")).statusCode, "ein Parameter mit „/run“ ist nicht die freigegebene Route").toBe(403);
+    expect((await app.inject({ method: "GET", url: "/%61pi/users" })).statusCode).toBe(401);
+    expect(store.list()).toHaveLength(2);
   });
   it("applies a role change and a block at once", async () => {
     const a = (await login("admin", "adminadmin")).cookie;
