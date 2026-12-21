@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { cmd } from "@openstellwerk/protocol";
 import { Z21Simulator } from "@openstellwerk/simulator";
 import { Station, type OperatorCommand } from "./station.js";
 
@@ -88,5 +89,60 @@ describe("Trennen und Beenden", () => {
     await until(() => station.snapshot().hw !== undefined);
     expect(await real(15)).toBe(0);
     expect(await real(16)).toBe(20); // vom Bediener gefahren: bleibt
+  });
+});
+
+describe("Zuverlässigkeit", () => {
+  it("wiederholt einen verlorenen Halt, aber nicht gegen neue Fahrt von anderer Hand", async () => {
+    const send = station.client.send.bind(station.client);
+    station.driveDirect(21, 50, true);
+    await until(() => speed(21) === 50);
+    let lost = 0;
+    station.client.send = (b: Buffer) => { if (b[4] === 0xe4 && lost < 2) { lost++; return; } send(b); };
+    station.driveDirect(21, 0, true);
+    await until(() => speed(21) === 0);
+    expect(lost).toBe(2);
+    station.client.send = send;
+    station.driveDirect(21, 20, true); await until(() => speed(21) === 20);
+    station.driveDirect(21, 0, true); await until(() => speed(21) === 0);
+    other.drive(21, 45, true);
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(await real(21)).toBe(45);
+  });
+  it("setzt ohne Gleisspannung jede Lok auf 0, auch eine unbekannte und eine vom Handregler", async () => {
+    station.garage.upsert(22, { source: "manual" });
+    station.client.disconnect();
+    other.drive(22, 70, true);
+    await station.connect("127.0.0.1", PORT);
+    await until(() => speed(22) === 70); // aus der Garage abgefragt
+    station.setPower(false);
+    await until(() => !station.powered);
+    await until(() => speed(22) === 0);
+    other.client.send(cmd.setLocoDrive(23, 60, true));
+    await until(() => speed(23) === 0);
+  });
+  it("abonniert nach einem Neustart der Zentrale neu", async () => {
+    station.client.disconnect();
+    station.client.keepaliveMs = 100;
+    await station.connect("127.0.0.1", PORT);
+    let resync = 0;
+    station.on("resync", () => { resync++; });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(resync).toBe(0);
+    for (const c of (sim as unknown as { clients: Map<string, { flags: number }> }).clients.values()) c.flags = 0;
+    await until(() => resync === 1);
+    other.client.setFlags(other.client.flags);
+    station.client.keepaliveMs = 20_000;
+  });
+  it("verträgt ein verstümmeltes Telegramm und verbindet auch über einen Namen", async () => {
+    station.client.disconnect();
+    await station.connect("localhost", PORT);
+    expect(station.client.connected).toBe(true);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const to = (station.client as unknown as { socket: { address(): { port: number } } }).socket.address().port;
+    sim.socket.send(Buffer.from([7, 0, 0x40, 0, 0x63, 0x21, 0x42]), to, "127.0.0.1");
+    await until(() => log.mock.calls.length > 0);
+    log.mockRestore();
+    expect(station.client.connected).toBe(true);
   });
 });

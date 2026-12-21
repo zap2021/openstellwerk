@@ -97,6 +97,7 @@ const realDeps: SystemDeps = {
 export class SystemInfoService {
   private last?: CpuTimes[];
   private lastAt = 0;
+  private lastUsage: { usagePercent?: number; perCore?: number[] } = {};
   constructor(private readonly deps: SystemDeps = realDeps, private readonly dataDir?: string) {}
 
   info(): SystemInfo {
@@ -104,14 +105,16 @@ export class SystemInfoService {
     const cpus = d.os.cpus();
     const stat = d.read("/proc/stat");
     const times = stat ? parseCpuStat(stat) : [];
-    let usagePercent: number | undefined;
-    let perCore: number[] | undefined;
-    if (times.length > 0 && this.last && this.last.length === times.length) {
-      usagePercent = usage(this.last[0]!, times[0]!);
-      perCore = times.slice(1).map((t, i) => usage(this.last![i + 1]!, t) ?? 0);
+    // One measurement for all viewers: over a few milliseconds (two tablets asking at once) the counters say nothing, so within a
+    // second everybody gets the same result; after a long pause the average would be meaningless, so measuring starts again.
+    const age = d.now() - this.lastAt;
+    if (times.length > 0 && (!this.last || age >= 1000)) {
+      const fits = this.last && this.last.length === times.length && age <= 10_000;
+      this.lastUsage = fits ? { usagePercent: usage(this.last![0]!, times[0]!), perCore: times.slice(1).map((t, i) => usage(this.last![i + 1]!, t) ?? 0) } : {};
+      this.last = times;
+      this.lastAt = d.now();
     }
-    // The first call has nothing to compare with; a second one at least a second later does.
-    if (times.length > 0 && (!this.last || d.now() - this.lastAt >= 1000)) { this.last = times; this.lastAt = d.now(); }
+    const { usagePercent, perCore } = this.lastUsage;
 
     const mem = parseMeminfo(d.read("/proc/meminfo") ?? "");
     const tempRaw = Number(d.read("/sys/class/thermal/thermal_zone0/temp"));
@@ -125,9 +128,12 @@ export class SystemInfoService {
       return s && s.totalBytes > 0 ? [{ mount, device, type, ...s }] : [];
     });
     // The data folder may lie on a mount of its own that the list above does not show (bind mount, overlay).
-    if (this.dataDir && !disks.some((x) => this.dataDir!.startsWith(x.mount))) {
+    if (this.dataDir) {
       const s = d.statfs(this.dataDir);
-      if (s) disks.push({ mount: this.dataDir, device: "", type: "", ...s });
+      const inside = (mount: string) => this.dataDir === mount || this.dataDir!.startsWith(mount.endsWith("/") ? mount : `${mount}/`);
+      const holder = disks.filter((x) => inside(x.mount)).sort((a, b) => b.mount.length - a.mount.length)[0];
+      // every path lies under "/"; a different size gives away that it is another drive
+      if (s && holder?.totalBytes !== s.totalBytes) disks.push({ mount: this.dataDir, device: "", type: "", ...s });
     }
 
     const network = Object.entries(d.os.networkInterfaces()).flatMap(([name, list]) =>
@@ -159,7 +165,7 @@ export class SystemInfoService {
         processBytes: d.processRss(),
       },
       disks, network,
-      power: throttled && /^0x[0-9a-f]+$/i.test(throttled.trim()) ? parseThrottled(Number(throttled.trim())) : undefined,
+      power: throttled && /^(0x)?[0-9a-f]+$/i.test(throttled.trim()) ? parseThrottled(parseInt(throttled.trim(), 16)) : undefined, // the kernel prints hex, with or without 0x
     };
   }
 }

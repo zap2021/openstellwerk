@@ -16,6 +16,8 @@ export class JsonFile<T> {
   damaged = false;
   /** Names of all files that could not be used since the start, for the message to the user. */
   static readonly damagedFiles = new Set<string>();
+  /** Names of files whose last write failed (disk full, read-only): the user must know that changes are not saved. */
+  static readonly failingFiles = new Set<string>();
 
   constructor(private file: string | undefined, private opts: { mode?: number; delayMs?: number } = {}) {}
 
@@ -65,11 +67,20 @@ export class JsonFile<T> {
     this.pending = get;
     JsonFile.waiting.add(this as JsonFile<unknown>);
     clearTimeout(this.timer);
+    this.schedule(this.opts.delayMs ?? 250);
+  }
+
+  private schedule(ms: number) {
     this.timer = setTimeout(() => {
-      try { this.flush(); } catch (e) { console.error(`could not save ${path.basename(this.file!)}:`, (e as Error).message); }
-    }, this.opts.delayMs ?? 250);
+      try { this.flush(); } catch (e) {
+        console.error(`could not save ${path.basename(this.file!)}:`, (e as Error).message);
+        this.schedule(JsonFile.retryMs);
+      }
+    }, ms);
     this.timer.unref();
   }
+
+  static retryMs = 15_000;
 
   /** Write the scheduled content now. Throws when the disk refuses; the write then stays scheduled for the next attempt. */
   flush() {
@@ -77,6 +88,7 @@ export class JsonFile<T> {
     if (!this.file || !get) return;
     clearTimeout(this.timer);
     const file = this.file;
+    JsonFile.failingFiles.add(path.basename(file)); // taken back below once it is written
     if (this.unsaved && existsSync(file)) {
       this.keepInvalid();
       if (this.unsaved) throw new Error("die beschädigte Datei ließ sich nicht aufbewahren, sie wird nicht überschrieben");
@@ -85,6 +97,7 @@ export class JsonFile<T> {
     // write next to the file and rename: a power cut (Pi!) then leaves the old file instead of half a new one
     writeFileSync(`${file}.tmp`, JSON.stringify(get(), null, 2), { mode: this.opts.mode });
     renameSync(`${file}.tmp`, file);
+    JsonFile.failingFiles.delete(path.basename(file));
     if (this.pending === get) { this.pending = undefined; JsonFile.waiting.delete(this as JsonFile<unknown>); }
   }
 

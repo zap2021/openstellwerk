@@ -1,3 +1,5 @@
+import { LoadFailed } from "./load-failed";
+import { saveOver, useUnsaved } from "./unsaved";
 import { useEffect, useState } from "react";
 import { isSwitchable, stateCount, stateName, type Layout, type Tile } from "@openstellwerk/protocol/layout";
 import { api } from "./api";
@@ -144,15 +146,23 @@ function Editor({ r, view, c, onChange, onRemove }: { r: LayoutRule; view?: Rule
   );
 }
 
+const plain = (v: RuleView[]): LayoutRule[] => v.map(({ broken: _b, last: _l, ...r }) => r);
+
 /** Regeln der Anlage: ein Block wird belegt oder frei → Weichen, Signale, Fahrstraßen stellen oder die Lok anhalten. */
 export function LayoutRulesPage({ layout, run }: { layout?: Layout; run: Run }) {
   const [list, setList] = useState<LayoutRule[]>();
   const [views, setViews] = useState<RuleView[]>([]);
   const [dirty, setDirty] = useState(false);
-  const load = (replace: boolean) => api<RuleView[]>("GET", "/api/layout-rules").then((v) => { setViews(v); if (replace) { setList(v.map(({ broken: _b, last: _l, ...r }) => r)); setDirty(false); } }, () => { if (replace) setList([]); });
+  const [base, setBase] = useState<LayoutRule[]>();
+  const [failed, setFailed] = useState<string>();
+  useUnsaved(dirty);
+  const show = (v: RuleView[]) => { const l = plain(v); setViews(v); setList(l); setBase(l); setDirty(false); };
+  const load = (replace: boolean) => api<RuleView[]>("GET", "/api/layout-rules").then((v) => { if (replace) { setFailed(undefined); show(v); } else setViews(v); }, (e: Error) => { if (replace) setFailed(e.message); });
   useEffect(() => { void load(true); }, []);
   // "zuletzt ausgelöst" auffrischen, ohne ungespeicherte Änderungen zu überschreiben
   useEffect(() => { const h = setInterval(() => { void load(false); }, 3000); return () => clearInterval(h); }, []);
+  // Never offer an empty list instead: saving it would delete what is there.
+  if (failed) return <LoadFailed what="Die Regeln" reason={failed} retry={() => void load(true)} />;
   if (!list) return null;
 
   const c: Choices = {
@@ -162,7 +172,7 @@ export function LayoutRulesPage({ layout, run }: { layout?: Layout; run: Run }) 
   };
   const change = (next: LayoutRule[]) => { setList(next); setDirty(true); };
   const add = () => { const r = blankRule(c); if (r) change([...list, r]); };
-  const save = () => run(api<RuleView[]>("PUT", "/api/layout-rules", list).then((v) => { setViews(v); setList(v.map(({ broken: _b, last: _l, ...r }) => r)); setDirty(false); }));
+  const save = () => run(saveOver<RuleView[]>("/api/layout-rules", base, list, "Die Liste der Regeln", plain).then((v) => { if (v) show(v); }));
   return (
     <div className="panel">
       <div className="head">

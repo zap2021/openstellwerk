@@ -45,6 +45,22 @@ describe("JsonFile.flushPending", () => {
   });
 });
 
+it("versucht es nach einem Schreibfehler von selbst wieder und nennt die Datei so lange", () => {
+  vi.useFakeTimers();
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  writeFileSync(path.join(dir, "voll"), "x");
+  const f = new JsonFile<number>(path.join(dir, "voll", "z.json"), { delayMs: 10 });
+  f.write(() => 7);
+  vi.advanceTimersByTime(20);
+  expect([...JsonFile.failingFiles]).toContain("z.json");
+  rmSync(path.join(dir, "voll"));
+  vi.advanceTimersByTime(JsonFile.retryMs + 20);
+  expect(JSON.parse(readFileSync(path.join(dir, "voll", "z.json"), "utf8"))).toBe(7);
+  expect([...JsonFile.failingFiles]).not.toContain("z.json");
+  log.mockRestore();
+  vi.useRealTimers();
+});
+
 describe("beschädigte Dateien", () => {
   const copies = (name: string) => readdirSync(dir).filter((f) => f.startsWith(`${name}.invalid-`));
   it("bleiben liegen und werden erst vor dem ersten Schreiben aufbewahrt", () => {

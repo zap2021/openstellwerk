@@ -152,7 +152,7 @@ export interface OperatorCommand { address?: number; kind: "drive" | "stop" | "e
 
 const POWER_OFF = "Die Gleisspannung ist aus. Bitte erst einschalten, dann die Fahrstufe einstellen.";
 
-export class Station extends EventEmitter<{ state: [StationState]; loconet: [LocoNetLine]; connected: []; operator: [OperatorCommand]; locoChange: [LocoInfo | undefined, LocoInfo]; locosReset: [] }> {
+export class Station extends EventEmitter<{ state: [StationState]; loconet: [LocoNetLine]; connected: []; operator: [OperatorCommand]; resync: []; locoChange: [LocoInfo | undefined, LocoInfo]; locosReset: [] }> {
   /** Set by the demo mode; shown in the snapshot so the UI can say it is not real. */
   demo = false;
   /** Parts that other modules (signal box, timetable, ...) add to the snapshot; later ones win. */
@@ -197,13 +197,22 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   constructor(readonly garage = new Garage()) {
     super();
     this.ramp = new RampController({
-      send: (addr, speed, forward) => { this.client.send(cmd.setLocoDrive(addr, speed, forward)); this.driven.add(addr); },
+      send: (addr, speed, forward) => {
+        this.client.send(cmd.setLocoDrive(addr, speed, forward));
+        this.driven.add(addr);
+        this.watchHalt(addr, speed, forward);
+      },
       currentSpeed: (addr) => this.locos.get(addr)?.speed,
       currentForward: (addr) => this.locos.get(addr)?.forward,
       inertia: (addr) => this.garage.get(addr)?.inertia,
       changed: () => { setImmediate(() => this.notify()); }, // nie innerhalb eines state-Handlers melden
     });
     this.client.on("message", (m) => this.apply(m));
+    this.client.on("resync", () => {
+      try { this.client.send(cmd.getStatus()); } catch { /* disconnected */ }
+      this.queryLocos();
+      this.emit("resync");
+    });
     this.client.on("close", () => {
       this.monitors = { ...NO_MONITORS };
       if (!this.halting) {
@@ -212,6 +221,8 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
       }
       this.ramp.cancelAll();
       this.driven.clear();
+      for (const h of this.halts.values()) clearTimeout(h);
+      this.halts.clear();
       this.emit("state", this.snapshot());
     });
   }
@@ -295,6 +306,10 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
         this.locos.set(m.info.address, m.info);
         if (m.info.emergencyStop) this.ramp.cancel(m.info.address); // Nothalt von Handregler/Zentrale: Rampe darf ihn nicht lösen
         else this.ramp.observe(m.info.address, m.info.speed, m.info.forward); // Stopp/Richtung von Handregler oder App
+        // Ohne Gleisspannung gibt es für keine Lok eine Fahrstufe, auch nicht vom Handregler oder für bisher unbekannte Loks.
+        if (!this.powered && m.info.speed > 0 && !m.info.emergencyStop) {
+          try { this.client.send(cmd.setLocoDrive(m.info.address, 0, m.info.forward)); } catch { /* getrennt */ }
+        }
         if (isActiveLoco(m.info)) this.remember(m.info.address, "active");
         this.emit("locoChange", prev, m.info); // automations listen here
         break;
@@ -432,6 +447,36 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
     this.setMonitors({}); // pinned subscriptions (e.g. the diagram's detectors) must be on from the start
     this.emit("state", this.snapshot());
     this.emit("connected");
+    this.queryLocos();
+  }
+
+  /** Loks der Garage abfragen: eine, die noch von früher fährt, ist sonst unbekannt und bliebe bei „Spannung aus“ unbeachtet. */
+  private queryLocos() {
+    this.garage.list().slice(0, 200).forEach((l, i) => {
+      const socket = this.client.session;
+      setTimeout(() => { if (this.client.session === socket) { try { this.client.send(cmd.getLocoInfo(l.address)); } catch { /* disconnected */ } } }, 50 + i * 30).unref();
+    });
+  }
+
+  private halts = new Map<number, NodeJS.Timeout>();
+  /**
+   * Ein Halt darf nicht an einem verlorenen UDP-Paket scheitern: solange die Zentrale die Lok weiter als fahrend meldet, wird er
+   * wiederholt (höchstens 5-mal). Meldet sie mehr als zuvor, hat jemand anders neu Fahrt gegeben; dann ist Schluss.
+   */
+  private watchHalt(addr: number, speed: number, forward: boolean, tries = 0) {
+    clearTimeout(this.halts.get(addr));
+    this.halts.delete(addr);
+    if (speed > 0 || tries >= 5) return;
+    const before = this.locos.get(addr)?.speed ?? 0;
+    const h = setTimeout(() => {
+      this.halts.delete(addr);
+      const l = this.locos.get(addr);
+      if (!l || l.speed === 0 || l.emergencyStop || l.speed > before) return;
+      try { this.client.send(cmd.setLocoDrive(addr, 0, forward)); } catch { return; }
+      this.watchHalt(addr, 0, forward, tries + 1);
+    }, 400);
+    h.unref();
+    this.halts.set(addr, h);
   }
 
   /** Publish the snapshot again (after something outside the station changed, e.g. the track diagram). */
@@ -501,9 +546,15 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   locoEStop(addr: number) {
     this.ramp.cancel(addr); // nicht auf die Rückmeldung der Zentrale warten
     this.client.send(cmd.locoEStop(addr));
+    // Der eigene Befehl kam erst mit Firmware 1.43; ältere Zentralen verstehen nur den Fahrbefehl mit Nothalt.
+    const forward = this.locos.get(addr)?.forward ?? true;
+    this.client.send(cmd.setLocoDrive(addr, 0, forward, 128, true));
+    this.watchHalt(addr, 0, forward);
     this.emit("operator", { address: addr, kind: "estop" });
   }
   purgeLoco(addr: number) {
+    this.ramp.cancel(addr); // sonst fordert die Rampe die Lok sofort wieder an
+    this.watchHalt(addr, 1, true);
     this.client.send(cmd.purgeLoco(addr));
     this.locos.delete(addr);
     this.emit("state", this.snapshot());
@@ -692,6 +743,7 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
     this.ramp.cancel(addr);
     this.client.send(cmd.setLocoDrive(addr, 0, forward, 128, true));
     this.driven.add(addr);
+    this.watchHalt(addr, 0, forward);
     this.emit("operator", { address: addr, kind: "stop" });
   }
   setFunction(addr: number, fn: number, action: "on" | "off" | "toggle") { this.client.send(cmd.setLocoFunction(addr, fn, action)); this.driven.add(addr); }

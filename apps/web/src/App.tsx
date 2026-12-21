@@ -141,7 +141,8 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
           {online ? "Zustandsabgleich läuft. Die angezeigten Daten sind noch veraltet."
             : "Verbindung unterbrochen. Die angezeigten Daten sind veraltet und Fahr- und Schaltbefehle gesperrt."}
         </p>}
-        {error && <div className="error" onClick={() => setError(undefined)}>{error}</div>}
+        {error && <div className="error app-error" role="alert"><span>{error}</span><button type="button" className="icon-button" aria-label="Meldung schließen" onClick={() => setError(undefined)}><UiIcon name="close" /></button></div>}
+        {state?.unsavedFiles?.length ? <p className="hint warn" role="alert">Der Server kann gerade nicht speichern ({state.unsavedFiles.join(", ")}). Ist die SD-Karte voll oder schreibgeschützt? Änderungen gehen sonst beim Neustart verloren.</p> : null}
         {profile && user ? (
           <fieldset className="command-surface" disabled={!fresh}><ProfilePage user={user} state={state} run={run} done={refresh} /></fieldset>
         ) : admin ? (
@@ -214,7 +215,7 @@ function NotReady({ state, online, run, go, reconnect, canAdmin }: { state?: Sta
         <div className="row">
           <button className="active" disabled={reconnect.busy} onClick={reconnect.retry}>Erneut verbinden</button>
           {canAdmin && <button onClick={() => go({ area: "admin", page: "station" })}>Andere Zentrale …</button>}
-          <button onClick={() => run(post("/api/demo", { on: true }))}>Demo starten</button>
+          {canAdmin && <button onClick={() => run(post("/api/demo", { on: true }))}>Demo starten</button>}
         </div>
       </div>
     );
@@ -225,7 +226,7 @@ function NotReady({ state, online, run, go, reconnect, canAdmin }: { state?: Sta
       <p className="hint">{canAdmin ? "Verbinde dich mit deiner Z21, oder probiere alles ohne Hardware im Demo-Modus aus." : "Es ist noch keine Zentrale hinterlegt. Das richtet ein Administrator in der Verwaltung ein."}</p>
       <div className="row">
         {canAdmin && <button className="active" onClick={() => go({ area: "admin", page: "station" })}>Mit Zentrale verbinden</button>}
-        <button onClick={() => run(post("/api/demo", { on: true }))}>Demo starten</button>
+        {canAdmin && <button onClick={() => run(post("/api/demo", { on: true }))}>Demo starten</button>}
       </div>
     </div>
   );
@@ -241,7 +242,7 @@ function Display() {
 export function App() {
   const session = useSession();
   const [route] = useRoute();
-  if (!session.known) return null;
+  if (!session.known) return session.offline ? <div className="app"><div className="panel notready" role="status"><h2>Server nicht erreichbar</h2><p className="hint">Es wird alle paar Sekunden neu versucht. Prüfe, ob der Server läuft und dieses Gerät im selben Netz ist.</p></div></div> : null;
   if (!session.authenticated) return <Login onDone={session.refresh} usersMode={session.usersMode} />;
   if (route.area === "display") return <Display />;
   return <Main logout={session.required ? session.logout : undefined} user={session.user} refresh={session.refresh} />;
@@ -251,10 +252,23 @@ const POWER: Record<string, string> = { on: "Gleisspannung an", off: "Gleisspann
 
 function PowerBar({ state, fresh, run }: { state: StationState; fresh: boolean; run: Run }) {
   const on = state.power === "on";
+  // „Ausschalten“ wird im Schreck gern doppelt gedrückt: dieselbe Taste darf dann nicht sofort wieder einschalten.
+  const [guard, setGuard] = useState(false);
+  const wasOn = useRef(on);
+  useEffect(() => {
+    if (wasOn.current && !on) setGuard(true);
+    wasOn.current = on;
+  }, [on]);
+  useEffect(() => {
+    if (!guard) return;
+    const h = setTimeout(() => setGuard(false), 1500);
+    return () => clearTimeout(h);
+  }, [guard]);
+  const locked = !on && (guard || wasOn.current); // wasOn: the very first render after the change, before the effect ran
   return (
     <div className="power">
       <span className={`pill ${fresh ? state.power ?? "" : "warn"}`}>{fresh ? POWER[state.power ?? ""] ?? "Zustand unbekannt" : "Gleisspannung unbekannt"}</span>
-      <button type="button" disabled={!fresh} onClick={() => run(post("/api/power", { on: !on }))}>{on ? "Ausschalten" : "Einschalten"}</button>
+      <button type="button" disabled={!fresh || locked} onClick={() => run(post("/api/power", { on: !on }))}>{on ? "Ausschalten" : "Einschalten"}</button>
     </div>
   );
 }

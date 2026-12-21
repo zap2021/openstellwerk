@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Layout } from "@openstellwerk/protocol";
 import type { Train } from "@openstellwerk/timetable";
-import { JourneyRunner, findPath, type Journey } from "./journeys.js";
+import { JourneyRunner, findPath, reversalIn, type Journey } from "./journeys.js";
 
 /** a → b → c and a → d → c; routes only lead one way. */
 const layout = {
@@ -191,4 +191,32 @@ describe("Der Server gibt die Lok ab", () => {
     on = true; s.tick(2500);
     expect(s.runner.list()[0]!.drive).toBeUndefined();
   });
+});
+
+describe("reversalIn", () => {
+  const l = { tiles: [{ id: "w", kind: "turnoutLeft" }, { id: "s", kind: "signal" }], blocks: [{ id: "z", name: "Zufahrt", tileIds: [] }], routes: [
+    { id: "aus", from: "g1", to: "z", steps: [{ tileId: "w", state: 1 }, { tileId: "s", state: 1 }] },
+    { id: "ein", from: "z", to: "g2", steps: [{ tileId: "w", state: 0 }] },
+    { id: "weiter", from: "z", to: "n", steps: [{ tileId: "s", state: 1 }] },
+  ] } as unknown as Layout;
+  it("erkennt den Rückweg über dieselbe Weiche, nicht über dasselbe Signal", () => {
+    expect(reversalIn(l, ["aus", "ein"])).toBe("Zufahrt");
+    expect(reversalIn(l, ["aus", "weiter"])).toBeUndefined();
+    expect(reversalIn(l, ["ein"])).toBeUndefined();
+  });
+});
+
+it("wartet nicht ewig auf eine Abfahrt, die selbst auf die Zielfahrt wartet", () => {
+  const s = setup();
+  const deps = (s.runner as unknown as { deps: { underway: () => boolean } }).deps;
+  s.runner.start({ trainId: "t1", targetBlockId: "c" });
+  s.set({ busy: true }); deps.underway = () => false; // nur wartend
+  s.runner.onEnded({ routeId: "ab", reason: "completed" });
+  expect(s.runner.list()[0]).toMatchObject({ leg: 1, status: "set" });
+  const u = setup();
+  u.runner.start({ trainId: "t1", targetBlockId: "c" });
+  (u.runner as unknown as { deps: { underway: () => boolean } }).deps.underway = () => true;
+  u.runner.onEnded({ routeId: "ab", reason: "completed" });
+  u.tick(5 * 60_000 + 1000);
+  expect(u.runner.list()[0]).toMatchObject({ status: "failed" });
 });

@@ -129,6 +129,12 @@ export class TimetableRunner {
     return this.trips.some((t) => t.trainId === trainId && this.dispatcher.hasActive(t.id));
   }
 
+  /** True while a departure of this train is really under way (route set or train running), not just waiting. */
+  trainIsUnderway(trainId: string): boolean {
+    const trips = new Set(this.trips.filter((t) => t.trainId === trainId).map((t) => t.id));
+    return this.instances.some((i) => trips.has(i.tripId) && (i.status === "set" || i.status === "running"));
+  }
+
   /** The train is being deleted: its trips go with it (callers check trainHasActiveDeparture first). */
   removeTripsOf(trainId: string): void {
     const before = this.trips.length;

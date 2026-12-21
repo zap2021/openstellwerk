@@ -54,6 +54,26 @@ export function findPath(layout: Layout, from: string, to: string): string[] | u
   return undefined;
 }
 
+/**
+ * Name des Blocks, in dem ein Zug auf dieser Kette umkehren müsste. Das Gleisbild kennt keine Fahrtrichtung; sicher ist aber: führt
+ * der nächste Abschnitt wieder über eine Weiche oder einen Zwischenblock des vorigen, geht es denselben Weg zurück.
+ */
+export function reversalIn(layout: Layout, routeIds: string[]): string | undefined {
+  const track = (id: string) => {
+    const r = layout.routes.find((x) => x.id === id);
+    const kind = (tileId: string) => layout.tiles.find((t) => t.id === tileId)?.kind;
+    return new Set([...(r?.steps ?? []).filter((s) => kind(s.tileId) !== "signal").map((s) => `t:${s.tileId}`), ...(r?.blocks ?? []).filter((b) => b !== r?.from && b !== r?.to).map((b) => `b:${b}`)]);
+  };
+  for (let i = 1; i < routeIds.length; i++) {
+    const before = track(routeIds[i - 1]!);
+    if ([...track(routeIds[i]!)].some((x) => before.has(x))) {
+      const from = layout.routes.find((r) => r.id === routeIds[i])?.from;
+      return (layout.blocks ?? []).find((b) => b.id === from)?.name ?? from;
+    }
+  }
+  return undefined;
+}
+
 export interface JourneyDeps {
   layout(): Layout;
   trains(): Train[];
@@ -65,6 +85,8 @@ export interface JourneyDeps {
   setCarried(trainId: string, blockId: string): void;
   /** true, solange der Zug eine aktive Fahrplan-Abfahrt hat */
   busy(trainId: string): boolean;
+  /** true, solange der Zug gerade auf einer Abfahrt unterwegs ist (nicht: nur wartet); Vorgabe: wie busy */
+  underway?(trainId: string): boolean;
   /** Lok fahren lassen (Fahrautomat); nur bei Fahrten mit `drive` */
   drive(journey: Journey, routeId: string, train: Train): void;
   /** false: Gleisspannung aus oder Nothalt; dann fährt der Server keine Lok los */
@@ -110,6 +132,10 @@ export class JourneyRunner {
     if (this.deps.busy(train.id)) throw err("Der Zug hat eine aktive Abfahrt im Fahrplan", 409);
     const routeIds = findPath(layout, train.location.blockId, target.id);
     if (!routeIds) throw err(`Keine Fahrstraßen von „${(layout.blocks ?? []).find((b) => b.id === train.location!.blockId)?.name ?? train.location.blockId}“ nach „${target.name}“`, 409);
+    if (o.drive) {
+      const back = reversalIn(layout, routeIds);
+      if (back) throw err(`Auf dem Weg nach „${target.name}“ muss der Zug nach „${back}“ die Richtung wechseln. Das kann der Server nicht fahren: bitte zwei Zielfahrten daraus machen oder selbst fahren.`, 409);
+    }
     const journey: Journey = { id: randomBytes(4).toString("hex"), trainId: train.id, targetBlockId: target.id, routeIds, leg: 0, status: "waiting", since: this.now() };
     if (o.drive && this.deps.powered?.() === false) throw err("Die Gleisspannung ist aus. Bitte erst einschalten, dann kann der Server fahren.", 409);
     if (o.drive) journey.drive = o.drive as "forward" | "reverse";
@@ -188,7 +214,12 @@ export class JourneyRunner {
       // a section is only requested from the block the train actually stands in.
       const from = this.deps.layout().routes.find((r) => r.id === routeId)?.from;
       if (from && (!train.location || train.location.blockId !== from)) { this.finish(j, "failed", "Der Zug steht nicht mehr im Startblock des Abschnitts"); continue; }
-      if (this.deps.busy(train.id)) { j.reason = "Der Zug hat eine aktive Abfahrt im Fahrplan"; continue; }
+      if ((this.deps.underway ?? this.deps.busy)(train.id)) {
+        // a departure that only waits is no obstacle: it waits for this journey, and both would wait forever
+        if (t - j.since > this.waitLimitMs) this.finish(j, "failed", "Der Zug ist zu lange auf einer Abfahrt im Fahrplan");
+        else j.reason = "Der Zug hat eine aktive Abfahrt im Fahrplan";
+        continue;
+      }
       if (t - (this.lastTry.get(j.id) ?? -Infinity) < this.retryMs) continue;
       this.lastTry.set(j.id, t);
       const r = this.deps.requestRoute(routeId);

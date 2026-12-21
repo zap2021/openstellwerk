@@ -1,23 +1,32 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type SessionUser } from "./api";
 import { LogoMark } from "./logo";
+import { mayLeave } from "./unsaved";
 
 interface Session { required: boolean; authenticated: boolean; users?: boolean; user?: SessionUser }
 
 export function useSession() {
   const [session, setSession] = useState<Session>();
+  const [offline, setOffline] = useState(false);
   const refresh = useCallback(() => {
-    // an old server without /api/session, or one that is offline: show the app, it reports "Server offline" itself
-    void api<Session>("GET", "/api/session").then(setSession).catch(() => setSession({ required: false, authenticated: true }));
+    void api<Session>("GET", "/api/session").then((s) => { setSession(s); setOffline(false); }, (e: Error & { status?: number }) => {
+      // Without an answer nobody knows whether a login is needed: ask again instead of guessing "no". 404: a very old server.
+      if (e.status === 404) setSession({ required: false, authenticated: true }); else setOffline(true);
+    });
   }, []);
+  useEffect(() => {
+    if (!offline) return;
+    const h = setInterval(refresh, 3000);
+    return () => clearInterval(h);
+  }, [offline, refresh]);
   useEffect(() => {
     refresh();
     const lost = () => setSession((s) => (s ? { ...s, authenticated: false } : s));
     window.addEventListener("openstellwerk-unauthorized", lost);
     return () => window.removeEventListener("openstellwerk-unauthorized", lost);
   }, [refresh]);
-  const logout = () => { void api("POST", "/api/logout").catch(() => undefined).then(refresh); };
-  return { known: !!session, required: !!session?.required, usersMode: !!session?.users, user: session?.user, authenticated: !!session?.authenticated, refresh, logout };
+  const logout = () => { void mayLeave().then((ok) => { if (ok) void api("POST", "/api/logout").catch(() => undefined).then(refresh); }); };
+  return { known: !!session, offline, required: !!session?.required, usersMode: !!session?.users, user: session?.user, authenticated: !!session?.authenticated, refresh, logout };
 }
 
 export function Login({ onDone, usersMode }: { onDone: () => void; usersMode?: boolean }) {

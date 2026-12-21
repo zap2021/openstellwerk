@@ -1,3 +1,5 @@
+import { LoadFailed } from "./load-failed";
+import { saveOver, useUnsaved } from "./unsaved";
 import { useEffect, useState } from "react";
 import { api } from "./api";
 
@@ -107,14 +109,21 @@ function Editor({ a, names, onChange, onRemove }: { a: Automation; names: Record
 export function Automations({ addr, names, run }: { addr: number; names: Record<number, string>; run: Run }) {
   const [list, setList] = useState<Automation[]>();
   const [dirty, setDirty] = useState(false);
+  const [base, setBase] = useState<Automation[]>();
+  const [failed, setFailed] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
+  useUnsaved(dirty);
   useEffect(() => {
     let alive = true;
-    api<Automation[]>("GET", `/api/locos/${addr}/automations`).then((l) => { if (alive) { setList(l); setDirty(false); } }, () => { if (alive) setList([]); });
+    setFailed(undefined);
+    api<Automation[]>("GET", `/api/locos/${addr}/automations`).then((l) => { if (alive) { setList(l); setBase(l); setDirty(false); } }, (e: Error) => { if (alive) setFailed(e.message); });
     return () => { alive = false; };
-  }, [addr]);
+  }, [addr, attempt]);
+  // Never offer an empty list instead: saving it would delete what is there.
+  if (failed) return <LoadFailed what="Die Automatismen" reason={failed} retry={() => setAttempt((n) => n + 1)} />;
   if (!list) return null;
   const change = (next: Automation[]) => { setList(next); setDirty(true); };
-  const save = () => run(api<Automation[]>("PUT", `/api/locos/${addr}/automations`, list).then((l) => { setList(l); setDirty(false); }));
+  const save = () => run(saveOver<Automation[]>(`/api/locos/${addr}/automations`, base, list, "Die Automatik dieser Lok").then((l) => { if (l) { setList(l); setBase(l); setDirty(false); } }));
   return (
     <div className="panel">
       <div className="head">

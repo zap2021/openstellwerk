@@ -86,6 +86,21 @@ describe("SystemInfoService", () => {
     deps.os.cpus = () => [{ model: "unknown", speed: 0, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 } }];
     expect(new SystemInfoService(deps).info().cpu.model).toBeUndefined();
   });
+  it("gibt gleichzeitigen Zuschauern denselben Wert und misst nach langer Pause neu", () => {
+    let t = 1_000_000;
+    const f = { ...files, "/proc/stat": STAT1 };
+    const svc = new SystemInfoService(fake(f, { now: () => t }));
+    svc.info();
+    t += 3000; f["/proc/stat"] = STAT2;
+    expect(svc.info().cpu.usagePercent).toBe(66.7);
+    t += 20;
+    expect(svc.info().cpu).toMatchObject({ usagePercent: 66.7, perCore: [100, 0] });
+    t += 60_000;
+    expect(svc.info().cpu.usagePercent).toBeUndefined();
+  });
+  it("liest get_throttled mit und ohne 0x", () => {
+    for (const v of ["50005\n", "0x50005\n"]) expect(new SystemInfoService(fake({ ...files, "/sys/devices/platform/soc/soc:firmware/get_throttled": v })).info().power?.underVoltageNow).toBe(true);
+  });
   it("nimmt den Datenordner dazu, wenn er auf einem eigenen Laufwerk liegt", () => {
     const deps = fake({ "/proc/mounts": "/dev/sda1 /mnt/usb ext4 rw 0 0\n" }, { statfs: (p) => (p === "/mnt/usb" || p === "/daten" ? { totalBytes: 1e9, freeBytes: 5e8 } : undefined) });
     expect(new SystemInfoService(deps, "/daten").info().disks.map((d) => d.mount)).toEqual(["/mnt/usb", "/daten"]);

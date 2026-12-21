@@ -104,12 +104,14 @@ const freePort = () => new Promise<number>((resolve, reject) => {
 });
 
 /** Die neue Version auf einem freien Port mit leerem Datenordner starten; sie muss innerhalb der Frist antworten. */
-async function smokeTest(dir: string, timeoutMs = 120_000): Promise<void> {
+export async function smokeTest(dir: string, timeoutMs = 120_000): Promise<void> {
   const port = await freePort();
   const data = path.join(dir, ".smoke-data");
   mkdirSync(data, { recursive: true });
   const env = { ...process.env, PORT: String(port), HOST: "127.0.0.1", DATA_DIR: data, NODE_ENV: "production" };
-  delete (env as Record<string, unknown>).OPENSTELLWERK_PASSWORD; delete (env as Record<string, unknown>).Z21_PASSWORD; // a fresh, local instance without accounts
+  // A fresh, local instance: plain HTTP (it is asked over http://), no accounts, no secrets, and above all not the real garage file.
+  for (const k of Object.keys(env)) if (/^(OPENSTELLWERK|Z21|TLS)_/.test(k) || k === "GARAGE_FILE" || k === "TRUST_PROXY") delete (env as Record<string, unknown>)[k];
+  Object.assign(env, { OPENSTELLWERK_UPDATE_CHECK: "0" });
   const child = spawn(process.execPath, ["--import", "tsx", "apps/server/src/main.ts"], { cwd: dir, env, stdio: "ignore" });
   let exited: number | null | undefined;
   child.on("exit", (code) => { exited = code; });

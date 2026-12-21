@@ -12,7 +12,7 @@ import { TrainStore } from "./trains.js";
 
 const dir = mkdtempSync(path.join(tmpdir(), "demo-"));
 const station = new Station();
-const box = new SignalBox(station, path.join(dir, "layout.json"), 10);
+const box = new SignalBox(station, path.join(dir, "layout.json"), 10, 0);
 const demo = new Demo(station, box, 20); // 20x faster than real time
 const app = Fastify();
 
@@ -75,7 +75,7 @@ it("stops cleanly, and refuses to start while a real station is connected", asyn
 function rig(layoutFile = "layout.json") {
   const d = mkdtempSync(path.join(tmpdir(), "demo-tt-"));
   const st = new Station();
-  const bx = new SignalBox(st, path.join(d, layoutFile), 10);
+  const bx = new SignalBox(st, path.join(d, layoutFile), 10, 0);
   const trains = new TrainStore(path.join(d, "trains.json"));
   const runner = new TimetableRunner(st, bx, trains, path.join(d, "timetable.json"), { tickMs: 50 });
   const dm = new Demo(st, bx, 20, runner);

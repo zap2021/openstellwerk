@@ -289,3 +289,17 @@ describe("RampController", () => {
     ramp.cancelAll();
   });
 });
+
+it("hält verspätete Meldungen eigener Stufen nicht für einen fremden Regler, eine nie gesendete schon", () => {
+  vi.useFakeTimers();
+  const sent: number[] = [];
+  const r = new RampController({ send: (_a, s) => { sent.push(s); }, currentSpeed: () => 100, currentForward: () => true, inertia: () => "rangier" });
+  r.request(3, 0, true);
+  vi.advanceTimersByTime(1500);
+  expect(sent.length).toBeGreaterThan(3);
+  r.observe(3, sent[0]!, true); // 1,25 s alt
+  expect(r.targets()).toEqual({ 3: 0 });
+  r.observe(3, 115, true);
+  expect(r.targets()).toEqual({});
+  vi.useRealTimers();
+});

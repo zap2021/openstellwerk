@@ -54,6 +54,7 @@ export class Demo {
       throw e;
     }
     this.station.demo = true;
+    this.station.setPower(true); // without track power the interlocking grants no route, and the demo would stand still
     this.station.notify();
     this.startTimetable();
     this.timer = setInterval(() => this.tick(session), 500);

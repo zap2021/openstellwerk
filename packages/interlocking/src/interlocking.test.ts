@@ -301,3 +301,56 @@ describe("ended routes", () => {
     expect(il.drainEnded()).toEqual([]);
   });
 });
+
+describe("releaseHold: one detector sample decides nothing", () => {
+  const running = () => {
+    const il = new Interlocking(layout, { releaseHold: 1500 });
+    il.request("r1", live({ occ: [1] }), 0);
+    const at = (occ: number[], t: number) => { il.step(live({ occ, turnouts: T }), t); return il.states()[0]?.status; };
+    expect(at([1], 100)).toBe("set");
+    return { il, at };
+  };
+  it("keeps the route when the start detector drops for a moment while the train bridges both blocks", () => {
+    const { at } = running();
+    at([1, 2], 1000); expect(at([1, 2], 3000)).toBe("running");
+    expect(at([2], 3100)).toBe("running");
+    expect(at([1, 2], 3200)).toBe("running");
+    expect(at([2], 5000)).toBe("running");
+    expect(at([2], 6499)).toBe("running");
+    expect(at([2], 6500)).toBeUndefined();
+  });
+  it("does not take a false pulse on the target for an arrival", () => {
+    const { at } = running();
+    at([1, 2], 1000);
+    expect(at([1], 1200)).toBe("running");
+    expect(at([], 2000)).toBe("running"); // the train is between two detectors
+    expect(at([], 9000)).toBe("running");
+    at([2], 10_000);
+    expect(at([2], 11_500)).toBeUndefined();
+  });
+  it("starts observing again after the detectors were not trustworthy (power off)", () => {
+    const { il, at } = running();
+    at([1, 2], 1000); at([2], 3000);
+    il.restartHold();
+    expect(at([2], 60_000)).toBe("running");
+  });
+});
+
+describe("shared addresses", () => {
+  const twin = validateLayout({ ...layout, tiles: [...layout.tiles, { id: "w1b", x: 7, y: 0, kind: "turnoutRight", rot: 0, address: 1 }],
+    routes: [...layout.routes, { id: "t0", name: "Zwilling grün", from: "b3", to: "b4", steps: [{ tileId: "w1b", state: 0 }] }, { id: "t1", name: "Zwilling rot", from: "b3", to: "b4", steps: [{ tileId: "w1b", state: 1 }] }] });
+  it("refuses a route that needs the same address in another position, even through another tile", () => {
+    const il = new Interlocking(twin);
+    il.request("r1", live(), 0);
+    expect(il.request("t0", live(), 0).reason).toMatch(/dieselbe Adresse/);
+    expect(il.request("t1", live(), 0).ok).toBe(true);
+  });
+});
+
+it("distrustUntil keeps the signal at Halt although the old report looks right", () => {
+  const il = new Interlocking(layout);
+  il.request("r1", settled(), 0);
+  il.distrustUntil("r1", 1000);
+  expect(il.step(settled(), 500)).toEqual([]);
+  expect(il.step(settled(), 1000)).toHaveLength(1);
+});

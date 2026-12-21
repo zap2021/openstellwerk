@@ -15,7 +15,7 @@ const dir = mkdtempSync(path.join(tmpdir(), "timetable-"));
 const files = { layout: path.join(dir, "layout.json"), trains: path.join(dir, "trains.json"), timetable: path.join(dir, "timetable.json") };
 const sim = new Z21Simulator();
 const station = new Station();
-const box = new SignalBox(station, files.layout, 20);
+const box = new SignalBox(station, files.layout, 20, 0);
 const trains = new TrainStore(files.trains);
 const runner = new TimetableRunner(station, box, trains, files.timetable, { tickMs: 20 });
 const app = Fastify();
@@ -50,6 +50,7 @@ beforeAll(async () => {
   await app.ready();
   box.save(layout);
   await station.connect("127.0.0.1", 21572);
+  station.setPower(true);
   runner.start();
   runner.setSettings({ lateLimit: 120 }); // 2 real minutes at factor 60: nothing fails by lateness in these tests
   t1 = trains.save({ name: "RE 1", address: 3 }).id;
@@ -218,6 +219,7 @@ it("(h2) ended events are not drained while disconnected: a route completed befo
   await sleep(100); // several ticks while disconnected
   expect(inst(id)?.status).toBe("running");
   await station.connect("127.0.0.1", 21572);
+  station.setPower(true);
   await until(() => inst(id)?.status !== "running");
   expect(inst(id)?.status).toBe("done");
   expect(trains.get(t1)?.location).toMatchObject({ blockId: "b2", source: "carried" });
@@ -333,6 +335,7 @@ it("(c) a lost connection stops the clock; it stays stopped after reconnecting",
   expect(() => runner.clockAction({ action: "start" })).toThrow(expect.objectContaining({ statusCode: 409, message: "Keine Verbindung zur Zentrale" }));
   runner.clockAction({ action: "set", time: "16:30" }); // allowed offline
   await station.connect("127.0.0.1", 21572);
+  station.setPower(true);
   await sleep(100);
   expect(tt().clock.running).toBe(false);
 });
@@ -343,7 +346,7 @@ it("(f) a restart: clock stopped, locations uncertain, no instances, trips kept"
   trains.setLocation(t1, "b1");
   await sleep(400); // debounced writes
   const station2 = new Station();
-  const box2 = new SignalBox(station2, files.layout, 20);
+  const box2 = new SignalBox(station2, files.layout, 20, 0);
   const trains2 = new TrainStore(files.trains);
   const runner2 = new TimetableRunner(station2, box2, trains2, files.timetable, { tickMs: 20 });
   runner2.start();

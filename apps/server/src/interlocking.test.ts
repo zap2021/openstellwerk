@@ -11,7 +11,7 @@ import { Station } from "./station.js";
 const dir = mkdtempSync(path.join(tmpdir(), "interlocking-"));
 const sim = new Z21Simulator();
 const station = new Station();
-const box = new SignalBox(station, path.join(dir, "layout.json"), 20);
+const box = new SignalBox(station, path.join(dir, "layout.json"), 20, 0);
 const app = Fastify();
 
 const fb = (input: number) => ({ bus: "rbus" as const, module: 1, input });
@@ -38,6 +38,7 @@ beforeAll(async () => {
   await app.ready();
   await app.inject({ method: "PUT", url: "/api/layout", payload: layout });
   await station.connect("127.0.0.1", 21570);
+  station.setPower(true);
 });
 afterAll(async () => { station.client.disconnect(); sim.close(); await app.close(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -199,7 +200,7 @@ it("puts the route signals to Halt on every connect while no route is active", a
   const file = path.join(dir, "layout2.json");
   writeFileSync(file, JSON.stringify(layout));
   const st = new Station();
-  const box2 = new SignalBox(st, file, 5);
+  const box2 = new SignalBox(st, file, 5, 0);
   try {
     sim2.extras.extAccessories.set(5, 16);
     await st.connect("127.0.0.1", 21573);
@@ -209,6 +210,8 @@ it("puts the route signals to Halt on every connect while no route is active", a
     await st.connect("127.0.0.1", 21573);
     await until(() => sim2.extras.extAccessories.get(5) === 0);
 
+    st.setPower(true);
+    await until(() => st.powered);
     // with an active route a reconnect sends no blanket Halt: the route owns its signal (its own fault handling decides)
     await until(() => st.snapshot().rmbus.some((m) => m.module === 1));
     expect(box2.tryRequestRoute("r1")).toEqual({ ok: true });
@@ -243,7 +246,7 @@ it("puts the signals of the real station to Halt after a demo session (demo, the
   const file = path.join(dir, "layout3.json");
   writeFileSync(file, JSON.stringify(layout));
   const st = new Station();
-  new SignalBox(st, file, 5);
+  new SignalBox(st, file, 5, 0);
   try {
     await st.connect("127.0.0.1", 21574);
     await until(() => simA.extras.extAccessories.get(5) === 0);
@@ -260,3 +263,33 @@ it("refuses to run a secured route as a plain switch list (it would skip the occ
   expect(res.json().message).toMatch(/Gesicherte Fahrstraße/);
   expect(station.snapshot().routeRun).toBeUndefined();
 });
+
+it("replaces a waiting command for a turnout of a granted route, sends the wanted position and clears the signal only then", async () => {
+  const sim3 = new Z21Simulator();
+  await sim3.listen(21574, "127.0.0.1");
+  const file = path.join(dir, "layout3.json");
+  writeFileSync(file, JSON.stringify(layout));
+  const st = new Station();
+  const b = new SignalBox(st, file, 100, 0);
+  const states = () => b.routeStates()[0]?.status;
+  try {
+    await st.connect("127.0.0.1", 21574);
+    expect(b.tryRequestRoute("r1").ok, "ohne Gleisspannung keine Fahrstraße").toBe(false);
+    st.setPower(true);
+    await until(() => st.powered && st.snapshot().rmbus.length > 0);
+    await b.setTile("w1", 1);
+    await until(() => sim3.turnouts.get(11) === 2);
+    void b.setTile("s1", 0); void b.setTile("w1b", 0); // waits behind the signal, wants the other position
+    expect(b.tryRequestRoute("r1")).toEqual({ ok: true });
+    await until(() => states() === "set");
+    await new Promise((r) => setTimeout(r, 400));
+    expect(sim3.turnouts.get(11)).toBe(2);
+    expect(states()).toBe("set");
+    // Ohne Spannung wird nichts aufgelöst, was die Melder auch sagen.
+    sim3.extras.setRmBus(1, 1, true); sim3.extras.setRmBus(1, 2, true); await until(() => states() === "running");
+    st.setPower(false); await until(() => !st.powered);
+    sim3.extras.setRmBus(1, 1, false); sim3.extras.setRmBus(1, 2, false);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(states()).toBe("running");
+  } finally { st.client.disconnect(); sim3.close(); }
+}, 15_000);

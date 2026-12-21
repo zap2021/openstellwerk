@@ -15,6 +15,9 @@ const httpError = (statusCode: number, message: string) => Object.assign(new Err
  * Signal box: keeps the track diagram and turns clicks and routes into commands for the station.
  * All switching goes through one queue, so two solenoids never draw current at the same time.
  */
+/** So lange nach einem Schaltbefehl gilt eine gemeldete Weichenlage als womöglich veraltet. */
+const RECENT_MS = 1000;
+
 export class SignalBox {
   private layout: Layout;
   private file: JsonFile<Layout>;
@@ -27,20 +30,21 @@ export class SignalBox {
   private endedBuffer: EndedRoute[] = [];
   private endedListeners: ((e: EndedRoute) => void)[] = [];
 
-  constructor(private station: Station, file?: string, private gapMs = 250) {
+  constructor(private station: Station, file?: string, private gapMs = 250, private releaseHoldMs = 1500) {
     this.file = new JsonFile(file);
     this.layout = structuredClone(EMPTY_LAYOUT);
     const stored = this.file.read();
     if (stored) {
       try { this.layout = validateLayout(stored); } catch (e) { console.error("layout.json ignoriert:", (e as Error).message); this.file.markDamaged(); }
     } else if (stored !== undefined) this.file.markDamaged();
-    this.il = new Interlocking(this.layout);
+    this.il = new Interlocking(this.layout, { releaseHold: this.releaseHoldMs });
     station.addExtra(() => ({ layout: this.layout, routeRun: this.routeRun, interlocking: this.il.states() }));
     station.on("connected", () => {
       this.sync();
       // every connect, not only the first: it may be another station (demo, then real) or the last Halt may not have arrived
       if (!this.il.states().length) this.haltRouteSignals();
     });
+    station.on("resync", () => this.sync()); // the station was restarted: its reports of the meantime are missing
     station.on("state", () => this.evaluate());
     this.pin();
   }
@@ -52,7 +56,7 @@ export class SignalBox {
     if (this.il.states().length) throw httpError(409, "Es sind noch Fahrstraßen angefordert; zuerst auflösen");
     try { this.layout = validateLayout(input); } catch (e) { throw httpError(400, (e as Error).message); }
     this.collectEnded(); // a route that just completed must not get lost with the old interlocking
-    this.il = new Interlocking(this.layout);
+    this.il = new Interlocking(this.layout, { releaseHold: this.releaseHoldMs });
     this.file.write(() => this.layout);
     this.pin();
     this.sync();
@@ -80,7 +84,11 @@ export class SignalBox {
     } catch { /* disconnected meanwhile */ }
   }
 
+  /** Letzter Schaltbefehl je Adresse: kurz danach ist die gemeldete Lage womöglich noch die alte. */
+  private lastSent = new Map<string, number>();
+
   private send(c: LayoutCommand) {
+    this.lastSent.set(`${c.type}:${c.address}`, Date.now());
     if (c.type === "turnout") this.station.setTurnout(c.address, c.output);
     else this.station.setExtAccessory(c.address, c.value);
   }
@@ -105,17 +113,18 @@ export class SignalBox {
    * Fahrt of a route that was released meanwhile would go out after the Halt, with the locking already gone.
    * The dropped commands count as done for their jobs, so nobody waits for them.
    */
-  private supersede(urgent: LayoutCommand[]) {
+  private supersede(urgent: LayoutCommand[]): LayoutCommand[] {
     const key = (c: LayoutCommand) => `${c.type}:${c.address}`;
     const keys = new Set(urgent.map(key));
     const dropped = this.pending.filter((i) => keys.has(key(i.c)));
-    if (!dropped.length) return;
+    if (!dropped.length) return [];
     this.pending = this.pending.filter((i) => !keys.has(key(i.c)));
     for (const { job } of dropped) job.total--;
     for (const job of new Set(dropped.map((i) => i.job))) {
       // nothing left to send for this job; a job that is already complete was resolved by drain()
       if (job.sent >= job.total && !this.pending.some((i) => i.job === job)) job.resolve();
     }
+    return dropped.map((i) => i.c);
   }
 
   private async drain() {
@@ -175,16 +184,34 @@ export class SignalBox {
   /** Request a route with safety checks; never throws. The turnouts are driven in the background, the signal clears last. */
   tryRequestRoute(id: string): { ok: true } | { ok: false; reason: string } {
     if (!this.station.client.connected) return { ok: false, reason: "Keine Verbindung zur Zentrale" };
+    if (!this.station.powered) return { ok: false, reason: "Die Gleisspannung ist aus: Melder und Weichen sind dann nicht verlässlich" };
     try {
       const out = this.il.request(id, this.station.snapshot(), Date.now());
       if (!out.ok) return { ok: false, reason: out.reason ?? "Fahrstraße abgelehnt" };
-      this.dispatch(out.commands);
+      this.dispatch(this.settle(id, out.commands));
       this.startTicker();
       this.station.notify();
       return { ok: true };
     } catch (e) {
       return { ok: false, reason: (e as Error).message };
     }
+  }
+
+  /**
+   * Turnouts of a granted route that were just switched by hand or still have a command waiting: that command is dropped, the
+   * wanted position is sent in any case, and the signal waits until reports of the old position have died down.
+   */
+  private settle(id: string, commands: LayoutCommand[]): LayoutCommand[] {
+    const key = (c: LayoutCommand) => `${c.type}:${c.address}`;
+    const all = this.il.switchCommands(id);
+    const doubtful = new Set(this.supersede(all).map(key));
+    const now = Date.now();
+    for (const c of all) if (now - (this.lastSent.get(key(c)) ?? -Infinity) < RECENT_MS) doubtful.add(key(c));
+    if (!doubtful.size) return commands;
+    const planned = new Set(commands.map(key));
+    const extra = all.filter((c) => doubtful.has(key(c)) && !planned.has(key(c)));
+    this.il.distrustUntil(id, now + (commands.length + extra.length) * this.gapMs + 1000);
+    return [...commands, ...extra];
   }
 
   /** Request a route for HTTP callers: refusal becomes a 409. */
@@ -249,6 +276,8 @@ export class SignalBox {
   private evaluate() {
     if (!this.il.states().length) { this.stopTicker(); return; }
     if (!this.station.client.connected) return;
+    // Ohne Gleisspannung melden manche Melder „frei“ und Weichen bewegen sich nicht: nichts entscheiden, danach neu beobachten.
+    if (!this.station.powered) { this.il.restartHold(); return; }
     const commands = this.il.step(this.station.snapshot(), Date.now());
     this.dispatch(commands, true); // signals to Halt (or Fahrt after the positions are confirmed) do not wait in line
     this.collectEnded();
@@ -278,6 +307,7 @@ export class SignalBox {
     if (!this.station.client.connected) throw httpError(409, "Keine Verbindung zur Zentrale");
     const commands = routeCommands(this.layout, route);
     if (commands.length === 0) throw httpError(409, "Die Fahrstraße enthält keine verknüpften Felder");
+    for (const c of commands) this.assertAddressFree(c.type, c.address); // another tile may show the same turnout
     const run: RouteRun = (this.routeRun = { routeId: id, done: 0, total: commands.length, running: true });
     this.station.notify();
     const finished = this.enqueue(commands, (done) => { run.done = done; this.station.notify(); })

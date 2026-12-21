@@ -7,6 +7,7 @@ import { Automations } from "./automations";
 import { sure } from "./confirm";
 import { LOCO_PRESETS, findPreset } from "./loco-presets";
 import { Trailing } from "./command";
+import { mayLeave } from "./unsaved";
 import { FN_ICON_IDS, FnIcon, fnIconFor, fnIconLabel, type FnIconId } from "./fn-icons";
 import { UiIcon } from "./ui-icon";
 
@@ -183,6 +184,8 @@ export function DriveTab({ state, run, toAdmin, fresh, compact = false }: { stat
 
   /** Auf dem Handy: nach dem Antippen einer Lok zum Fahrpult springen. */
   const narrow = useNarrow();
+  const canAdmin = !!toAdmin; // the server refuses the rest to the role "user"
+  const leave = async (next: () => void) => { if (await mayLeave()) next(); };
   const select = (a: number) => {
     setSelected(a); remember(a);
     if (narrow || compact) requestAnimationFrame(() => controlsRef.current?.scrollIntoView({ block: "start" }));
@@ -208,7 +211,7 @@ export function DriveTab({ state, run, toAdmin, fresh, compact = false }: { stat
           const live = state.locos.find((l) => l.address === c.address);
           return (
             <li key={c.address}>
-              <button className={`loco-item ${selected === c.address ? "active" : ""}`} aria-pressed={selected === c.address} onClick={() => select(c.address)}>
+              <button className={`loco-item ${selected === c.address ? "active" : ""}`} aria-pressed={selected === c.address} onClick={() => void leave(() => select(c.address))}>
                 {c.imageVersion ? <img className="thumb" src={imageUrl(c.address, c.imageVersion)} alt="" loading="lazy" /> : null}
                 <span className="addr">{c.address}</span>
                 <span className="meta">
@@ -217,7 +220,7 @@ export function DriveTab({ state, run, toAdmin, fresh, compact = false }: { stat
                 </span>
                 {live && live.speed > 0 && <span className="speed">{live.forward ? "▶" : "◀"} {live.speed}</span>}
               </button>
-              {c.saved && (
+              {canAdmin && c.saved && (
                 <button type="button" className="icon-button" aria-label={`Lok ${c.address} aus der Liste entfernen`} title="Aus der Liste entfernen"
                   onClick={() => run(api("DELETE", `/api/garage/${c.address}`))}><UiIcon name="close" /></button>
               )}
@@ -231,20 +234,21 @@ export function DriveTab({ state, run, toAdmin, fresh, compact = false }: { stat
           e.preventDefault();
           const a = Number(manual);
           if (!Number.isInteger(a) || a < 1 || a > 9999) return;
-          void run(post("/api/garage", { address: a }).then(() => { select(a); setManual(""); }));
+          // Only admins keep a list of locos; everybody may drive any address.
+          void leave(() => { if (canAdmin) void run(post("/api/garage", { address: a }).then(() => { select(a); setManual(""); })); else { select(a); setManual(""); } });
         }}
       >
         <input type="number" min={1} max={9999} aria-label="Lokadresse" placeholder="Adresse" value={manual} onChange={(e) => setManual(e.target.value)} />
-        <button type="submit" className="icon-button" aria-label="Lok hinzufügen" title="Lok hinzufügen"><UiIcon name="add" /></button>
+        <button type="submit" className="icon-button" aria-label={canAdmin ? "Lok hinzufügen" : "Lok wählen"} title={canAdmin ? "Lok hinzufügen" : "Lok wählen"}><UiIcon name="add" /></button>
       </form>
     </aside>
   );
   const controls = selected ? (
     <div className="controls" ref={controlsRef}>
       <nav className="subnav loco-nav" aria-label="Ansicht der Lok">
-        <button className={view === "drive" ? "active" : ""} aria-current={view === "drive" ? "page" : undefined} onClick={() => setView("drive")}>Fahren</button>
-        <button className={view === "automation" ? "active" : ""} aria-current={view === "automation" ? "page" : undefined} onClick={() => setView("automation")}>Automatik</button>
-        <button className={view === "settings" ? "active" : ""} aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}>Einstellungen</button>
+        <button className={view === "drive" ? "active" : ""} aria-current={view === "drive" ? "page" : undefined} onClick={() => void leave(() => setView("drive"))}>Fahren</button>
+        {canAdmin && <button className={view === "automation" ? "active" : ""} aria-current={view === "automation" ? "page" : undefined} onClick={() => setView("automation")}>Automatik</button>}
+        <button className={view === "settings" ? "active" : ""} aria-current={view === "settings" ? "page" : undefined} onClick={() => void leave(() => setView("settings"))}>{canAdmin ? "Einstellungen" : "Bild"}</button>
       </nav>
       {view === "drive" ? (
         <>
@@ -252,7 +256,7 @@ export function DriveTab({ state, run, toAdmin, fresh, compact = false }: { stat
           <Functions key={`f${selected}`} addr={selected} state={state} run={run} garage={state.garage?.find((g) => g.address === selected)} />
         </>
       ) : view === "settings" ? (
-        <LocoSettings key={`s${selected}`} addr={selected} state={state} run={run} garage={state.garage?.find((g) => g.address === selected)} />
+        <LocoSettings key={`s${selected}`} addr={selected} state={state} run={run} canAdmin={canAdmin} garage={state.garage?.find((g) => g.address === selected)} />
       ) : (
         <Automations key={`a${selected}`} addr={selected} names={{ ...DEFAULT_FN_NAMES, ...(state.garage?.find((g) => g.address === selected)?.functionNames ?? {}) }} run={run} />
       )}
@@ -370,7 +374,7 @@ function Throttle({ addr, state, run, garage, fresh }: { addr: number; state: St
 }
 
 /** Settings of one loco: its name, the output format stored in the command station, and rarely needed commands. */
-function LocoSettings({ addr, state, run, garage }: { addr: number; state: StationState; run: Run; garage?: GarageLoco }) {
+function LocoSettings({ addr, state, run, garage, canAdmin }: { addr: number; state: StationState; run: Run; garage?: GarageLoco; canAdmin: boolean }) {
   const [binary, setBinary] = useState(29);
   const [name, setName] = useState(garage?.name ?? "");
   const [onlyNamed, setOnlyNamed] = useState(onlyNamedStored);
@@ -379,9 +383,13 @@ function LocoSettings({ addr, state, run, garage }: { addr: number; state: Stati
   useEffect(() => { setName(garage?.name ?? ""); }, [garage?.name]);
   const loco = state.locos.find((l) => l.address === addr);
   const maxFn = loco && loco.functions.length > 29 ? 31 : 28;
+  const typedNames = useRef<Record<number, string>>({});
+  useEffect(() => { typedNames.current = {}; }, [garage?.functionNames]);
   const saveFnName = (n: number, text: string) => {
     if ((garage?.functionNames?.[n] ?? "") === text) return;
-    void run(put(`/api/garage/${addr}`, { functionNames: { ...(garage?.functionNames ?? {}), [n]: text } }));
+    // typed quickly one after the other: the state with the previous name may not be back yet
+    typedNames.current = { ...typedNames.current, [n]: text };
+    void run(put(`/api/garage/${addr}`, { functionNames: { ...(garage?.functionNames ?? {}), ...typedNames.current } }));
   };
 
   const saveFnIcon = (n: number, id: string | undefined) => {
@@ -402,6 +410,16 @@ function LocoSettings({ addr, state, run, garage }: { addr: number; state: Stati
   const beyondNamed = fnNumbers.some((n) => n > 12 && (garage?.functionNames?.[n] ?? DEFAULT_FN_NAMES[n]));
   const shownFns = showAllFns || beyondNamed ? fnNumbers : fnNumbers.filter((n) => n <= 12);
   const inertia = garage?.inertia ?? "";
+
+  if (!canAdmin) {
+    return (
+      <div className="panel loco-settings">
+        <div className="head"><h2>Bild<small>Lok {addr}</small></h2></div>
+        <LocoPicture address={addr} version={garage?.imageVersion} run={run} />
+        <p className="hint">Name, Funktionen und Fahrverhalten der Lok stellt ein Administrator ein.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="panel loco-settings">
@@ -457,12 +475,12 @@ function LocoSettings({ addr, state, run, garage }: { addr: number; state: Stati
           <button disabled={!preset} onClick={applyPreset}>Übernehmen</button>
         </div>
         {preset?.note && <p className="hint">{preset.note}</p>}
-        <div className="fn-grid editing" key={JSON.stringify([garage?.functionNames ?? {}, garage?.functionIcons ?? {}])}>
+        <div className="fn-grid editing">
           {shownFns.map((n) => (
             <div key={n} className="fn-edit">
               <span>F{n}</span>
               <FnIconPicker n={n} name={garage?.functionNames?.[n] ?? DEFAULT_FN_NAMES[n]} chosen={garage?.functionIcons?.[n]} onPick={(id) => saveFnIcon(n, id)} />
-              <input defaultValue={garage?.functionNames?.[n] ?? (DEFAULT_FN_NAMES[n] ?? "")} placeholder="Name" maxLength={24} onBlur={(e) => saveFnName(n, e.target.value)} />
+              <input key={garage?.functionNames?.[n] ?? ""} aria-label={`Name von F${n}`} defaultValue={garage?.functionNames?.[n] ?? (DEFAULT_FN_NAMES[n] ?? "")} placeholder="Name" maxLength={24} onBlur={(e) => saveFnName(n, e.target.value)} />
             </div>
           ))}
         </div>

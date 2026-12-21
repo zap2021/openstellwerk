@@ -15,6 +15,9 @@
  *    free again; the train may stay in the target block. A momentary "all free" while the train moves from one block
  *    to the next therefore releases nothing. Routes without a target block are released once every block was seen
  *    occupied and all are free again. (Whole-route release; per-block release needs the track graph.)
+ *  - One detector sample decides nothing: the target counts as reached, and the rest as free, only after both have held for
+ *    `releaseHold`. A flickering contact must not unlock turnouts under a train.
+ *  - Turnouts and signals are compared by hardware address, because several tiles may show the same one.
  *  - A locked turnout that moves, or a block that is taken while the route is still being set, is a fault:
  *    the signal goes to Halt and the locks stay until the operator releases the route.
  */
@@ -62,11 +65,20 @@ interface Active extends RouteState {
   seen: Set<string>;
   /** blocks that must stay free until the train enters: all of them, minus a start block the train already stands in */
   watched: string[];
+  /** target block occupied without a break since … / long enough to count as reached */
+  targetSince?: number;
+  targetReached?: boolean;
+  /** "arrived and clear" holds without a break since … */
+  clearSince?: number;
+  /** positions are not trusted (signal stays at Halt) before this time: a command for them may still be on its way */
+  notBefore?: number;
 }
 
 export interface InterlockingOptions {
   /** How long the turnouts may take to report their position before the route fails (ms). Default 15000. */
   settleTimeout?: number;
+  /** How long "arrived and clear" must hold without a break before the route is released (ms). Default 0. */
+  releaseHold?: number;
 }
 
 export class Interlocking {
@@ -75,11 +87,13 @@ export class Interlocking {
   private readonly tiles: Map<string, Tile>;
   private readonly routes: Map<string, Route>;
   private readonly timeout: number;
+  private readonly hold: number;
 
   constructor(private readonly layout: Layout, opts: InterlockingOptions = {}) {
     this.tiles = new Map(layout.tiles.map((t) => [t.id, t]));
     this.routes = new Map(layout.routes.map((r) => [r.id, r]));
     this.timeout = opts.settleTimeout ?? 15000;
+    this.hold = opts.releaseHold ?? 0;
   }
 
   /** Status of every route that is not idle. */
@@ -128,6 +142,9 @@ export class Interlocking {
         const theirs = [...other.switches, ...other.signals].find((x) => x.tileId === s.tileId);
         if (theirs && theirs.state !== s.state) return refuse(`${this.label(s.tileId)} ist durch „${other.route.name}“ in anderer Stellung verriegelt`);
       }
+      const held = new Map(this.positions(other).map((c) => [address(c), wanted(c)]));
+      const clash = [...switches, ...signals].find((s) => tileCommands(this.tiles.get(s.tileId)!, s.state).some((c) => held.has(address(c)) && held.get(address(c)) !== wanted(c)));
+      if (clash) return refuse(`${this.label(clash.tileId)} hat dieselbe Adresse wie ein Feld der Fahrstraße „${other.route.name}“ und müsste anders stehen`);
     }
 
     // Work out the commands first: if that fails, nothing may stay locked.
@@ -137,6 +154,18 @@ export class Interlocking {
     // Only drive what is not already in place; the rest is already locked by the entry above.
     return { ok: true, commands };
   }
+
+  /** All commands that put the turnouts of an active route in place, whether they are needed right now or not. */
+  switchCommands(routeId: string): LayoutCommand[] {
+    const a = this.active.get(routeId);
+    return a ? a.switches.flatMap((s) => tileCommands(this.tiles.get(s.tileId)!, s.state)) : [];
+  }
+
+  /** Do not trust reported positions of this route before `until`: a command for one of its turnouts may still take effect. */
+  distrustUntil(routeId: string, until: number) { const a = this.active.get(routeId); if (a) a.notBefore = until; }
+
+  /** Detectors were not trustworthy for a while (track power off): start the hold times again. */
+  restartHold() { for (const a of this.active.values()) { a.clearSince = undefined; a.targetSince = undefined; } }
 
   /**
    * Re-evaluate every active route against the live state. Call it on every state update and at least once per
@@ -153,7 +182,7 @@ export class Interlocking {
       if (a.status === "setting") {
         if (entered) { out.push(...this.fail(a, "Block wurde vor der Zugfahrt besetzt", now)); continue; }
         if (occupied.some((o) => o === undefined)) { out.push(...this.fail(a, "Melder ausgefallen", now)); continue; }
-        if (a.switches.every((s) => this.inPlace(s, live))) {
+        if (now >= (a.notBefore ?? -Infinity) && a.switches.every((s) => this.inPlace(s, live))) {
           // Positions confirmed: clear the signal last.
           for (const s of a.signals) out.push(...this.drive({ ...s, state: s.state }, live));
           a.signalCleared = true;
@@ -169,10 +198,16 @@ export class Interlocking {
       if (moved) { out.push(...this.fail(a, `${this.label(moved.tileId)} wurde verstellt`, now)); continue; }
 
       a.blocks.forEach((bid, i) => { if (occupied[i] === true) a.seen.add(bid); });
+      if (a.route.to) {
+        if (occupied[a.blocks.indexOf(a.route.to)] !== true) a.targetSince = undefined;
+        else if (now - (a.targetSince ??= now) >= this.hold) a.targetReached = true;
+      }
+      const clear = this.clear(a, occupied);
+      if (!clear) a.clearSince = undefined; else a.clearSince ??= now;
       if (a.status === "set" && entered) {
         out.push(...this.haltSignals(a));
         this.to(a, "running", now);
-      } else if (a.status === "running" && this.arrived(a, occupied)) {
+      } else if (a.status === "running" && this.reachedTarget(a) && clear && now - a.clearSince! >= this.hold) {
         this.active.delete(a.routeId);
         this.ended.push({ routeId: a.routeId, reason: "completed" });
       } else if (a.status === "set" && occupied.some((o) => o === undefined)) {
@@ -219,17 +254,16 @@ export class Interlocking {
   }
 
   /**
-   * Arrived and clear: the target block was reached and every other block is free again (the train may stay in the
-   * target block, but its detector must report). Without a target block: every block was seen and all are free.
+   * Every block except the target is free again (the train may stay in the target block, but its detector must report).
+   * Without a target block: all blocks are free.
    */
-  private arrived(a: Active, occupied: (boolean | undefined)[]): boolean {
-    if (!this.reachedTarget(a)) return false;
+  private clear(a: Active, occupied: (boolean | undefined)[]): boolean {
     return a.blocks.every((bid, i) => (bid === a.route.to ? occupied[i] !== undefined : occupied[i] === false));
   }
 
-  /** The train has arrived: the target block was occupied (without a target block: every block of the route was). */
+  /** The train has arrived: the target block was occupied for the hold time (without a target block: every block of the route was). */
   private reachedTarget(a: Active): boolean {
-    return a.route.to ? a.seen.has(a.route.to) : a.blocks.every((b) => a.seen.has(b));
+    return a.route.to ? !!a.targetReached : a.blocks.every((b) => a.seen.has(b));
   }
 
   /** Splits a route into turnout steps (incl. flank protection, driven first) and signal steps (cleared last). */
@@ -238,6 +272,10 @@ export class Interlocking {
     const signals = all.filter((s) => this.tiles.get(s.tileId)?.kind === "signal");
     if (route.signal && !signals.some((s) => s.tileId === route.signal)) signals.push({ tileId: route.signal, state: CLEAR });
     return { switches: all.filter((s) => this.tiles.get(s.tileId)?.kind !== "signal"), signals };
+  }
+
+  private positions(a: Active): LayoutCommand[] {
+    return [...a.switches, ...a.signals].flatMap((s) => tileCommands(this.tiles.get(s.tileId)!, s.state));
   }
 
   /** Position reported back; tiles that are not linked to any address count as in place. */
@@ -273,5 +311,9 @@ export class Interlocking {
     return t?.label ? `„${t.label}“` : `Feld ${tileId}`;
   }
 }
+
+/** the hardware a command goes to, and what it wants there */
+const address = (c: LayoutCommand) => `${c.type}:${c.address}`;
+const wanted = (c: LayoutCommand) => (c.type === "turnout" ? c.output : c.value);
 
 function refuse(reason: string): Outcome { return { ok: false, reason, commands: [] }; }

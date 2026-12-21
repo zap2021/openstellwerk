@@ -19,7 +19,10 @@ export interface RampDeps {
   changed?(): void;
 }
 
-interface Ramp { pos: number; sent: number; prevSent: number; target: number; forward: boolean; inertia: Inertia; timer: ReturnType<typeof setInterval> }
+/** So lange kann eine Meldung noch das Echo eines eigenen Befehls sein. */
+const ECHO_MS = 3000;
+
+interface Ramp { pos: number; sent: number; recent: { speed: number; at: number }[]; target: number; forward: boolean; inertia: Inertia; timer: ReturnType<typeof setInterval> }
 
 export class RampController {
   private ramps = new Map<number, Ramp>();
@@ -55,21 +58,21 @@ export class RampController {
     }
     const from = Math.trunc(start);
     if (curForward !== undefined && curForward !== forward) this.deps.send(addr, from, forward); // Richtung im Stand gleich setzen
-    const ramp: Ramp = { pos: start, sent: from, prevSent: from, target, forward, inertia, timer: setInterval(() => this.tick(addr), this.tickMs) };
+    const ramp: Ramp = { pos: start, sent: from, recent: [{ speed: from, at: Date.now() }], target, forward, inertia, timer: setInterval(() => this.tick(addr), this.tickMs) };
     ramp.timer.unref?.();
     this.ramps.set(addr, ramp);
     this.deps.changed?.();
   }
 
   /**
-   * Gemeldeter Zustand der Lok (Zentrale). Weicht er von der Rampe ab (andere Richtung, oder eine Stufe, die weder die zuletzt noch die
-   * davor gesendete ist), hat ein Handregler oder eine andere App eingegriffen: Rampe aufheben, damit sie den Eingriff nicht überfährt.
+   * Gemeldeter Zustand der Lok (Zentrale). Weicht er von der Rampe ab (andere Richtung, oder eine Stufe, die wir in den letzten
+   * Sekunden nicht gesendet haben; bei langsamer Verbindung kommen Meldungen mehrere Schritte zu spät), hat ein Handregler oder eine andere App eingegriffen: Rampe aufheben, damit sie den Eingriff nicht überfährt.
    */
   observe(addr: number, speed: number, forward: boolean): void {
     const r = this.ramps.get(addr);
     if (!r) return;
     // Ein gemeldeter Halt gilt immer, sobald wir schon eine Stufe über 0 gesendet haben: er darf nicht als altes Echo der Stufe 0 gelten.
-    if (forward !== r.forward || (speed === 0 && r.sent > 0) || (speed !== r.sent && speed !== r.prevSent)) this.cancel(addr);
+    if (forward !== r.forward || (speed === 0 && r.sent > 0) || (speed !== r.sent && !r.recent.some((x) => x.speed === speed && Date.now() - x.at < ECHO_MS))) this.cancel(addr);
   }
 
   /** Rampe aufheben und sofort senden. */
@@ -114,7 +117,7 @@ export class RampController {
     const done = r.pos === r.target;
     const out = done ? r.target : Math.trunc(r.pos);
     try {
-      if (out !== r.sent) { this.deps.send(addr, out, r.forward); r.prevSent = r.sent; r.sent = out; }
+      if (out !== r.sent) { this.deps.send(addr, out, r.forward); r.sent = out; r.recent = [...r.recent.filter((x) => Date.now() - x.at < ECHO_MS), { speed: out, at: Date.now() }]; }
     } catch {
       // Senden fehlgeschlagen (z. B. getrennt): Rampe beenden, kein Fehler nach außen
       this.end(addr);

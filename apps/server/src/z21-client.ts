@@ -1,4 +1,6 @@
 import dgram from "node:dgram";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { EventEmitter } from "node:events";
 import { Broadcast, cmd, decodeFrames, parseFrame, Z21_PORT, type Message } from "@openstellwerk/protocol";
 
@@ -10,10 +12,12 @@ export interface WireEvent {
 }
 
 /** UDP session to one Z21. The Z21 drops clients after ~60 s of silence, so we ping every 20 s. */
-export class Z21Client extends EventEmitter<{ message: [Message]; wire: [WireEvent]; close: [] }> {
+export class Z21Client extends EventEmitter<{ message: [Message]; wire: [WireEvent]; close: []; resync: [] }> {
   private socket?: dgram.Socket;
   private keepalive?: NodeJS.Timeout;
   host?: string;
+  /** IPv4 address of `host` (the same unless a name was given) */
+  private address?: string;
   port = Z21_PORT;
   /** currently active broadcast subscription */
   flags = 0;
@@ -29,17 +33,29 @@ export class Z21Client extends EventEmitter<{ message: [Message]; wire: [WireEve
   get connected() {
     return !!this.socket && !!this.host;
   }
+  /** Identity of the current link; changes with every connect. */
+  get session(): unknown { return this.socket; }
 
   async connect(host: string, port = Z21_PORT, flags = Broadcast.Basic | Broadcast.SystemState | Broadcast.AllLocos) {
     this.disconnect();
+    // Answers are matched by sender address, so a name must be resolved first.
+    let address = host;
+    if (!isIP(host)) {
+      try { ({ address } = await lookup(host, { family: 4 })); } catch { throw Object.assign(new Error(`„${host}“ ist im Netz nicht zu finden`), { statusCode: 504 }); }
+      this.disconnect();
+    }
     this.host = host;
+    this.address = address;
     this.port = port;
     const s = (this.socket = dgram.createSocket("udp4"));
     s.on("message", (buf, rinfo) => {
-      if (this.socket !== s || rinfo.address !== this.host) return; // a socket being closed may still deliver
+      if (this.socket !== s || rinfo.address !== this.address) return; // a socket being closed may still deliver
       this.lastRx = Date.now();
       for (const f of decodeFrames(buf)) {
-        const message = parseFrame(f);
+        let message: Message;
+        try { message = parseFrame(f); } catch (e) { console.error("Unlesbares Telegramm:", buf.toString("hex"), (e as Error).message); continue; }
+        // A restarted station answers our pings but has forgotten what we subscribed to: detectors would stay silent.
+        if (message.type === "broadcastFlags" && message.flags >>> 0 !== this.flags >>> 0) { this.setFlags(this.flags); this.emit("resync"); }
         this.emit("wire", { dir: "rx", hex: buf.toString("hex"), message, ts: Date.now() });
         this.emit("message", message);
       }
@@ -60,7 +76,7 @@ export class Z21Client extends EventEmitter<{ message: [Message]; wire: [WireEve
     this.lastRx = Date.now();
     this.keepalive = setInterval(() => {
       if (Date.now() - this.lastRx > this.silenceLimitMs) { this.disconnect(); return; }
-      try { this.send(cmd.getSystemState()); } catch { /* socket gone, disconnect() handles it */ }
+      try { this.send(cmd.getSystemState()); this.send(cmd.getBroadcastFlags()); } catch { /* socket gone, disconnect() handles it */ }
     }, this.keepaliveMs);
   }
 
@@ -79,7 +95,7 @@ export class Z21Client extends EventEmitter<{ message: [Message]; wire: [WireEve
     const late = setTimeout(close, 500);
     const bye = cmd.logoff();
     this.emit("wire", { dir: "tx", hex: bye.toString("hex"), ts: Date.now() });
-    try { s.send(bye, this.port, this.host, close); } catch { close(); }
+    try { s.send(bye, this.port, this.address, close); } catch { close(); }
     this.socket = undefined;
     this.host = undefined;
     this.emit("close");
@@ -88,7 +104,7 @@ export class Z21Client extends EventEmitter<{ message: [Message]; wire: [WireEve
   send(buf: Buffer) {
     if (!this.socket || !this.host) throw new Error("Keine Verbindung zur Zentrale");
     this.emit("wire", { dir: "tx", hex: buf.toString("hex"), ts: Date.now() });
-    this.socket.send(buf, this.port, this.host);
+    this.socket.send(buf, this.port, this.address);
   }
 
   request<T extends Message>(buf: Buffer, match: (m: Message) => m is T, timeoutMs?: number): Promise<T>;

@@ -1,3 +1,4 @@
+import { saveOver, useUnsaved } from "./unsaved";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   activePaths, blockOccupied, CENTER, EMPTY_LAYOUT, hasTrack, isSafeRoute, isSwitchable, needsSecondAddress, routeIsSet, signalAspects, stateCount, stateName,
@@ -337,7 +338,9 @@ function Editor({ saved, state, run, close, fresh }: { saved: Layout; state: Sta
     return () => { active.abort(); commandSession.current = undefined; };
   }, [connection, fresh]);
   const [draft, setDraft] = useState<Layout>(() => structuredClone(saved));
+  const [base, setBase] = useState<Layout>(saved);
   const [dirty, setDirty] = useState(false);
+  useUnsaved(dirty);
   const [tool, setTool] = useState<Tool>("select");
   const [selected, setSelected] = useState<string>();
   const [routeId, setRouteId] = useState<string>();
@@ -407,7 +410,7 @@ function Editor({ saved, state, run, close, fresh }: { saved: Layout; state: Sta
     return () => window.removeEventListener("keydown", key);
   });
 
-  const save = () => run(api<Layout>("PUT", "/api/layout", draft).then((l) => { setDraft(structuredClone(l)); setDirty(false); }));
+  const save = () => run(saveOver<Layout>("/api/layout", base, draft, "Das Gleisbild").then((l) => { if (l) { setDraft(structuredClone(l)); setBase(l); setDirty(false); } }));
   const resize = (cols: number, rows: number) => change((l) => {
     l.cols = Math.max(4, Math.min(80, cols || 4));
     l.rows = Math.max(4, Math.min(50, rows || 4));
@@ -438,7 +441,7 @@ function Editor({ saved, state, run, close, fresh }: { saved: Layout; state: Sta
       <div className="row">
         <h2 className="grow">Gleisbild bearbeiten{dirty ? " *" : ""}</h2>
         <button className="active" disabled={!dirty} onClick={save}>Speichern</button>
-        <button onClick={async () => (!dirty || await sure("Ungespeicherte Änderungen verwerfen?")) && close()}>{dirty ? "Verwerfen" : "Fertig"}</button>
+        <button onClick={close}>{dirty ? "Verwerfen" : "Fertig"}</button>
       </div>
 
       <div className="row palette">

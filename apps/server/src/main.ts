@@ -152,7 +152,7 @@ app.post<{ Params: { addr: string }; Body: { forward: boolean } }>("/api/loco/:a
   return { ok: true };
 });
 app.post<{ Params: { addr: string; fn: string }; Body: { action: "on" | "off" | "toggle" } }>("/api/loco/:addr/function/:fn", async (req) => {
-  station.setFunction(int(req.params.addr, 1, 9999, "address"), int(req.params.fn, 0, 28, "function"), req.body.action ?? "toggle");
+  station.setFunction(int(req.params.addr, 1, 9999, "address"), int(req.params.fn, 0, 31, "function"), req.body.action ?? "toggle");
   return { ok: true };
 });
 
@@ -283,6 +283,7 @@ const journeys: JourneyRunner = new JourneyRunner({
   routeStatus,
   setCarried: (id, blockId) => trains.setCarried(id, blockId),
   busy: (id) => runner.trainHasActiveDeparture(id),
+  underway: (id) => runner.trainIsUnderway(id),
   drive: (j, routeId, train) => driver.assign(driveOrder(train, routeId, j.drive === "forward")),
   stopDriving: (id, text) => driver.cancel(id, text),
   changed: later,
@@ -293,13 +294,14 @@ const seenInstances = new Map<string, string>();
 station.on("state", (st) => {
   const list = st.timetable?.instances ?? [];
   for (const i of list) {
-    const before = seenInstances.get(i.id);
-    seenInstances.set(i.id, i.status);
+    const key = `${i.day}:${i.id}`; // the id alone repeats every model day
+    const before = seenInstances.get(key);
+    seenInstances.set(key, i.status);
     if (before === undefined || before === i.status || (i.status !== "done" && i.status !== "failed" && i.status !== "cancelled")) continue;
     const trip = runner.get().trips.find((t) => t.id === i.tripId);
     history.add("fahrplan", `${trip ? trainName(trip.trainId) : i.tripId}${trip ? ` auf „${routeName(trip.routeId)}“` : ""}: ${i.status === "done" ? "Fahrt beendet" : i.status === "cancelled" ? "entfallen" : `Störung${i.reason ? ` – ${i.reason}` : ""}`}`, i.status === "done");
   }
-  for (const id of seenInstances.keys()) if (!list.some((i) => i.id === id)) seenInstances.delete(id);
+  for (const id of seenInstances.keys()) if (!list.some((i) => `${i.day}:${i.id}` === id)) seenInstances.delete(id);
 });
 box.onEnded((e) => journeys.onEnded(e));
 station.on("state", (st) => { driver.onState(st); calibrationRunner.onState(st); });
@@ -374,13 +376,14 @@ const updates = new UpdateService({
   blocked: () => (box.routeStates().length ? "Es sind noch Fahrstraßen angefordert; zuerst auflösen"
     : journeys.list().some((j) => j.status === "waiting" || j.status === "set") ? "Es läuft eine Zielfahrt"
     : runner.hasRunningDeparture() ? "Es läuft gerade eine Fahrt im Fahrplan"
-    : calibrationRunner.view()?.running ? "Es läuft eine Messreihe" : undefined),
+    : calibrationRunner.view()?.running ? "Es läuft eine Messreihe"
+    : station.client.connected && station.powered && station.snapshot().locos.some((l) => l.speed > 0) ? "Es fährt noch eine Lok; zuerst anhalten" : undefined),
   log: (text, ok) => history.add("update", text, ok),
   restart: () => { setTimeout(() => { void shutdown(75); }, 1500); }, // not 0: systemd (Restart=on-failure) starts the new version
 });
 registerUpdateRoutes(app, updates);
 registerSystemRoutes(app, new SystemInfoService(undefined, dataDir));
-station.addExtra(() => ({ update: updates.summary() }));
+station.addExtra(() => ({ update: updates.summary(), ...(JsonFile.failingFiles.size ? { unsavedFiles: [...JsonFile.failingFiles] } : {}) }));
 if (setting("UPDATE_CHECK") !== "0") updates.startChecking();
 
 /* ---------- network settings (read-only) ---------- */

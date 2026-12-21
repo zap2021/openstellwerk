@@ -272,6 +272,7 @@ export function TimetableOperate({ state, run, toAdmin }: { state: StationState;
           {clock.factor > 1 && <small>×{clock.factor}</small>}
           {!clock.running && <span className="pill">angehalten</span>}
         </div>
+        {toAdmin && <>
         <div className="row tight">
           <button type="button" className={`labeled-icon ${clock.running ? "danger" : "active"}`} onClick={() => void clockPost({ action: clock.running ? "stop" : "start" })}>
             <UiIcon name={clock.running ? "pause" : "play"} />{clock.running ? "Anhalten" : "Starten"}
@@ -285,6 +286,7 @@ export function TimetableOperate({ state, run, toAdmin }: { state: StationState;
           <label>Uhrzeit (HH:MM) <input value={time} placeholder="08:00" onChange={(e) => setTime(e.target.value)} /></label>
           <button disabled={!timeOk} onClick={() => void clockPost({ action: "set", time })}>Uhr stellen</button>
         </div>
+        </>}
         {error && <p className="hint warn">{error}</p>}
         <h2>Nächste Abfahrten</h2>
         {rows.length === 0 && (
@@ -322,7 +324,7 @@ export function TimetableOperate({ state, run, toAdmin }: { state: StationState;
             <li key={t.id} className="departure">
               <span className="meta"><strong>{t.name}{t.number ? ` (${t.number})` : ""}</strong></span>
               {t.location?.uncertain && <span className="pill warn">unsicher</span>}
-              <select value={t.location?.blockId ?? ""} onChange={(e) => void change(api("PUT", `/api/trains/${encodeURIComponent(t.id)}/location`, { blockId: e.target.value || null }))}>
+              <select disabled={!toAdmin} aria-label={`Standort von ${t.name}`} value={t.location?.blockId ?? ""} onChange={(e) => void change(api("PUT", `/api/trains/${encodeURIComponent(t.id)}/location`, { blockId: e.target.value || null }))}>
                 <option value="">kein Standort</option>
                 {blocks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 {t.location && !blocks.some((b) => b.id === t.location!.blockId) && <option value={t.location.blockId}>(fehlt)</option>}
