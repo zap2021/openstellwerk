@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { api } from "./api";
 import { sure } from "./confirm";
 
@@ -6,7 +6,8 @@ import { sure } from "./confirm";
  * Ungespeicherte Änderungen (Gleisbild, Regeln, Automatismen): Wer die Seite wechselt, wird gefragt; wer speichert, was inzwischen
  * jemand anderes geändert hat, ebenfalls.
  */
-const open = new Set<symbol>();
+/** Wert: was beim bestätigten Verwerfen noch zu tun ist. */
+const open = new Map<symbol, () => void>();
 
 export const hasUnsaved = () => open.size > 0;
 
@@ -14,16 +15,19 @@ export const hasUnsaved = () => open.size > 0;
 export async function mayLeave(): Promise<boolean> {
   if (!open.size) return true;
   if (!await sure("Es gibt ungespeicherte Änderungen. Seite verlassen und Änderungen verwerfen?")) return false;
+  for (const discard of open.values()) discard();
   open.clear();
   return true;
 }
 
-/** Meldet ungespeicherte Änderungen an, solange `dirty` gilt und die Ansicht offen ist. */
-export function useUnsaved(dirty: boolean) {
+/** Meldet ungespeicherte Änderungen an, solange `dirty` gilt und die Ansicht offen ist. `discard` läuft, wenn der Bediener sie verwirft. */
+export function useUnsaved(dirty: boolean, discard?: () => void) {
+  const latest = useRef(discard);
+  latest.current = discard;
   useEffect(() => {
     if (!dirty) return;
     const key = Symbol();
-    open.add(key);
+    open.set(key, () => latest.current?.());
     const ask = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
     window.addEventListener("beforeunload", ask);
     return () => { open.delete(key); window.removeEventListener("beforeunload", ask); };

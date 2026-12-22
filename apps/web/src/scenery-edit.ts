@@ -290,6 +290,11 @@ export function parseLeds(text: string): [number, number][] {
   });
 }
 
+/** Warum sich ein LED-Feld nicht lesen lässt. */
+export function ledProblem(text: string): string | undefined {
+  try { parseLeds(text); return undefined; } catch (e) { return (e as Error).message; }
+}
+
 /** Erste LED, die schon zu einem anderen Raum gehört. */
 export function ledClash(s: Scenery, light: Light): { led: number; light: Light } | undefined {
   const own = light.output;
@@ -309,6 +314,24 @@ export const nextLed = (s: Scenery, deviceId: string) => Math.max(-1, ...s.light
 export function lightPlace(s: Scenery, l: Light): string {
   const o = s.objects.find((x) => x.id === l.objectId);
   return `„${l.name}“${o ? ` (${placeName(o)})` : ""}`;
+}
+
+export interface Problem { message: string; objectId?: string; lightId?: string }
+
+/** Was das Speichern verhindert, mit Haus, Raum und Gerät beim Namen; der Server kennt für seine Meldung nur Ids. `badLeds`: unlesbare Eingaben je Raum. */
+export function firstProblem(s: Scenery, devices: { id: string; name: string }[], badLeds: Record<string, string>): Problem | undefined {
+  const level = s.levels.find((l) => !l.name.trim());
+  if (level) return { message: `Die Ebene auf ${level.z} cm hat noch keinen Namen.` };
+  for (const l of s.lights) {
+    const at = { objectId: l.objectId, lightId: l.id }, object = s.objects.find((o) => o.id === l.objectId);
+    if (!l.name.trim()) return { message: `Ein Raum in „${object ? placeName(object) : "?"}“ hat noch keinen Namen.`, ...at };
+    if (l.output?.type !== "wled") continue;
+    const unread = badLeds[l.id] === undefined ? undefined : ledProblem(badLeds[l.id]!);
+    if (unread) return { message: `LEDs von ${lightPlace(s, l)}: ${unread}`, ...at };
+    const clash = ledClash(s, l), { deviceId } = l.output, device = devices.find((d) => d.id === deviceId);
+    if (clash) return { message: `LED ${clash.led} an ${device ? `„${device.name}“` : "einem unbekannten Gerät"} gehört zu ${lightPlace(s, l)} und zu ${lightPlace(s, clash.light)}.`, ...at };
+  }
+  return undefined;
 }
 
 /* ---- Rückgängig ---- */

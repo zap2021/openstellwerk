@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { EMPTY_SCENERY, LIMITS, roomSlots, validateScenery, type Light, type Point, type Scenery, type SceneryObject, type Terrain } from "@openstellwerk/scenery";
 import {
-  addLevel, addObject, addPost, addTerrain, addTrack, boardProblem, copyObject, dropPost, formatLeds, History, landing, ledClash, moveObject, nextLed, parseLeds, patchLevel,
+  addLevel, addObject, addPost, addTerrain, addTrack, boardProblem, copyObject, dropPost, firstProblem, formatLeds, History, landing, ledClash, moveObject, nextLed, parseLeds, patchLevel,
   patchObject, patchTerrain, pushOver, removeLevel, removeObject, removePath, rotateObject, setBoard, setRooms, surfaceAt, terrainAt, trackAt,
 } from "./scenery-edit";
 
@@ -247,6 +247,31 @@ describe("LED-Bereiche", () => {
     expect(ledClash(s, s.lights[1]!)).toEqual({ led: 3, light: s.lights[0] });
     expect(ledClash(s, s.lights[2]!)).toBeUndefined();
     expect([nextLed(s, "d"), nextLed(s, "neu")]).toEqual([6, 0]);
+  });
+});
+
+describe("firstProblem", () => {
+  const wled = (leds: [number, number][]) => ({ output: { type: "wled" as const, deviceId: "k3x9ab2c", leds } });
+  const devices = [{ id: "k3x9ab2c", name: "Stadt" }];
+  const two = (a: Partial<Light>, b: Partial<Light>) => plan({ objects: [house(), house({ id: "i", name: "Bäckerei" })], lights: [{ ...room("a"), name: "Raum 1", ...a }, { ...room("b"), objectId: "i", name: "Raum 1", ...b }] });
+  it("findet nichts an einem fertigen Plan", () => {
+    expect(firstProblem(two(wled([[0, 1]]), wled([[2, 2]])), devices, {})).toBeUndefined();
+    expect(firstProblem(plan({ objects: [house({ name: undefined })] }), devices, {})).toBeUndefined(); // Häuser dürfen namenlos sein
+  });
+  it("nennt bei doppelter LED beide Häuser und das Gerät mit Namen und zeigt auf den Raum", () => {
+    expect(firstProblem(two(wled([[0, 1]]), wled([[1, 1]])), devices, {})).toEqual({ message: "LED 1 an „Stadt“ gehört zu „Raum 1“ (Rathaus) und zu „Raum 1“ (Bäckerei).", objectId: "h", lightId: "a" });
+    expect(firstProblem(two(wled([[0, 1]]), wled([[1, 1]])), [], {})?.message).toContain("LED 1 an einem unbekannten Gerät");
+  });
+  it("nennt das Haus eines Raums ohne Namen", () => {
+    expect(firstProblem(two({}, { name: "  " }), devices, {})).toEqual({ message: "Ein Raum in „Bäckerei“ hat noch keinen Namen.", objectId: "i", lightId: "b" });
+  });
+  it("meldet ein unlesbares LED-Feld, aber nur solange der Raum noch an LEDs hängt", () => {
+    const s = two({}, wled([[1, 1]]));
+    expect(firstProblem(s, devices, { b: "3-1" })).toEqual({ message: "LEDs von „Raum 1“ (Bäckerei): „3-1“ läuft rückwärts.", objectId: "i", lightId: "b" });
+    expect(firstProblem(s, devices, { a: "3-1", weg: "x" })).toBeUndefined();
+  });
+  it("nennt eine Ebene ohne Namen mit ihrer Höhe", () => {
+    expect(firstProblem(plan({ levels: [...EMPTY_SCENERY.levels, { id: "u", name: "", z: -26 }] }), devices, {})).toEqual({ message: "Die Ebene auf -26 cm hat noch keinen Namen." });
   });
 });
 

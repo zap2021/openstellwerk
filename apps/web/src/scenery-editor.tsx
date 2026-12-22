@@ -1,23 +1,20 @@
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
-import { LIGHT_KINDS, LIMITS, roomSlots, validateScenery, type Light, type ObjectKind, type Point, type Scenery, type SceneryObject } from "@openstellwerk/scenery";
+import { useEffect, useReducer, useRef, useState } from "react";
+import { validateScenery, type ObjectKind, type Point, type Scenery } from "@openstellwerk/scenery";
 import { api, type StationState } from "./api";
 import { sure } from "./confirm";
-import { kindName, placeName, useNewest } from "./light-data";
-import { ROOFS } from "./light3d/build";
-import { COLORS, WARM } from "./light3d/looks";
-import { PlanScene, TAP_PX } from "./light3d/view";
+import { placeName, useNewest } from "./light-data";
+import type { PlanScene } from "./light3d/view";
+import { keptDraft, onNewer, packDraft, refusal, restoreDraft, type Drawing as Sketched } from "./scenery-draft";
 import {
-  addLevel, addObject, addPost, addTerrain, addTrack, copyObject, dropPost, formatLeds, History, landing, ledClash, levelEmpty, lightPlace, moveObject, newId, nextLed, parseLeds, patchLevel,
-  patchObject, patchTerrain, patchTrack, pushOver, removeLevel, removeObject, removePath, rotateObject, setBoard, setRooms, terrainAt, trackAt, type GroundAt,
+  addObject, addPost, addTerrain, addTrack, copyObject, firstProblem, History, landing, moveObject, patchObject, pushOver, removeObject, removePath, rotateObject, terrainAt, trackAt, type GroundAt,
 } from "./scenery-edit";
-import { UiIcon } from "./ui-icon";
+import { BoardPanel, ObjectPanel, TerrainPanel, TrackPanel, useDevices, type Change } from "./scenery-panels";
+import { groundUnder, Stage } from "./scenery-stage";
 import { useUnsaved } from "./unsaved";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
-type Drawing = "terrain" | "track";
+type Drawing = Sketched["tool"];
 type Tool = "select" | "post" | ObjectKind | Drawing;
-type Change = (f: (s: Scenery) => Scenery, key?: string) => void;
-interface Device { id: string; name: string; kind: string; host: string }
 
 const ICONS: Record<Exclude<Tool, "post">, string> = {
   select: "m6 3 12 9-6 1-3 6Z", house: "M4 11 12 4l8 7M6 10v10h12V10M10 20v-5h4v5", church: "M7 3v4M5 5h4M4 20V11l3-4 3 4v9M10 13l5-3 5 3v7H4", hall: "M3 11l9-5 9 5v9H3ZM8 20v-5h8v5",
@@ -27,45 +24,63 @@ const ICONS: Record<Exclude<Tool, "post">, string> = {
 const PALETTE: [Exclude<Tool, "post">, string][] = [
   ["select", "Auswählen"], ["house", "Haus"], ["church", "Kirche"], ["hall", "Halle"], ["lampGroup", "Laternen"], ["tree", "Bäume"], ["platform", "Bahnsteig"], ["street", "Straße"], ["terrain", "Gelände"], ["track", "Gleis"],
 ];
-const ROOF_NAMES: Record<string, string> = { ziegel: "Ziegelrot", schiefer: "Schiefergrau" };
-const DOUBLE_TAP_MS = 350, REACH_PX = 14;
-const floorName = (f: number) => (f === 0 ? "Erdgeschoss" : `${f}. Stock`);
+const DOUBLE_TAP_MS = 350, KEEP_MS = 400, REACH_PX = 14;
 const isDrawing = (t: Tool): t is Drawing => t === "terrain" || t === "track";
-const sameContent = (a: Scenery, b: Scenery) => JSON.stringify({ ...a, rev: 0 }) === JSON.stringify({ ...b, rev: 0 });
 
 /** Plan bearbeiten: lädt den gespeicherten Plan, danach arbeitet der Editor mit seinem Entwurf. */
-export default function SceneryEditorPage({ state, run, fresh, toLight }: { state: StationState; run: Run; fresh: boolean; toLight: () => void }) {
+export default function SceneryEditorPage({ state, user, run, fresh, toLight }: { state: StationState; /** Kennung des Kontos, leer ohne Konten */ user: string; run: Run; fresh: boolean; toLight: () => void }) {
   const { value: latest, error } = useNewest<Scenery>("/api/scenery", state.sceneryRev);
   return (
     <section className="scenery-page">
       <p className="hint scenery-narrow">Zum Bearbeiten bitte Tablet quer oder Rechner benutzen.</p>
-      {latest ? <Editor latest={latest} run={run} fresh={fresh} toLight={toLight} />
+      {latest ? <Editor latest={latest} user={user} run={run} fresh={fresh} toLight={toLight} />
         : <p className={`hint${error ? " warn" : ""}`} role="status">{error ? `Der Plan konnte nicht geladen werden: ${error} Es wird weiter versucht.` : "Plan wird geladen …"}</p>}
     </section>
   );
 }
 
-function Editor({ latest, run, fresh, toLight }: { latest: Scenery; run: Run; fresh: boolean; toLight: () => void }) {
+function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: string; run: Run; fresh: boolean; toLight: () => void }) {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const history = useRef<History<Scenery>>();
-  history.current ??= new History(latest);
+  /** Entwurf, den eine beendete Anmeldung unterbrochen hat. */
+  const [restored] = useState(() => restoreDraft(keptDraft.read(), user, latest));
+  if (!history.current) {
+    history.current = new History(latest);
+    if (restored?.rev === latest.rev && restored.plan !== latest) history.current.push(restored.plan);
+    else if (restored) history.current = new History(restored.plan); // zum neueren Stand führt nur „Neuen Stand laden“
+  }
   const draft = history.current.value;
   /** Gespeicherter Stand, auf dem der Entwurf beruht. */
-  const [base, setBase] = useState({ rev: latest.rev, plan: latest });
+  const [base, setBase] = useState({ rev: restored?.rev ?? latest.rev, plan: latest });
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
-  const [notice, setNotice] = useState<string>();
+  const [notice, setNotice] = useState(restored && "Dein ungespeicherter Entwurf ist wieder da.");
   const dirty = draft !== base.plan;
-  useUnsaved(dirty);
 
-  const [tool, setTool] = useState<Tool>("select");
+  const [tool, setTool] = useState<Tool>(restored?.drawing?.tool ?? "select");
   const [selected, setSelected] = useState<string>();
-  const [drawn, setDrawn] = useState<Point[]>([]);
-  const [level, setLevel] = useState(() => mainLevel(latest));
-  const [mode, setMode] = useState<"3d" | "top">("3d");
+  const [drawn, setDrawn] = useState<Point[]>(restored?.drawing?.points ?? []);
+  const [level, setLevel] = useState(() => restored?.drawing?.levelId ?? mainLevel(latest));
+  const [mode, setMode] = useState<"3d" | "top">(restored?.drawing ? "top" : "3d");
   const [openRoom, setOpenRoom] = useState<string>();
+  const [badLeds, setBadLeds] = useState<Record<string, string>>({});
+  const devices = useDevices(selected);
   const levelId = draft.levels.some((l) => l.id === level) ? level : mainLevel(draft);
   const object = draft.objects.find((o) => o.id === selected), terrain = draft.terrain.find((t) => t.id === selected), track = draft.tracks.find((t) => t.id === selected);
+
+  /* ---- Entwurf aufheben ---- */
+  const drawing = drawn.length > 0;
+  const waiting = useRef<() => void>(), kept = useRef(!!restored);
+  const keepNow = () => { const write = waiting.current; waiting.current = undefined; write?.(); };
+  const forget = () => { waiting.current = undefined; if (kept.current) keptDraft.drop(); kept.current = false; };
+  useUnsaved(dirty || drawing, forget);
+  useEffect(() => {
+    if (!dirty && !drawing) { forget(); return; }
+    waiting.current = () => { kept.current = true; keptDraft.write(packDraft(user, base.rev, draft, isDrawing(tool) && drawing ? { tool, levelId, points: drawn } : undefined)); };
+    const h = setTimeout(keepNow, KEEP_MS); // Tippen und Farbwähler ändern schnell hintereinander
+    return () => clearTimeout(h);
+  }, [draft, base, drawn, tool, levelId, user]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => keepNow, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- Ändern ---- */
   const lastKey = useRef<string>();
@@ -78,7 +93,7 @@ function Editor({ latest, run, fresh, toLight }: { latest: Scenery; run: Run; fr
     } catch (e) { lastKey.current = undefined; setNotice((e as Error).message); }
     redraw();
   };
-  const step = (what: "undo" | "redo") => { history.current![what](); lastKey.current = undefined; setNotice(undefined); redraw(); };
+  const step = (what: "undo" | "redo") => { history.current![what](); lastKey.current = undefined; setNotice(undefined); setBadLeds({}); redraw(); };
   const pick = (id?: string) => { setSelected(id); setOpenRoom(undefined); lastKey.current = undefined; };
   /** Anlegen: Das Neue ist danach gewählt. */
   const create = (f: (s: Scenery) => { scenery: Scenery; id: string }) => {
@@ -87,30 +102,40 @@ function Editor({ latest, run, fresh, toLight }: { latest: Scenery; run: Run; fr
     if (id) pick(id);
     return id;
   };
-  const adopt = (s: Scenery) => { history.current = new History(s); lastKey.current = undefined; setBase({ rev: s.rev, plan: s }); setConflict(false); setNotice(undefined); setDrawn([]); redraw(); };
+  const adopt = (s: Scenery) => { history.current = new History(s); lastKey.current = undefined; setBase({ rev: s.rev, plan: s }); setConflict(false); setNotice(undefined); setDrawn([]); setBadLeds({}); redraw(); };
 
   /* ---- Speichern ---- */
-  const save = () => run((async () => {
-    const sent = history.current!.value;
-    setSaving(true);
-    lastKey.current = undefined;
-    try {
-      const saved = await api<Scenery>("PUT", "/api/scenery", validateScenery({ ...sent, rev: base.rev }));
-      setBase({ rev: saved.rev, plan: sent });
-      setConflict(false);
-    } catch (e) {
-      // 409 heißt auch „Adresse belegt“: Nur ein neuerer Stand ist ein Konflikt
-      if ((e as { status?: number }).status !== 409 || (await api<Scenery>("GET", "/api/scenery")).rev === base.rev) throw e;
-      setConflict(true);
-    } finally { setSaving(false); }
-  })());
+  const save = () => {
+    const sent = history.current!.value, problem = firstProblem(sent, devices.list ?? [], badLeds);
+    if (problem) {
+      const at = sent.objects.find((o) => o.id === problem.objectId);
+      pick(problem.objectId);
+      setOpenRoom(problem.lightId);
+      if (!isDrawing(tool)) { setTool("select"); if (at) setLevel(at.levelId); } // die Zeichnung gehört zu ihrer Ebene
+      setNotice(`Nicht gespeichert: ${problem.message}`);
+      return;
+    }
+    void run((async () => {
+      setSaving(true);
+      setNotice(undefined);
+      lastKey.current = undefined;
+      try {
+        const saved = await api<Scenery>("PUT", "/api/scenery", validateScenery({ ...sent, rev: base.rev }));
+        setBase({ rev: saved.rev, plan: sent });
+        setConflict(false);
+      } catch (e) {
+        const { status } = e as { status?: number };
+        if (refusal(status, status === 409 ? (await api<Scenery>("GET", "/api/scenery")).rev : undefined, base.rev) === "error") throw e;
+        setConflict(true);
+      } finally { setSaving(false); }
+    })());
+  };
   useEffect(() => {
-    if (saving || latest.rev <= base.rev) return;
-    if (!dirty) { adopt(latest); return; }
-    // Ging nur die Antwort auf das eigene Speichern verloren, ist der neue Stand der eigene Entwurf
-    try { if (sameContent(latest, validateScenery(draft))) { setBase({ rev: latest.rev, plan: draft }); return; } } catch { /* unfertiger Entwurf */ }
-    setConflict(true);
-  }, [latest, saving]); // eslint-disable-line react-hooks/exhaustive-deps
+    const what = onNewer({ latest, baseRev: base.rev, draft, dirty, drawing, saving });
+    if (what === "adopt") adopt(latest);
+    else if (what === "own") setBase({ rev: latest.rev, plan: draft });
+    else if (what === "conflict") setConflict(true);
+  }, [latest, saving, drawing]); // eslint-disable-line react-hooks/exhaustive-deps
   const empty = !draft.objects.length && !draft.terrain.length && !draft.tracks.length;
 
   /* ---- Zeichnen ---- */
@@ -265,25 +290,14 @@ function Editor({ latest, run, fresh, toLight }: { latest: Scenery; run: Run; fr
         </div>
         <div key={selected ?? "board"} className="scenery-side" onBlur={() => { lastKey.current = undefined; }}>
           {object ? (
-            <ObjectPanel key={object.id} s={draft} o={object} change={change} duplicate={duplicate} remove={remove} posting={tool === "post"} post={(on) => setTool(on ? "post" : "select")}
+            <ObjectPanel key={object.id} s={draft} o={object} change={change} devices={devices}
+              leds={{ bad: badLeds, set: (id, text) => setBadLeds(({ [id]: _, ...rest }) => (text === undefined ? rest : { ...rest, [id]: text })) }} 
+              duplicate={duplicate} remove={remove} posting={tool === "post"} post={(on) => setTool(on ? "post" : "select")}
               openRoom={openRoom} setOpenRoom={setOpenRoom} toLevel={(id) => { change((s) => patchObject(s, object.id, { levelId: id })); setLevel(id); }} />
           ) : terrain ? (
-            <div className="panel" key={terrain.id}>
-              <h2>Gelände</h2>
-              <div className="form pair">
-                <Num label="Höhe (cm)" value={terrain.height} min={0.5} max={300} step={0.5} set={(height) => change((s) => patchTerrain(s, terrain.id, { height }), "height")} />
-                <Num label="Beginnt bei (cm)" value={terrain.z} min={-300} max={300} step={0.5} set={(z) => change((s) => patchTerrain(s, terrain.id, { z }), "z")} />
-              </div>
-              <p className="hint">Häuser und Bäume darauf gehen mit.</p>
-              <button type="button" className="danger" onClick={remove}>Löschen</button>
-            </div>
+            <TerrainPanel key={terrain.id} t={terrain} change={change} remove={remove} />
           ) : track ? (
-            <div className="panel" key={track.id}>
-              <h2>Gleis</h2>
-              <div className="form"><label className="check"><input type="checkbox" checked={track.closed} disabled={track.points.length < 3} onChange={(e) => change((s) => patchTrack(s, track.id, { closed: e.target.checked }))} /> Zum Kreis geschlossen</label></div>
-              <p className="hint">Gleise sind im Plan nur Bild, geschaltet wird im Stellwerk.</p>
-              <button type="button" className="danger" onClick={remove}>Löschen</button>
-            </div>
+            <TrackPanel key={track.id} t={track} change={change} remove={remove} />
           ) : <BoardPanel s={draft} levelId={levelId} change={change} pick={pick} addedLevel={setLevel} />}
         </div>
       </div>
@@ -292,358 +306,3 @@ function Editor({ latest, run, fresh, toLight }: { latest: Scenery; run: Run; fr
 }
 
 const mainLevel = (s: Scenery) => s.levels.reduce((a, b) => (Math.abs(b.z) < Math.abs(a.z) ? b : a)).id;
-const groundUnder = (scene: PlanScene, e: { clientX: number; clientY: number }, levelId: string): GroundAt => (h) => scene.groundAt(e.clientX, e.clientY, levelId, h);
-
-/** Der Plan zum Anfassen. Beim Ziehen rückt nur das Objekt im Bild; in den Entwurf kommt es, wenn der Finger loslässt. */
-function Stage({ draft, levelId, mode, object, sketch, glow, aim, tap, moved, dragging, children }: {
-  draft: Scenery; levelId: string; mode: "3d" | "top"; object?: SceneryObject; sketch?: Parameters<PlanScene["setSketch"]>[0];
-  /** Raum, dessen Fenster leuchten. */
-  glow?: string;
-  /** Ein Werkzeug ist gewählt: Antippen setzt, Ziehen verschiebt kein Objekt. */
-  aim: boolean;
-  tap: (scene: PlanScene, hit: string | undefined, e: { clientX: number; clientY: number }) => void;
-  moved: (id: string, to: Point) => void;
-  dragging: { current: boolean }; children?: ReactNode;
-}) {
-  const host = useRef<HTMLDivElement>(null);
-  const [scene, setScene] = useState<PlanScene>();
-  const [gone, setGone] = useState<"none" | "lost">();
-  const [attempt, setAttempt] = useState(0);
-  const onLevel = (id: string) => draft.objects.some((o) => o.id === id && o.levelId === levelId);
-  const now = useRef({ draft, levelId, object, aim, tap, moved, onLevel });
-  now.current = { draft, levelId, object, aim, tap, moved, onLevel };
-
-  useEffect(() => {
-    let made: PlanScene;
-    try {
-      made = new PlanScene(host.current!, { pick: (id, e) => now.current.tap(made, id, e), lost: () => { setScene(undefined); setGone("lost"); }, pickable: (id) => now.current.onLevel(id) });
-    } catch { setGone("none"); return; }
-    setGone(undefined);
-    setScene(made);
-    return () => made.dispose();
-  }, [attempt]);
-
-  useEffect(() => { scene?.setScenery(draft); }, [scene, draft]);
-  useEffect(() => { scene?.setMode(mode); }, [scene, mode]);
-  useEffect(() => {
-    const top = draft.levels.find((l) => l.id === levelId)!.z;
-    for (const l of draft.levels) scene?.setLevelVisible(l.id, l.id === levelId || l.z < top);
-  }, [scene, draft.levels, levelId]);
-  useEffect(() => { scene?.select(object?.id); }, [scene, draft, object?.id]);
-  useEffect(() => { scene?.setSketch(sketch); });
-  useEffect(() => { scene?.setLights({ rev: 0, devices: [], lights: glow ? { [glow]: { on: true, bri: 100, status: "none" } } : {} }); }, [scene, glow]);
-
-  useEffect(() => {
-    if (!scene) return;
-    const el = host.current!;
-    let drag: { pointer: number; x: number; y: number; id: string; grip: Point; to?: Point } | undefined;
-    const under = (e: PointerEvent) => groundUnder(scene, e, now.current.levelId);
-    const end = (keep: boolean) => {
-      const d = drag;
-      if (!d) return;
-      drag = undefined;
-      dragging.current = false;
-      scene.setDragging(false);
-      if (keep && d.to) { now.current.moved(d.id, d.to); return; }
-      const o = now.current.draft.objects.find((x) => x.id === d.id);
-      if (o) scene.shiftObject(o.id, o.x, o.y, o.z);
-    };
-    // Vor OrbitControls entscheiden, wem der Finger gehört: dem gewählten Objekt oder der Ansicht
-    const down = (e: PointerEvent) => {
-      el.focus({ preventScroll: true }); // Felder übernehmen ihren Wert, Pfeiltasten gelten dem Plan
-      if (drag) { end(false); return; }
-      const { object: o, aim: placing, onLevel: here } = now.current;
-      if (!o || placing || !e.isPrimary || e.button !== 0 || scene.objectAt(e.clientX, e.clientY, here) !== o.id) return;
-      const g = under(e)(o.z);
-      if (!g) return;
-      drag = { pointer: e.pointerId, x: e.clientX, y: e.clientY, id: o.id, grip: [o.x - g[0], o.y - g[1]] };
-      dragging.current = true;
-      scene.setDragging(true);
-      el.setPointerCapture(e.pointerId);
-    };
-    const move = (e: PointerEvent) => {
-      if (!drag || e.pointerId !== drag.pointer || (!drag.to && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) <= TAP_PX)) return;
-      const { draft: s, levelId: l } = now.current, to = landing(s, l, under(e), drag.grip);
-      if (!to) return;
-      drag.to = to;
-      const o = moveObject(s, drag.id, to).objects.find((x) => x.id === drag!.id);
-      if (o) scene.shiftObject(o.id, o.x, o.y, o.z);
-    };
-    const up = (e: PointerEvent) => { if (e.pointerId === drag?.pointer) end(true); };
-    const cancel = (e: PointerEvent) => { if (e.pointerId === drag?.pointer) end(false); };
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape" && drag) { end(false); e.stopImmediatePropagation(); } }; // sonst hebt es auch die Auswahl auf
-    el.addEventListener("pointerdown", down, true);
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-    el.addEventListener("pointercancel", cancel);
-    window.addEventListener("keydown", key);
-    return () => {
-      end(false);
-      el.removeEventListener("pointerdown", down, true);
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-      el.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("keydown", key);
-    };
-  }, [scene]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  return (
-    <div className="plan-stage">
-      <div ref={host} className={`plan-canvas${aim ? " aim" : ""}`} tabIndex={-1} role="application" aria-label="Plan der Anlage bearbeiten" />
-      {gone && (
-        <div className="scenery-empty">
-          <span>{gone === "none" ? "Dieser Browser kann den 3D-Plan nicht zeichnen (WebGL fehlt oder ist abgeschaltet). Zum Bearbeiten bitte einen anderen Browser benutzen." : "Der Browser hat die Grafik beendet. Dein Entwurf ist noch da."}</span>
-          {gone === "lost" && <button type="button" onClick={() => setAttempt(attempt + 1)}>Plan neu zeichnen</button>}
-        </div>
-      )}
-      {!gone && children}
-    </div>
-  );
-}
-
-/* ---- Eigenschaften ---- */
-
-/** Zahlenfeld, das halb Getipptes stehen lässt. `late` übernimmt erst beim Verlassen oder mit Enter. */
-function Num({ label, value, set, min, max, step = 1, late }: { label: string; value: number; set: (n: number) => void; min: number; max: number; step?: number; late?: boolean }) {
-  const [text, setText] = useState<string>();
-  const read = (t: string) => { const n = Math.round(Number(t.replace(",", ".")) * 10) / 10; return t.trim() !== "" && Number.isFinite(n) && (step < 1 || late || Number.isInteger(n)) ? n : undefined; };
-  const leave = () => {
-    const n = text === undefined ? undefined : read(text);
-    if (n !== undefined) { const c = Math.max(min, Math.min(max, n)); if (c !== value) set(c); }
-    setText(undefined);
-  };
-  return (
-    <label>{label}
-      <input type="number" inputMode="decimal" min={min} max={max} step={step} value={text ?? String(value)} onBlur={leave} onKeyDown={(e) => { if (e.key === "Enter") leave(); }}
-        onChange={(e) => { setText(e.target.value); const n = read(e.target.value); if (!late && n !== undefined && n >= min && n <= max) set(n); }} />
-    </label>
-  );
-}
-
-function ColorField({ label, value, standard, set }: { label: string; value?: string; standard: string; set: (c?: string) => void }) {
-  return (
-    <label>{label}
-      <span className="color-field">
-        <input type="color" value={value ?? standard} onChange={(e) => set(e.target.value)} />
-        <button type="button" disabled={!value} onClick={() => set(undefined)}>Standard</button>
-      </span>
-    </label>
-  );
-}
-
-function ObjectPanel({ s, o, change, duplicate, remove, posting, post, openRoom, setOpenRoom, toLevel }: {
-  s: Scenery; o: SceneryObject; change: Change; duplicate: () => void; remove: () => void; posting: boolean; post: (on: boolean) => void;
-  openRoom?: string; setOpenRoom: (id?: string) => void; toLevel: (id: string) => void;
-}) {
-  const patch = (p: Partial<SceneryObject>, key?: string) => change((d) => patchObject(d, o.id, p), key);
-  const building = o.kind === "house" || o.kind === "hall", walls = building || o.kind === "church", lamps = o.kind === "lampGroup", posts = o.points?.length || 1;
-  const wall = COLORS.mini[o.kind === "hall" ? "wall3" : walls ? "wall" : "street"];
-  return (
-    <>
-      <div className="panel">
-        <h2>{kindName(o)}</h2>
-        <div className="form pair">
-          {LIGHT_KINDS.includes(o.kind) && <label className="wide">Name <input value={o.name ?? ""} maxLength={60} placeholder={kindName(o)} onChange={(e) => patch({ name: e.target.value || undefined }, "name")} /></label>}
-          {!lamps && <Num label={o.kind === "tree" ? "Breite (cm)" : "Länge (cm)"} value={o.w} min={0.5} max={500} step={0.5} set={(w) => patch(o.kind === "tree" ? { w, d: w } : { w }, "w")} />}
-          {!lamps && o.kind !== "tree" && <Num label={walls ? "Tiefe (cm)" : "Breite (cm)"} value={o.d} min={0.5} max={500} step={0.5} set={(d) => patch({ d }, "d")} />}
-          {building && <Num label="Etagen" value={o.floors ?? (o.kind === "hall" ? 1 : 2)} min={1} max={8} set={(floors) => patch({ floors }, "floors")} />}
-          {walls && (
-            <label>Dach
-              <select value={o.roof ?? (o.kind === "hall" ? "schiefer" : "ziegel")} onChange={(e) => patch({ roof: e.target.value })}>
-                {Object.keys(ROOFS).map((r) => <option key={r} value={r}>{ROOF_NAMES[r] ?? r}</option>)}
-              </select>
-            </label>
-          )}
-          {!lamps && o.kind !== "tree" && <ColorField label={walls ? "Wandfarbe" : "Farbe"} value={o.color} standard={wall} set={(color) => patch({ color }, "color")} />}
-          {o.kind !== "tree" && (
-            <label>Drehung {o.rot}°
-              <span className="turn-keys">
-                <button type="button" aria-label="15° nach links drehen" onClick={() => change((d) => rotateObject(d, o.id, -15))}>↺</button>
-                <button type="button" aria-label="15° nach rechts drehen" title="Taste R" onClick={() => change((d) => rotateObject(d, o.id, 15))}>↻</button>
-              </span>
-            </label>
-          )}
-          {s.levels.length > 1 && (
-            <label className="wide">Ebene
-              <select value={o.levelId} onChange={(e) => toLevel(e.target.value)}>{s.levels.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
-            </label>
-          )}
-        </div>
-        {lamps && (
-          <>
-            <button type="button" className={`wide-key${posting ? " active" : ""}`} aria-pressed={posting} onClick={() => post(!posting)}>Leuchte hinzufügen</button>
-            <p className="hint">{posts === 1 ? "1 Leuchte" : `${posts} Leuchten, sie schalten gemeinsam.`}{posts > 1 && <> <button type="button" className="linkish" onClick={() => change((d) => dropPost(d, o.id))}>Letzte wegnehmen</button></>}</p>
-          </>
-        )}
-        <div className="row tight">
-          <button type="button" onClick={duplicate}>Kopieren</button>
-          <button type="button" className="danger" onClick={remove}>Löschen</button>
-        </div>
-      </div>
-      {LIGHT_KINDS.includes(o.kind) && <RoomsPanel s={s} o={o} change={change} open={openRoom} setOpen={setOpenRoom} />}
-    </>
-  );
-}
-
-const ANY = "auto";
-/** Welche Fenster zum Raum gehören, als eine Auswahl: „auto“ oder Etage und Teil. */
-function windowChoices(o: SceneryObject): [string, string][] {
-  if (o.kind === "church") return [["0 left", "Turm"], ["0 right", "Kirchenschiff"], ["0 all", "Turm und Schiff"]];
-  return Array.from({ length: o.floors ?? (o.kind === "hall" ? 1 : 2) }, (_, f) => ([["all", "ganz"], ["left", "links"], ["right", "rechts"]] as const).map(([p, t]): [string, string] => [`${f} ${p}`, `${floorName(f)} ${t}`])).flat();
-}
-
-function RoomsPanel({ s, o, change, open, setOpen }: { s: Scenery; o: SceneryObject; change: Change; open?: string; setOpen: (id?: string) => void }) {
-  const devices = useDevices();
-  const rooms = s.lights.filter((l) => l.objectId === o.id), lamps = o.kind === "lampGroup", choices = windowChoices(o);
-  const slots = roomSlots(o.kind === "church" ? 1 : o.floors ?? (o.kind === "hall" ? 1 : 2), rooms);
-  const rewrite = (f: (rooms: Light[]) => Light[], key?: string) => change((d) => setRooms(d, o.id, f(d.lights.filter((l) => l.objectId === o.id))), key);
-  const add = () => {
-    const id = newId(), taken = new Set(rooms.map((r) => r.name));
-    let n = rooms.length + 1;
-    while (taken.has(`Raum ${n}`)) n++;
-    rewrite((list) => [...list, { id, objectId: o.id, name: lamps ? "Alle Leuchten" : `Raum ${n}` }]);
-    setOpen(id);
-  };
-  return (
-    <div className="panel">
-      <h2>{lamps ? "Licht" : "Räume"}</h2>
-      <ul className="room-list">
-        {rooms.map((r, i) => {
-          const patch = (p: Partial<Light>, key?: string) => rewrite((list) => list.map((l) => {
-            if (l.id !== r.id) return l;
-            const n = { ...l, ...p };
-            for (const k of Object.keys(p) as (keyof Light)[]) if (p[k] === undefined) delete n[k];
-            return n;
-          }), key && `${key} ${r.id}`);
-          const own = r.floor === undefined ? ANY : `${r.floor} ${r.part ?? "all"}`, auto = slots[i]!;
-          const clash = ledClash(s, r);
-          return (
-            <li key={r.id} className={open === r.id ? "open" : ""}>
-              <button type="button" className="room-key" aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? undefined : r.id)}>
-                <span>{r.name || "Ohne Namen"}</span>
-                <small className={clash ? "warn" : ""}>{clash ? `LED ${clash.led} doppelt` : outputText(r, devices.list)}</small>
-              </button>
-              {open === r.id && (
-                <div className="form">
-                  <label>Name <input value={r.name} maxLength={60} className={r.name.trim() ? "" : "invalid"} onChange={(e) => patch({ name: e.target.value }, "room")} /></label>
-                  {!lamps && (
-                    <label>Fenster
-                      <select value={own} onChange={(e) => { const [f, part] = e.target.value.split(" "); patch(e.target.value === ANY ? { floor: undefined, part: undefined } : { floor: Number(f), part: part as Light["part"] }); }}>
-                        <option value={ANY}>automatisch{own === ANY ? ` (${choices.find(([v]) => v === `${auto.floor} ${auto.part}`)?.[1] ?? "geteilt"})` : ""}</option>
-                        {choices.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
-                      </select>
-                    </label>
-                  )}
-                  <ColorField label="Lichtfarbe" value={r.color} standard={WARM} set={(color) => patch({ color }, "glow")} />
-                  <Connection s={s} light={r} count={lamps ? o.points?.length || 1 : 1} devices={devices} set={(output, key) => patch({ output }, key)} />
-                  {clash && <p className="hint warn" role="alert">LED {clash.led} gehört schon zu {lightPlace(s, clash.light)}. So lässt sich der Plan nicht speichern.</p>}
-                  <button type="button" className="danger" onClick={() => { rewrite((list) => list.filter((l) => l.id !== r.id)); setOpen(undefined); }}>{lamps ? "Licht entfernen" : "Raum entfernen"}</button>
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {!(lamps && rooms.length) && <button type="button" className="wide-key" disabled={s.lights.length >= LIMITS.lights} onClick={add}>{lamps ? "Licht hinzufügen" : "Raum hinzufügen"}</button>}
-    </div>
-  );
-}
-
-/* ---- Anschluss ---- */
-
-interface Devices { list?: Device[]; error?: string }
-function useDevices(): Devices {
-  const [devices, setDevices] = useState<Devices>({});
-  useEffect(() => { api<Device[]>("GET", "/api/light-devices").then((list) => setDevices({ list }), (e: Error) => setDevices({ error: e.message })); }, []);
-  return devices;
-}
-
-function outputText({ output: o }: Light, devices: Device[] = []): string {
-  if (!o) return "nicht angeschlossen";
-  if (o.type !== "wled") return `Z21, Adresse ${o.address}`;
-  return `${devices.find((d) => d.id === o.deviceId)?.name ?? "WLED"}, LED ${formatLeds(o.leds)}`;
-}
-
-/** Womit der Raum leuchtet. Die Auswahl nennt je Ziel einen Eintrag (`Art:Id`), weitere Arten kommen als eigene Einträge dazu. */
-function Connection({ s, light, count, devices, set }: { s: Scenery; light: Light; count: number; devices: Devices; set: (o: Light["output"], key?: string) => void }) {
-  const o = light.output, list = devices.list ?? [];
-  const value = !o ? "" : o.type === "wled" ? `wled:${o.deviceId}` : o.type;
-  const known = !o || (o.type === "wled" && list.some((d) => d.id === o.deviceId));
-  const choose = (v: string) => {
-    if (!v) { set(undefined); return; }
-    const deviceId = v.slice(v.indexOf(":") + 1), from = Math.min(nextLed(s, deviceId), 1200 - count);
-    set({ type: "wled", deviceId, leds: [[from, from + count - 1]] });
-  };
-  return (
-    <>
-      <label>Anschluss
-        <select value={value} onChange={(e) => choose(e.target.value)}>
-          <option value="">nicht angeschlossen</option>
-          {!known && <option value={value}>{o!.type === "wled" ? (devices.list ? "Gerät fehlt" : "WLED") : outputText(light)}</option>}
-          {list.map((d) => <option key={d.id} value={`wled:${d.id}`}>{d.name}</option>)}
-        </select>
-      </label>
-      {o?.type === "wled" && <Leds key={o.deviceId} leds={o.leds} set={(leds) => set({ ...o, leds }, "leds")} />}
-      {devices.error ? <p className="hint warn">Lichtgeräte konnten nicht geladen werden: {devices.error}</p>
-        : devices.list?.length === 0 && <p className="hint">Es ist noch kein Lichtgerät eingerichtet. Der Raum lässt sich trotzdem anlegen und später anschließen.</p>}
-    </>
-  );
-}
-
-/** Lesbares gilt sofort; was beim Verlassen unlesbar ist, wird gemeldet und nicht übernommen. */
-function Leds({ leds, set }: { leds: [number, number][]; set: (l: [number, number][]) => void }) {
-  const [text, setText] = useState<string>();
-  const [problem, setProblem] = useState<string>();
-  const type = (t: string) => {
-    setText(t);
-    setProblem(undefined);
-    try { set(parseLeds(t)); } catch { /* halb getippt */ }
-  };
-  const leave = () => {
-    if (text !== undefined) try { parseLeds(text); } catch (e) { setProblem(`Nicht übernommen: ${(e as Error).message}`); }
-    setText(undefined);
-  };
-  return (
-    <label>LEDs, gezählt ab 0 wie in WLED
-      <input value={text ?? formatLeds(leds)} className={problem ? "invalid" : ""} autoComplete="off" onBlur={leave} onKeyDown={(e) => { if (e.key === "Enter") leave(); }} onChange={(e) => type(e.target.value)} />
-      {problem && <span className="warn" role="alert">{problem}</span>}
-    </label>
-  );
-}
-
-/* ---- Grundfläche, Ebenen, Gelände und Gleise ---- */
-
-function BoardPanel({ s, levelId, change, pick, addedLevel }: { s: Scenery; levelId: string; change: Change; pick: (id: string) => void; addedLevel: (id: string) => void }) {
-  const paths = [...s.terrain.filter((t) => t.levelId === levelId).map((t, i) => ({ id: t.id, name: `Gelände ${i + 1}`, text: `${t.height} cm hoch` })),
-    ...s.tracks.filter((t) => t.levelId === levelId).map((t, i) => ({ id: t.id, name: `Gleis ${i + 1}`, text: t.closed ? "Kreis" : "offen" }))];
-  return (
-    <>
-      <div className="panel">
-        <h2>Grundfläche</h2>
-        <div className="form pair">
-          <Num label="Breite (cm)" value={s.board.w} min={1} max={LIMITS.board} late set={(w) => change((d) => setBoard(d, { ...d.board, w }))} />
-          <Num label="Tiefe (cm)" value={s.board.d} min={1} max={LIMITS.board} late set={(d) => change((p) => setBoard(p, { ...p.board, d }))} />
-        </div>
-      </div>
-      <div className="panel">
-        <h2>Ebenen</h2>
-        {s.levels.map((l) => (
-          <div className="form level-row" key={l.id}>
-            <label>Name <input value={l.name} maxLength={60} className={l.name.trim() ? "" : "invalid"} onChange={(e) => change((d) => patchLevel(d, l.id, { name: e.target.value }), `level ${l.id}`)} /></label>
-            <Num label="Höhe (cm)" value={l.z} min={-300} max={300} set={(z) => change((d) => patchLevel(d, l.id, { z }), `height ${l.id}`)} />
-            {s.levels.length > 1 && <button type="button" className="danger" disabled={!levelEmpty(s, l.id)} aria-label={`Ebene ${l.name} löschen`} title={levelEmpty(s, l.id) ? "Ebene löschen" : "Nur leere Ebenen lassen sich löschen"} onClick={() => change((d) => removeLevel(d, l.id))}><UiIcon name="close" /></button>}
-          </div>
-        ))}
-        <button type="button" className="wide-key" onClick={() => change((d) => { const made = addLevel(d); addedLevel(made.id); return made.scenery; })}>Ebene hinzufügen</button>
-      </div>
-      {paths.length > 0 && (
-        <div className="panel">
-          <h2>Gelände und Gleise</h2>
-          <ul className="room-list">
-            {paths.map((p) => <li key={p.id}><button type="button" className="room-key" onClick={() => pick(p.id)}><span>{p.name}</span><small>{p.text}</small></button></li>)}
-          </ul>
-        </div>
-      )}
-    </>
-  );
-}

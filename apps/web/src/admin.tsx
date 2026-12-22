@@ -316,7 +316,7 @@ export function AdminView({ me, state, wire, watchWire, loconet, clearWire, clea
           {current === "layout" && state && <LayoutEditorPage state={state} run={run} fresh={fresh} done={() => go({ area: "admin", page: "station" })} />}
           {current === "scenery" && state && (
             <Suspense fallback={<p className="hint" role="status">Plan wird geladen …</p>}>
-              <SceneryEditorPage state={state} run={run} fresh={fresh} toLight={() => go({ area: "operate", page: "light" })} />
+              <SceneryEditorPage state={state} user={me?.id ?? ""} run={run} fresh={fresh} toLight={() => go({ area: "operate", page: "light" })} />
             </Suspense>
           )}
           {current === "rules" && state && <LayoutRulesPage layout={state.layout} run={run} />}
