@@ -1,24 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Scenery } from "@openstellwerk/scenery";
-import { api, type LightingView, type StationState } from "./api";
+import { api, type StationState } from "./api";
 import { sure } from "./confirm";
+import { useLighting, useNewest } from "./light-data";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 interface Device { id: string; name: string; kind: string; host: string }
 interface Found { name: string; version: string; ledCount: number }
 
-/** Geräteliste mit Adresse, Zustand aus dem Lichtstand und Pläne für die Zahl der betroffenen Räume; lädt neu, wenn ein Gerät an- oder abgeht. */
+/** Geräteliste mit Adresse, Zustand aus dem Lichtstand und Plan für die Zahl der betroffenen Räume; lädt neu, wenn ein Gerät an- oder abgeht. */
 function useDeviceData(state?: StationState) {
-  const [data, setData] = useState<{ list: Device[]; view?: LightingView; scenery?: Scenery }>();
-  const [error, setError] = useState<string>();
   const [again, setAgain] = useState(0);
-  useEffect(() => {
-    let alive = true;
-    Promise.all([api<Device[]>("GET", "/api/light-devices"), api<LightingView>("GET", "/api/lighting"), api<Scenery>("GET", "/api/scenery")])
-      .then(([list, view, scenery]) => { if (alive) { setData({ list, view, scenery }); setError(undefined); } }, (e: Error) => { if (alive) setError(e.message); });
-    return () => { alive = false; };
-  }, [state?.lightRev, state?.sceneryRev, again]);
-  return { data, ...data, error, reload: useCallback(() => setAgain((n) => n + 1), []) };
+  // Beides zählt nur hoch, die Summe ist also bei jeder Änderung neu.
+  const devices = useNewest<Device[]>("/api/light-devices", state?.lightRev === undefined ? undefined : state.lightRev + again);
+  const { scenery, lighting, error } = useLighting(state);
+  return { list: devices.value, view: lighting, scenery, error: devices.error ?? error, reload: useCallback(() => setAgain((n) => n + 1), []) };
 }
 
 const roomsOf = (s: Scenery | undefined, id: string) => s?.lights.filter((l) => l.output?.type === "wled" && l.output.deviceId === id).length ?? 0;
@@ -26,7 +22,8 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const EMPTY = { name: "", host: "" };
 
 export function LightDevicesPage({ state, run }: { state?: StationState; run: Run }) {
-  const { data, list = [], view, scenery, error, reload } = useDeviceData(state);
+  const { list: loaded, view, scenery, error, reload } = useDeviceData(state);
+  const list = loaded ?? [];
   const [selected, setSelected] = useState<string>();
   const [form, setForm] = useState(EMPTY);
   const [found, setFound] = useState<{ host: string; info?: Found; problem?: string }>();
@@ -38,8 +35,8 @@ export function LightDevicesPage({ state, run }: { state?: StationState; run: Ru
   // Das gewählte Gerät ist nach einem Neuladen weg (anderswo gelöscht): Auswahl verlassen, Eingaben bleiben für „Neues Gerät“ stehen.
   useEffect(() => {
     if (current && fresh.current === selected) fresh.current = undefined;
-    if (selected && data && !current && fresh.current !== selected) { setGone(form.name || "Das Gerät"); setSelected(undefined); setFound(undefined); }
-  }, [selected, data, current, form.name]);
+    if (selected && loaded && !current && fresh.current !== selected) { setGone(form.name || "Das Gerät"); setSelected(undefined); setFound(undefined); }
+  }, [selected, loaded, current, form.name]);
   const live = (id: string) => view?.devices.find((d) => d.id === id);
 
   const edit = (d?: Device) => { setGone(undefined); setSelected(d?.id); setForm(d ? { name: d.name, host: d.host } : EMPTY); setFound(undefined); };
