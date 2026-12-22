@@ -74,6 +74,8 @@ export interface StationState {
   update?: { current: string; latest?: string; available: boolean };
   /** Abläufe mit Taster: Regeln der Anlage mit Auslöser „von Hand“ */
   macros?: { id: string; name: string }[];
+  /** Stand des Plans der Anlage; ändert er sich, lädt der Browser den Plan neu */
+  sceneryRev?: number;
   /** Zielfahrten (Spiegel von apps/server/src/journeys.ts) */
   journeys?: Journey[];
   /** Loks, die der Server gerade fährt, und wie die letzten Fahrten endeten (apps/server/src/auto-drive.ts) */

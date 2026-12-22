@@ -15,6 +15,8 @@ import { AutomationStore } from "./automations.js";
 import { LayoutRuleStore } from "./layout-rules.js";
 import { AchievementStore } from "./achievements.js";
 import { UserStore } from "./users.js";
+import { SceneryStore } from "./scenery.js";
+import { EMPTY_SCENERY } from "@openstellwerk/scenery";
 
 const dir = mkdtempSync(path.join(tmpdir(), "backup-"));
 const garage = new Garage();
@@ -28,6 +30,7 @@ const automations = new AutomationStore();
 const achievements = new AchievementStore(undefined);
 const users = new UserStore();
 const layoutRules = new LayoutRuleStore();
+const scenery = new SceneryStore();
 const app = Fastify();
 
 const layout = {
@@ -37,7 +40,7 @@ const layout = {
 };
 
 beforeAll(async () => {
-  registerBackupRoutes(app, new BackupService(garage, box, cameras, trains, runner, images, () => station.notify(), { automations, achievements, users, layoutRules }));
+  registerBackupRoutes(app, new BackupService(garage, box, cameras, trains, runner, images, () => station.notify(), { automations, achievements, users, layoutRules, scenery }));
   await app.ready();
   garage.upsert(3, { name: "V 200", functionNames: { 0: "Licht", 2: "Horn" }, source: "manual" });
   garage.upsert(1000, { name: "Dampflok" });
@@ -76,7 +79,7 @@ it("restores everything into a fresh state and keeps the camera password without
 
   const res = await restore({ backup });
   expect(res.statusCode).toBe(200);
-  expect(res.json()).toEqual({ restored: { garage: 2, layout: 2, cameras: 1, trains: 0, timetable: 0, automations: 0, layoutRules: 0, achievements: 0 } });
+  expect(res.json()).toEqual({ restored: { garage: 2, layout: 2, cameras: 1, trains: 0, timetable: 0, automations: 0, layoutRules: 0, achievements: 0, scenery: 0 } });
   expect(garage.list().map((l) => l.address)).toEqual([3, 1000]);
   expect(garage.get(3)?.functionNames).toEqual({ 0: "Licht", 2: "Horn" });
   expect(box.get().blocks).toHaveLength(1);
@@ -117,7 +120,7 @@ it("rejects broken files and changes nothing, even when another part is fine", a
   await bad((b) => { b.garage = [{ address: 5 }, { address: 5 }]; }, /doppelt/);
   await bad((b) => { (b.layout as { cols: number }).cols = 1; }, /Spaltenzahl/); // garage is valid, layout is not
   await bad((b) => { (b.cameras as { url: string }[])[0]!.url = "rtsp://cam"; }, /Kamera 1.*RTSP/);
-  await bad((b) => { delete b.garage; delete b.layout; delete b.cameras; delete b.trains; delete b.timetable; delete b.automations; delete b.layoutRules; delete b.achievements; }, /nichts/);
+  await bad((b) => { delete b.garage; delete b.layout; delete b.cameras; delete b.trains; delete b.timetable; delete b.automations; delete b.layoutRules; delete b.achievements; delete b.scenery; }, /nichts/);
   expect((await restore({ backup: null })).statusCode).toBe(400);
   expect((await restore({ backup: good, parts: "garage" } as never)).statusCode).toBe(400);
 });
@@ -151,7 +154,7 @@ it("round-trips trains (without location) and the timetable", async () => {
   const expected = trainsOf();
   trains.replaceAll([]); runner.replaceAll({ trips: [], lateLimit: 5 });
   const res = await restore({ backup: b });
-  expect(res.json()).toEqual({ restored: { garage: expect.any(Number), layout: 2, cameras: 1, trains: 1, timetable: 1, automations: expect.any(Number), layoutRules: 0, achievements: expect.any(Number) } });
+  expect(res.json()).toEqual({ restored: { garage: expect.any(Number), layout: 2, cameras: 1, trains: 1, timetable: 1, automations: expect.any(Number), layoutRules: 0, achievements: expect.any(Number), scenery: 0 } });
   expect(trainsOf()).toEqual(expected);
   expect(runner.get().trips).toEqual(b.timetable.trips);
   expect(runner.get().lateLimit).toBe(7);
@@ -349,4 +352,27 @@ it("backs up users with hashes, restores them and refuses a backup without an ac
   const noAdmin = { ...backup, users: backup.users.map((u: object) => ({ ...u, role: "user" })) };
   expect((await restore({ backup: noAdmin, parts: ["users"] })).statusCode).toBe(400);
   expect(users.count()).toBe(2);
+});
+
+const house = { id: "h1", levelId: "oben", kind: "house", name: "Rathaus", x: 50, y: 40, z: 0, rot: 0, w: 20, d: 13, floors: 3 };
+
+it("sichert und ersetzt den Plan der Anlage", async () => {
+  scenery.replaceAll({ ...structuredClone(EMPTY_SCENERY), objects: [house as never] });
+  const backup = await get();
+  expect(backup.scenery.objects).toHaveLength(1);
+  const before = scenery.get().rev;
+  scenery.replaceAll(structuredClone(EMPTY_SCENERY));
+  expect(scenery.get().objects).toHaveLength(0);
+  expect((await restore({ backup, parts: ["scenery"] })).json()).toEqual({ restored: { scenery: 1 } });
+  expect(scenery.get().objects).toHaveLength(1);
+  expect(scenery.get().rev).toBeGreaterThan(before);
+});
+
+it("ändert nichts, wenn der Plan in der Sicherung ungültig ist", async () => {
+  const backup = await get();
+  const rev = scenery.get().rev;
+  const res = await restore({ backup: { ...backup, layoutRules: [], scenery: { rev: 0, board: { w: -5, d: 1 } } }, parts: ["layoutRules", "scenery"] });
+  expect(res.statusCode).toBe(400);
+  expect(scenery.get().rev).toBe(rev);
+  expect(scenery.get().objects).toHaveLength(1);
 });

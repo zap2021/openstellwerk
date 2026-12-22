@@ -17,6 +17,7 @@ import type { Train } from "@openstellwerk/timetable";
 import { EventLog, registerHistoryRoutes } from "./history.js";
 import { UpdateService, registerUpdateRoutes } from "./update.js";
 import { SystemInfoService, registerSystemRoutes } from "./system-info.js";
+import { registerSceneryRoutes, SceneryStore } from "./scenery.js";
 import { LayoutRuleEngine, LayoutRuleStore, locosInBlock, registerLayoutRuleRoutes } from "./layout-rules.js";
 import { CameraStore, registerCameraRoutes } from "./cameras.js";
 import { discover } from "./z21-client.js";
@@ -358,6 +359,11 @@ station.addExtra(() => ({ macros: layoutRules.macros() }));
 station.on("state", (s) => layoutRules.onState(s));
 registerLayoutRuleRoutes(app, ruleStore, layoutRules);
 
+/* ---------- plan of the layout (Licht) ---------- */
+const sceneryStore = new SceneryStore(path.join(dataDir, "scenery.json"), later);
+registerSceneryRoutes(app, sceneryStore);
+station.addExtra(() => ({ sceneryRev: sceneryStore.get().rev }));
+
 /* ---------- cameras ---------- */
 const cameraStore = new CameraStore(path.join(dataDir, "cameras.json"));
 registerCameraRoutes(app, cameraStore);
@@ -368,7 +374,7 @@ syncGarageImages(station.garage, locoImages, true);
 registerLocoImageRoutes(app, station.garage, locoImages, () => station.notify());
 
 /* ---------- backup: everything the user maintains that the Z21 does not store ---------- */
-registerBackupRoutes(app, new BackupService(station.garage, box, cameraStore, trains, runner, locoImages, () => station.notify(), { automations: automationStore, achievements, users, layoutRules: ruleStore, calibration: calibrationStore }));
+registerBackupRoutes(app, new BackupService(station.garage, box, cameraStore, trains, runner, locoImages, () => station.notify(), { automations: automationStore, achievements, users, layoutRules: ruleStore, calibration: calibrationStore, scenery: sceneryStore }));
 
 /* Repository auf GitHub. Ein Eintrag aus der Zeit vor dem Umzug (Forgejo, sebastian/…) wird ignoriert. */
 const updateRepo = (() => { const r = setting("UPDATE_REPO"); return r && !/^sebastian\/(z21-web|openstellwerk)$/.test(r) ? r : "zap2021/openstellwerk"; })();

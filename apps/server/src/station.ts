@@ -131,6 +131,8 @@ export interface StationState {
   update?: { current: string; latest?: string; available: boolean };
   /** Layout rules with a manual trigger: buttons in the operating view (see LayoutRuleEngine.macros). */
   macros?: { id: string; name: string }[];
+  /** Stand des Plans der Anlage (scenery.ts); ändert er sich, lädt der Browser den Plan neu */
+  sceneryRev?: number;
   /** Journeys to a chosen block (see JourneyRunner). */
   journeys?: Journey[];
   /** Locos the server drives right now and how the last drives ended (see AutoDriver). */

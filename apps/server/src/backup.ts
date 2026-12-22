@@ -12,6 +12,8 @@ import { AutomationStore, type Automation } from "./automations.js";
 import { CalibrationStore, type Calibration } from "./calibration.js";
 import { validateRules, type LayoutRule, type LayoutRuleStore } from "./layout-rules.js";
 import { parseAchievements, type AchievementStore } from "./achievements.js";
+import { validateScenery, type Scenery } from "@openstellwerk/scenery";
+import type { SceneryStore } from "./scenery.js";
 import { parseUsers, type User, type UserStore } from "./users.js";
 
 /**
@@ -22,6 +24,7 @@ import { parseUsers, type User, type UserStore } from "./users.js";
  *  - trains and timetable: trains (without their location), trips and the lateness setting
  *  - automations: per-loco triggers, conditions and actions
  *  - layoutRules: rules of the layout (a detector triggers turnouts, signals, routes or a loco stop)
+ *  - scenery: plan of the layout (houses, tracks, lights)
  *  - calibration: measured speed tables of the locos
  *  - achievements: score and counters of the layout and of each user
  *  - users: accounts with roles and password hashes (never plain passwords); a backup needs at least one active admin
@@ -30,7 +33,7 @@ import { parseUsers, type User, type UserStore } from "./users.js";
 export const BACKUP_FORMAT = "openstellwerk-backup";
 /** Sicherungen aus der Zeit, als das Projekt noch „z21-web“ hieß, bleiben lesbar. */
 export const LEGACY_BACKUP_FORMAT = "z21-web-backup";
-export const BACKUP_PARTS = ["garage", "layout", "cameras", "trains", "timetable", "locoImages", "automations", "layoutRules", "calibration", "achievements", "users"] as const;
+export const BACKUP_PARTS = ["garage", "layout", "cameras", "trains", "timetable", "locoImages", "automations", "layoutRules", "calibration", "achievements", "users", "scenery"] as const;
 export type BackupPart = (typeof BACKUP_PARTS)[number];
 
 export interface Backup {
@@ -51,12 +54,13 @@ export interface Backup {
   calibration?: Record<string, Calibration>;
   achievements?: ReturnType<AchievementStore["export"]>;
   users?: User[];
+  scenery?: Scenery;
 }
 
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 
 export class BackupService {
-  constructor(private garage: Garage, private box: SignalBox, private cameras: CameraStore, private trains: TrainStore, private timetable: TimetableRunner, private images: LocoImageStore, private changed: () => void = () => {}, private extras: { automations?: AutomationStore; achievements?: AchievementStore; users?: UserStore; layoutRules?: LayoutRuleStore; calibration?: CalibrationStore } = {}) {}
+  constructor(private garage: Garage, private box: SignalBox, private cameras: CameraStore, private trains: TrainStore, private timetable: TimetableRunner, private images: LocoImageStore, private changed: () => void = () => {}, private extras: { automations?: AutomationStore; achievements?: AchievementStore; users?: UserStore; layoutRules?: LayoutRuleStore; calibration?: CalibrationStore; scenery?: SceneryStore } = {}) {}
 
   create(opts: { passwords?: boolean; images?: boolean } = {}): Backup {
     const locoImages: Record<string, string> = {};
@@ -76,6 +80,7 @@ export class BackupService {
       ...(this.extras.layoutRules ? { layoutRules: this.extras.layoutRules.list() } : {}),
       ...(this.extras.calibration ? { calibration: this.extras.calibration.all() } : {}),
       ...(this.extras.achievements ? { achievements: this.extras.achievements.export() } : {}),
+      ...(this.extras.scenery ? { scenery: this.extras.scenery.get() } : {}),
       ...(this.extras.users && this.extras.users.count() ? { users: this.extras.users.all() } : {}),
     };
   }
@@ -133,6 +138,8 @@ export class BackupService {
     const calibration = chosen.includes("calibration") && this.extras.calibration ? (check(() => CalibrationStore.parseAll(b.calibration)) as Map<number, Calibration>) : undefined;
     const achievements = chosen.includes("achievements") && this.extras.achievements ? (check(() => parseAchievements(b.achievements)) as ReturnType<typeof parseAchievements>) : undefined;
 
+    const scenery = chosen.includes("scenery") && this.extras.scenery ? (check(() => validateScenery(b.scenery)) as Scenery) : undefined;
+
     const users = chosen.includes("users") && this.extras.users ? (check(() => parseUsers(b.users)) as User[]) : undefined;
     if (users && users.length === 0) throw httpError(400, "Die Sicherung enthält keine Benutzer");
 
@@ -160,6 +167,7 @@ export class BackupService {
     if (layoutRules) { this.extras.layoutRules!.replaceAll(layoutRules); restored.layoutRules = layoutRules.length; }
     if (calibration) { this.extras.calibration!.replaceAll(calibration); restored.calibration = calibration.size; }
     if (achievements) { this.extras.achievements!.replace(achievements); restored.achievements = Object.keys(achievements.anlage.unlocked).length + Object.keys(achievements.users).length; }
+    if (scenery) { this.extras.scenery!.replaceAll(scenery); restored.scenery = scenery.objects.length; }
     if (users) { this.extras.users!.replaceAll(users); restored.users = users.length; }
     // The stores write with a delay and only log a failing disk: without this the restore would report success
     // although after a restart the old data comes back.
