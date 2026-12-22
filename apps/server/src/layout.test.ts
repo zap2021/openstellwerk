@@ -8,6 +8,7 @@ import { Z21Simulator } from "@openstellwerk/simulator";
 import { routeIsSet, tileState, type Layout } from "@openstellwerk/protocol";
 import { registerLayoutRoutes, SignalBox } from "./layout.js";
 import { Station } from "./station.js";
+import { Z21LampDriver } from "./z21-lamps.js";
 
 const dir = mkdtempSync(path.join(tmpdir(), "layout-"));
 const file = path.join(dir, "layout.json");
@@ -107,11 +108,11 @@ it("keeps the detectors of the diagram subscribed and reads them", async () => {
 });
 
 /** Eigene Zentrale und eigenes Stellwerk; `sent` nennt jeden Schaltbefehl mit Zeitpunkt. */
-async function lampBox(gapMs?: number) {
+async function lampBox(gapMs?: number, diagram: Layout = layout) {
   const sim = new Z21Simulator(), station = new Station();
   await sim.listen(0, "127.0.0.1");
   const box = new SignalBox(station, undefined, gapMs);
-  box.save(layout);
+  box.save(diagram);
   const { port } = sim.socket.address() as AddressInfo;
   const connect = () => station.connect("127.0.0.1", port);
   await connect();
@@ -120,7 +121,7 @@ async function lampBox(gapMs?: number) {
   station.setTurnout = (a, o) => { sent.push({ key: `turnout:${a}`, value: o, at: performance.now() }); turnout(a, o); };
   station.setExtAccessory = (a, v) => { sent.push({ key: `ext:${a}`, value: v, at: performance.now() }); ext(a, v); };
   onTestFinished(() => { station.client.disconnect(); sim.close(); });
-  return { station, box, sent, connect, keys: () => sent.map((s) => s.key) };
+  return { sim, station, box, sent, connect, keys: () => sent.map((s) => s.key) };
 }
 const lamp = (address: number, output: 0 | 1 = 1) => ({ type: "turnout" as const, address, output });
 
@@ -194,5 +195,70 @@ describe("Lampen in der Warteschlange", () => {
     expect([...box.addresses()].sort()).toEqual(["ext:5", "turnout:102", "turnout:11", "turnout:12", "turnout:90"]);
     await new Promise((r) => setTimeout(r, 200));
     expect(sent.map((s) => s.key)).toEqual(["turnout:101"]);
+  });
+});
+
+describe("Gesicherte Fahrstraße bei vielen wartenden Lampen", () => {
+  const fb = (input: number) => ({ bus: "rbus" as const, module: 1, input });
+  const signal = (id: string, x: number, address: number) => ({ id, x, y: 0, kind: "signal" as const, rot: 0 as const, signalMode: "ext" as const, address, aspects: [{ name: "Hp0", value: 0 }, { name: "Hp1", value: 16 }] });
+  const secured: Layout = {
+    cols: 10, rows: 5,
+    tiles: [
+      { id: "w1", x: 0, y: 0, kind: "turnoutRight", rot: 0, address: 11 }, signal("s1", 1, 5), signal("s2", 2, 6),
+      { id: "g1", x: 3, y: 0, kind: "straight", rot: 0, feedback: fb(1) }, { id: "g2", x: 4, y: 0, kind: "straight", rot: 0, feedback: fb(2) },
+    ],
+    blocks: [{ id: "b1", name: "Gleis 1", tileIds: ["g1"] }, { id: "b2", name: "Gleis 2", tileIds: ["g2"] }],
+    routes: [
+      { id: "r1", name: "1 nach 2", from: "b1", to: "b2", signal: "s1", steps: [{ tileId: "w1", state: 1 }, { tileId: "s1", state: 1 }] },
+      { id: "r2", name: "2 nach 1", from: "b2", to: "b1", signal: "s2", steps: [{ tileId: "w1", state: 0 }, { tileId: "s2", state: 1 }] },
+    ],
+  };
+  const LAMPS = 40;
+  /** Fahrstraße steht, Signal auf Fahrt, und die ersten von vielen Lampen gehen gerade hinaus. */
+  async function cleared() {
+    const t = await lampBox(40, secured);
+    t.station.setPower(true);
+    await until(() => t.station.powered && t.station.snapshot().rmbus.some((m) => m.module === 1));
+    t.box.requestRoute("r1");
+    await until(() => t.sent.at(-1)?.key === "ext:5" && t.sent.at(-1)?.value === 16);
+    t.sent.length = 0;
+    for (let a = 101; a <= 100 + LAMPS; a++) t.box.queueLamp(lamp(a));
+    await until(() => t.sent.length >= 2);
+    return t;
+  }
+
+  it("das Signal fällt als nächster Befehl auf Halt, wenn der Zug einfährt", async () => {
+    const { sim, box, station, sent } = await cleared();
+    let before = -1;
+    station.on("state", () => { if (before < 0 && box.routeStates()[0]?.status === "running") before = sent.length; });
+    sim.extras.setRmBus(1, 1, true);
+    await until(() => sent.some((s) => s.key === "ext:5"));
+    expect(sent.findIndex((s) => s.key === "ext:5")).toBe(before);
+    expect(sent[before]!.value).toBe(0);
+    expect(before).toBeLessThan(LAMPS);
+  });
+
+  it("Auflösen wartet nicht hinter den Lampen", async () => {
+    const { box, sent } = await cleared();
+    const before = sent.length;
+    box.releaseRoute("r1");
+    expect(box.routeStates()).toEqual([]);
+    await until(() => sent.length > before + 1);
+    expect(sent[before]).toMatchObject({ key: "ext:5", value: 0 });
+    expect(sent[before + 1]!.key).toMatch(/^turnout:1\d\d$/); // danach geht es mit den Lampen weiter
+  });
+
+  it("nach dem Verbinden gehen erst die Signale auf Halt, dann die Lampen hinaus", async () => {
+    const { box, station, sent, connect, keys } = await lampBox(40, secured);
+    const driver = new Z21LampDriver(box, station);
+    driver.apply(Array.from({ length: LAMPS }, (_, n) => ({ lightId: `l${n}`, output: { type: "turnout", address: 101 + n }, on: true, rgb: [1, 1, 1] })));
+    await until(() => sent.length >= 2);
+    station.client.disconnect();
+    await new Promise((r) => setTimeout(r, 100));
+    sent.length = 0;
+    await connect();
+    await until(() => sent.length >= 3);
+    expect(sent.slice(0, 2)).toMatchObject([{ key: "ext:5", value: 0 }, { key: "ext:6", value: 0 }]);
+    expect(keys()[2]).toBe("turnout:101");
   });
 });
