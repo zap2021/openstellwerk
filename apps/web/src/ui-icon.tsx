@@ -5,6 +5,7 @@ const paths = {
   timetable: "M4 5h16v16H4ZM8 3v4m8-4v4M4 10h16M8 14h2m4 0h2m-8 3h2",
   turnouts: "M3 12h18M8 12l8-6h5M5 9v6m13-3v3",
   signals: "M8 3h8v13H8ZM12 16v5m-4 0h8M12 7h.01M12 12h.01",
+  light: "M9 18h6m-5 3h4M9 15c0-1.5-3-2.7-3-6a6 6 0 0 1 12 0c0 3.3-3 4.5-3 6Z",
   operate: "M4 15a8 8 0 0 1 16 0v3H4ZM12 15l4-5M7 14h.01m5-5h.01m5 5h.01",
   settings: "M4 7h16M4 17h16M8 4v6m8 4v6",
   profile: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21a8 8 0 0 1 16 0",

@@ -9,7 +9,7 @@ import { hasUnsaved, mayLeave } from "./unsaved";
  *   #/profil                 own profile (name, password, achievements)
  *   #/anzeige                read-only second screen
  */
-const OPERATE_PAGES = ["drive", "layout", "split", "timetable", "turnouts", "signals"] as const;
+const OPERATE_PAGES = ["drive", "layout", "split", "timetable", "turnouts", "signals", "light"] as const;
 export type OperatePage = (typeof OPERATE_PAGES)[number];
 export type Route = { area: "operate"; page?: OperatePage } | { area: "admin"; page?: string } | { area: "profile" } | { area: "display" };
 

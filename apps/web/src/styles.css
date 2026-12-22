@@ -521,3 +521,30 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
 /* Fehlermeldung: bleibt im Blick, auch wenn auf dem Handy bis zum Fahrpult gescrollt ist */
 .app-error { position: sticky; top: 8px; z-index: 20; display: flex; align-items: center; gap: 10px; cursor: default; background: color-mix(in srgb, var(--danger) 18%, var(--bg)); }
 .app-error span { flex: 1; }
+
+/* ---- Licht: Plan oder Liste nimmt den Platz, die Raumtafel steht rechts, am Handy kommt sie von unten ---- */
+.light { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+.light.open { grid-template-columns: minmax(0, 1fr) 290px; }
+.light small { display: block; font-size: 13px; font-weight: 400; color: inherit; opacity: .8; }
+.light small.warn { color: var(--warn); opacity: 1; } .light button.active small.warn { color: inherit; }
+.light-list, .light-rooms { list-style: none; margin: 8px 0 0; padding: 0; }
+.light-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 6px; }
+.light-list button, .light-room > button { width: 100%; height: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; text-align: left; }
+.light-list span, .light-room span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.light em { flex: none; font-style: normal; font-size: 13px; color: var(--muted); } .light button.active em { color: inherit; }
+.light i { flex: none; width: 14px; height: 14px; border: 1px solid currentColor; border-radius: 50%; }
+.light i.lit { background: var(--glow, #ffc46b); }
+:root[data-theme="day"] .light button.active i.lit { background: var(--on-lit); } /* Lampenfarbe auf gelber Taste wäre unsichtbar */
+.light-panel { position: sticky; top: calc(8px + env(safe-area-inset-top, 0px)); max-height: calc(100vh - 100px); max-height: calc(100dvh - 100px); overflow: auto; padding-top: 12px; }
+.light-panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.light-panel-head h2 { margin: 0; overflow-wrap: anywhere; } .light-panel-head .hint { margin: 2px 0 10px; }
+.light-all { width: 100%; min-height: 44px; }
+.light-room { margin: 8px 0; }
+.light-room .slider { display: block; margin: 0; touch-action: pan-y; } /* über den Reglern bleibt die Tafel mit dem Finger scrollbar */
+.light-room:not(.on) .slider { --lit: #8fa1b0; }
+@media (max-width: 600px) {
+  .light.open { grid-template-columns: minmax(0, 1fr); padding-bottom: 46vh; }
+  .light-panel { position: fixed; left: 0; right: 0; top: auto; bottom: 0; z-index: 15; max-height: 46vh; margin: 0; border-top: 1px solid var(--line); box-shadow: 0 -4px 16px rgba(0,0,0,.35); overscroll-behavior: contain; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+  /* deckender Rand hinter dem Nothalt, sonst scheint dort die Liste durch */
+  .shell:has(.estop-dock) .light-panel { max-height: calc(46vh + 72px); padding-bottom: 14px; border-bottom: calc(72px + env(safe-area-inset-bottom, 0px)) solid var(--bg); }
+}

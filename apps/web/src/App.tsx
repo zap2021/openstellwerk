@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { LogoMark } from "./logo";
 import { api, sendEmergencyStop, stationKey, useStation, type LocoNetLine, type SessionUser, type StationState } from "./api";
 import { ProfilePage } from "./profile";
@@ -16,10 +16,16 @@ import { FullscreenButton, MacroBar, NightButton } from "./system";
 import { ReportButton } from "./feedback";
 import { UiIcon } from "./ui-icon";
 import { ActionDialog } from "./action-dialog";
+import { LoadFailed } from "./load-failed";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 const post = (url: string, body?: unknown) => api("POST", url, body);
 const put = (url: string, body?: unknown) => api("PUT", url, body);
+
+/** Erst beim Öffnen geladen. Scheitert das (WLAN weg, Server inzwischen aktualisiert), hilft nur Neuladen; der Rest der Seite bleibt bedienbar. */
+const LightTab = lazy(() => import("./light").then((m) => ({ default: m.LightTab }), () => ({
+  default: () => <LoadFailed what="Die Lichter" reason="Die Verbindung ist unterbrochen, oder der Server wurde aktualisiert." retry={() => window.location.reload()} />,
+})));
 
 /** Everyday operation. Everything else is in the administration (admin.tsx). */
 const OPERATE: [OperatePage, string, string?][] = [
@@ -29,14 +35,14 @@ const OPERATE: [OperatePage, string, string?][] = [
   ["timetable", "Fahrplan"],
   ["turnouts", "Weichen", "Weichen nach Adresse schalten"],
   ["signals", "Signale", "Signale nach Adresse schalten"],
+  ["light", "Licht", "Lichter der Häuser und Laternen schalten"],
 ];
 
-/** A Z21 offers everything; a zLink decoder only its signals, a booster nothing to operate. */
-function operatePages(state?: StationState): typeof OPERATE {
-  if (!state?.connected) return [];
-  const kind = state.hw?.kind;
-  if (kind === "booster") return [];
-  if (kind === "decoder") return OPERATE.filter(([id]) => id === "signals");
+/** A Z21 offers everything; a zLink decoder only its signals, a booster nothing to operate. „Licht“ braucht keine Zentrale. */
+export function operatePages(state?: StationState): typeof OPERATE {
+  const kind = state?.hw?.kind;
+  if (!state?.connected || kind === "booster") return OPERATE.filter(([id]) => id === "light");
+  if (kind === "decoder") return OPERATE.filter(([id]) => id === "signals" || id === "light");
   // Die Doppelansicht braucht ein Gleisbild
   return (state.layout?.tiles.length ?? 0) > 0 ? OPERATE : OPERATE.filter(([id]) => id !== "split");
 }
@@ -165,8 +171,11 @@ type Reconnect = { busy: boolean; failed?: string; retry: () => void };
 
 function Operate({ state, online, fresh, page, run, go, canAdmin, reconnect }: { state?: StationState; online: boolean; fresh: boolean; page?: OperatePage; run: Run; go: (r: Route) => void; canAdmin: boolean; reconnect: Reconnect }) {
   const pages = operatePages(state);
-  const current = pages.find(([id]) => id === page)?.[0] ?? pages[0]?.[0];
-  if (!state || !current) return <NotReady state={state} online={online && fresh} run={run} go={go} reconnect={reconnect} canAdmin={canAdmin} />;
+  const onlyLight = pages.length === 1;
+  // Ohne Zentrale steht zuerst da, was fehlt; „Licht“ nur, wenn es ausdrücklich gewählt ist
+  const current = pages.find(([id]) => id === page)?.[0] ?? (onlyLight ? undefined : pages[0]![0]);
+  const notReady = <NotReady state={state} online={online && fresh} run={run} go={go} reconnect={reconnect} canAdmin={canAdmin} />;
+  if (!state) return notReady;
   const setTab = (next: OperatePage) => go({ area: "operate", page: next });
   /** Sprung in die Verwaltung; nur für Admins, sonst bleibt der Hinweis reiner Text. */
   const toAdmin = canAdmin ? (page: string) => go({ area: "admin", page }) : undefined;
@@ -179,17 +188,19 @@ function Operate({ state, online, fresh, page, run, go, canAdmin, reconnect }: {
             title={title} onClick={() => setTab(id)}><UiIcon name={id} />{label}</button>
         ))}
       </nav>
-      <main>
+      {!current ? notReady : <main>
         <fieldset className="command-surface" disabled={!fresh} aria-label="Anlagensteuerung">
-          <MacroBar state={state} run={run} />
+          {!onlyLight && <MacroBar state={state} run={run} />}
+          {!state.connected && <p className="hint">Keine Zentrale verbunden, das Licht geht trotzdem. <button type="button" className="linkish" onClick={() => go({ area: "operate" })}>Zentrale verbinden</button></p>}
           {current === "drive" && <DriveTab state={state} run={run} toAdmin={toAdmin} fresh={fresh} />}
           {current === "split" && <SplitTab state={state} run={run} toAdmin={toAdmin} fresh={fresh} />}
           {current === "layout" && <LayoutTab state={state} run={run} toAdmin={toAdmin} fresh={fresh} />}
           {current === "timetable" && <TimetableOperate state={state} run={run} toAdmin={toAdmin} />}
           {current === "turnouts" && <TurnoutsTab state={state} run={run} toStellwerk={toStellwerk} />}
           {current === "signals" && <SignalsTab state={state} run={run} toStellwerk={toStellwerk} />}
+          {current === "light" && <Suspense fallback={<div className="panel"><p className="hint" role="status">Licht wird geladen …</p></div>}><LightTab state={state} run={run} toAdmin={toAdmin} /></Suspense>}
         </fieldset>
-      </main>
+      </main>}
     </>
   );
 }
