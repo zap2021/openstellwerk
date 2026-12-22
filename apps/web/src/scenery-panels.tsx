@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LIGHT_KINDS, LIMITS, roomSlots, type Light, type Scenery, type SceneryObject, type Terrain, type Track } from "@openstellwerk/scenery";
 import { api, type LightingView } from "./api";
-import { kindName } from "./light-data";
+import { kindName, LatestPatch } from "./light-data";
 import { ROOFS } from "./light3d/build";
 import { COLORS, WARM } from "./light3d/looks";
 import {
@@ -218,30 +218,31 @@ function LedFinder({ deviceId, canTake, take }: { deviceId: string; canTake: boo
   const [count, setCount] = useState<number>();
   const [problem, setProblem] = useState<string>();
   const [shown, setShown] = useState<number>();
-  const ask = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>();
+  const ask = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>(), want = useRef(-1), queue = useRef(new LatestPatch<{ led: number }>(0));
   useEffect(() => {
     api<LightingView>("GET", "/api/lighting").then((v) => setCount(v.devices.find((d) => d.id === deviceId)?.ledCount), () => undefined);
-    return () => { ask.current++; clearTimeout(timer.current); };
+    return () => { ask.current++; want.current = -1; clearTimeout(timer.current); };
   }, [deviceId]);
   const last = count === undefined ? 1199 : count - 1;
+  /** Höchstens eine Anfrage unterwegs; schnelle Schritte lassen nur die zuletzt gewählte LED nachrücken. */
+  const send = ({ led }: { led: number }) => api("POST", `/api/light-devices/${deviceId}/identify`, { led }).then(
+    () => { if (want.current === led) setShown(led); },
+    (e: Error) => { if (want.current === led) setProblem(e.message); },
+  );
   const light = (led: number, wait = 0) => {
-    const n = ++ask.current;
+    ask.current++;
+    want.current = led;
     clearTimeout(timer.current);
     setProblem(undefined); setShown(undefined);
-    timer.current = setTimeout(() => {
-      api("POST", `/api/light-devices/${deviceId}/identify`, { led }).then(
-        () => { if (ask.current === n) setShown(led); },
-        (e: Error) => { if (ask.current === n) setProblem(e.message); },
-      );
-    }, wait);
+    timer.current = setTimeout(() => queue.current.push({ led }, send), wait);
   };
   const value = /^\d{1,4}$/.test(text.trim()) ? Number(text) : undefined;
   const step = (d: number) => { const n = Math.max(0, Math.min(last, (value ?? 0) + d)); setText(String(n)); light(n); };
   const type = (t: string) => {
     setText(t);
     const n = /^\d{1,4}$/.test(t.trim()) ? Number(t) : undefined;
-    if (n === undefined) { ask.current++; setProblem("Bitte eine ganze Zahl eintragen."); setShown(undefined); }
-    else if (n > last) { ask.current++; setShown(undefined); setProblem(`Das Gerät hat nur ${count} LEDs (0 bis ${last}).`); }
+    if (n === undefined) { want.current = -1; clearTimeout(timer.current); setProblem("Bitte eine ganze Zahl eintragen."); setShown(undefined); }
+    else if (n > last) { want.current = -1; clearTimeout(timer.current); setShown(undefined); setProblem(`Das Gerät hat nur ${count} LEDs (0 bis ${last}).`); }
     else light(n, 400);
   };
   return (

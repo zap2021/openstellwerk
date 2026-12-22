@@ -123,6 +123,18 @@ describe("LatestPatch", () => {
     return { sent, push: (p: Patch) => queue.push(p, send) };
   }
 
+  it("LED suchen: bei langsamer Anfrage wartet nur die zuletzt gewählte LED und geht danach allein raus", async () => {
+    const sent: { led: number; done: () => void }[] = [];
+    const queue = new LatestPatch<{ led: number }>(0, () => Date.now());
+    const send = ({ led }: { led: number }) => new Promise<void>((done) => sent.push({ led, done }));
+    for (const led of [1, 2, 3, 4]) queue.push({ led }, send);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent.map((s) => s.led)).toEqual([1]);
+    sent[0]!.done();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent.map((s) => s.led)).toEqual([1, 4]);
+  });
+
   it("schickt bei langsamer erster Anfrage nach zehn Werten genau zwei, die zweite mit dem letzten Wert", async () => {
     const { sent, push } = sender();
     for (let bri = 1; bri <= 10; bri++) { push({ bri }); await vi.advanceTimersByTimeAsync(50); }

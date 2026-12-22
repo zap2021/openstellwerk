@@ -340,6 +340,19 @@ describe("WledDriver", () => {
     expect(sim.maxParallel).toBe(1);
   }, 10_000);
 
+  it("drei identify kurz hintereinander: am Ende ist der Sollstand überall wiederhergestellt, keine LED bleibt weiß", async () => {
+    const { sim, host } = await simulator();
+    const { d } = driver(host);
+    d.apply([target([[1, 3]])]);
+    await until(() => sim.leds[1] === "ff0000");
+    await Promise.all([d.identify("d1", 0), d.identify("d1", 2), d.identify("d1", 4)]);
+    expect(sim.leds[4]).toBe("ffffff");
+    await until(() => sim.leds.join() === [BLACK, "ff0000", "ff0000", "ff0000", BLACK].join(), 6000);
+    await sleep(500);
+    expect(sim.leds).toEqual([BLACK, "ff0000", "ff0000", "ff0000", BLACK]);
+    expect(sim.maxParallel).toBe(1);
+  }, 12_000);
+
   it("identify lehnt falsche Nummern, unbekannte und nicht erreichbare Geräte ab", async () => {
     const { sim, host } = await simulator();
     const { d } = driver(host);

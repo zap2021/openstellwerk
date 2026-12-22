@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Scenery } from "@openstellwerk/scenery";
 import { api, type LightingView, type StationState } from "./api";
 import { sure } from "./confirm";
@@ -18,7 +18,7 @@ function useDeviceData(state?: StationState) {
       .then(([list, view, scenery]) => { if (alive) { setData({ list, view, scenery }); setError(undefined); } }, (e: Error) => { if (alive) setError(e.message); });
     return () => { alive = false; };
   }, [state?.lightRev, state?.sceneryRev, again]);
-  return { ...data, error, reload: useCallback(() => setAgain((n) => n + 1), []) };
+  return { data, ...data, error, reload: useCallback(() => setAgain((n) => n + 1), []) };
 }
 
 const roomsOf = (s: Scenery | undefined, id: string) => s?.lights.filter((l) => l.output?.type === "wled" && l.output.deviceId === id).length ?? 0;
@@ -26,32 +26,41 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const EMPTY = { name: "", host: "" };
 
 export function LightDevicesPage({ state, run }: { state?: StationState; run: Run }) {
-  const { list = [], view, scenery, error, reload } = useDeviceData(state);
+  const { data, list = [], view, scenery, error, reload } = useDeviceData(state);
   const [selected, setSelected] = useState<string>();
   const [form, setForm] = useState(EMPTY);
   const [found, setFound] = useState<{ host: string; info?: Found; problem?: string }>();
   const [checking, setChecking] = useState(false);
+  const token = useRef(0);
+  const fresh = useRef<string>(); // eben angelegt, die Liste kennt es noch nicht
+  const [gone, setGone] = useState<string>();
   const current = list.find((d) => d.id === selected);
+  // Das gewählte Gerät ist nach einem Neuladen weg (anderswo gelöscht): Auswahl verlassen, Eingaben bleiben für „Neues Gerät“ stehen.
+  useEffect(() => {
+    if (current && fresh.current === selected) fresh.current = undefined;
+    if (selected && data && !current && fresh.current !== selected) { setGone(form.name || "Das Gerät"); setSelected(undefined); setFound(undefined); }
+  }, [selected, data, current, form.name]);
   const live = (id: string) => view?.devices.find((d) => d.id === id);
 
-  const edit = (d?: Device) => { setSelected(d?.id); setForm(d ? { name: d.name, host: d.host } : EMPTY); setFound(undefined); };
+  const edit = (d?: Device) => { setGone(undefined); setSelected(d?.id); setForm(d ? { name: d.name, host: d.host } : EMPTY); setFound(undefined); };
   const probe = async (): Promise<boolean> => {
     const host = form.host.trim();
+    const mine = ++token.current;
     setChecking(true);
-    try { const info = await api<Found>("POST", "/api/light-devices/test", { host }); setFound({ host, info }); return true; }
-    catch (e) { setFound({ host, problem: (e as Error).message }); return false; }
-    finally { setChecking(false); }
+    try { const info = await api<Found>("POST", "/api/light-devices/test", { host }); if (mine === token.current) setFound({ host, info }); return true; }
+    catch (e) { if (mine === token.current) setFound({ host, problem: (e as Error).message }); return false; }
+    finally { if (mine === token.current) setChecking(false); }
   };
   const save = async () => {
     if (!form.host.trim()) { setFound({ host: "", problem: "Bitte eine Adresse eintragen." }); return; }
     const ok = found?.host === form.host.trim() && found.info ? true : await probe();
     if (!ok && !await sure("Dort antwortet kein WLED. Das Gerät trotzdem speichern?")) return;
-    await run(api<Device>(selected ? "PUT" : "POST", selected ? `/api/light-devices/${selected}` : "/api/light-devices", { name: form.name, host: form.host.trim() }).then((d) => { setSelected(d.id); reload(); }));
+    await run(api<Device>(selected ? "PUT" : "POST", selected ? `/api/light-devices/${selected}` : "/api/light-devices", { name: form.name, host: form.host.trim() }).then((d) => { fresh.current = d.id; setSelected(d.id); reload(); }));
   };
   const remove = async () => {
     if (!current) return;
     const n = roomsOf(scenery, current.id);
-    const text = n === 0 ? `Gerät „${current.name}“ löschen?` : `Gerät „${current.name}“ löschen? ${plural(n, "Raum ist", "Räume sind")} damit verbunden. ${n === 1 ? "Er behält seinen Anschluss und zeigt" : "Sie behalten ihren Anschluss und zeigen"} „Gerät fehlt“, bis du ein anderes Gerät wählst.`;
+    const text = !scenery ? `Gerät „${current.name}“ löschen? Der Plan konnte nicht geladen werden, wie viele Räume damit verbunden sind, ist unbekannt. Verbundene Räume zeigen danach „Gerät fehlt“.` : n === 0 ? `Gerät „${current.name}“ löschen?` : `Gerät „${current.name}“ löschen? ${plural(n, "Raum ist", "Räume sind")} damit verbunden. ${n === 1 ? "Er behält seinen Anschluss und zeigt" : "Sie behalten ihren Anschluss und zeigen"} „Gerät fehlt“, bis du ein anderes Gerät wählst.`;
     if (await sure(text)) await run(api("DELETE", `/api/light-devices/${current.id}`).then(() => { edit(); reload(); }));
   };
 
@@ -85,20 +94,21 @@ export function LightDevicesPage({ state, run }: { state?: StationState; run: Ru
           <h2>{selected ? "Gerät bearbeiten" : "Neues Gerät"}</h2>
           <div className="form">
             <label>Name <input value={form.name} maxLength={40} placeholder="z. B. Stadt" onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-            <label>Adresse <input value={form.host} placeholder="192.168.178.60" autoComplete="off" autoCapitalize="none" onChange={(e) => setForm({ ...form, host: e.target.value })} /></label>
+            <label>Adresse <input value={form.host} placeholder="192.168.178.60" autoComplete="off" autoCapitalize="none" onChange={(e) => { token.current++; setChecking(false); setForm({ ...form, host: e.target.value }); }} /></label>
           </div>
           <div className="row">
             <button disabled={checking || !form.host.trim()} onClick={() => void probe()}>{checking ? "Prüft …" : "Prüfen"}</button>
             <button className="active" disabled={checking} onClick={() => void save()}>Speichern</button>
-            {current && <button className="danger" onClick={() => void remove()}>Löschen</button>}
+            {current && <button className="danger" disabled={!scenery && !error} title={!scenery && !error ? "Der Plan wird noch geladen" : undefined} onClick={() => void remove()}>Löschen</button>}
           </div>
+          {gone && <p className="hint warn" role="alert">„{gone}“ wurde inzwischen gelöscht. Speichern legt ein neues Gerät an.</p>}
           {found?.info && found.host === form.host.trim() && (
             <p className="hint" role="status">
               Gefunden: WLED „{found.info.name}“, Version {found.info.version}, {found.info.ledCount} LEDs.{" "}
               {form.name.trim() !== found.info.name && <button type="button" onClick={() => setForm({ ...form, name: found.info!.name })}>„{found.info.name}“ als Namen übernehmen</button>}
             </p>
           )}
-          {found?.problem && <p className="hint warn" role="alert">{found.problem}</p>}
+          {found?.problem && found.host === form.host.trim() && <p className="hint warn" role="alert">{found.problem}</p>}
           {current && <p className="hint">Wird die Adresse geändert, bleibt das Gerät dasselbe: Die verbundenen Räume ({scenery ? roomsOf(scenery, current.id) : "…"}) bleiben angeschlossen.</p>}
           <p className="hint">Ein ESP mit WLED. Räume werden im Plan mit einem Gerät und LED-Nummern verbunden („Plan bearbeiten“).</p>
         </div>
