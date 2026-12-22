@@ -18,6 +18,8 @@ import { EventLog, registerHistoryRoutes } from "./history.js";
 import { UpdateService, registerUpdateRoutes } from "./update.js";
 import { SystemInfoService, registerSystemRoutes } from "./system-info.js";
 import { registerSceneryRoutes, SceneryStore } from "./scenery.js";
+import { DeviceStore, LightEngine, registerLightingRoutes } from "./lighting.js";
+import { WledDriver } from "./wled.js";
 import { LayoutRuleEngine, LayoutRuleStore, locosInBlock, registerLayoutRuleRoutes } from "./layout-rules.js";
 import { CameraStore, registerCameraRoutes } from "./cameras.js";
 import { discover } from "./z21-client.js";
@@ -364,6 +366,15 @@ const sceneryStore = new SceneryStore(path.join(dataDir, "scenery.json"), later)
 registerSceneryRoutes(app, sceneryStore);
 station.addExtra(() => ({ sceneryRev: sceneryStore.get().rev }));
 
+/* ---------- lights: braucht keine Zentrale und hält Fahrbefehle nie auf ---------- */
+const lightDevices = new DeviceStore(path.join(dataDir, "lighting.json"));
+const wled: WledDriver = new WledDriver({ devices: () => lightDevices.list(), changed: () => lighting.statusChanged(), log: (text, ok) => history.add("licht", text, ok) });
+const lighting: LightEngine = new LightEngine({ scenery: sceneryStore, drivers: { wled }, views: () => wled.views(), stateFile: path.join(dataDir, "lighting-state.json"), changed: later });
+lightDevices.onSaved(() => { wled.refresh(); lighting.apply(); });
+lighting.apply(); // nach einem Neustart gilt der gespeicherte Zustand weiter
+registerLightingRoutes(app, lighting, lightDevices, wled);
+station.addExtra(() => ({ lightRev: lighting.rev }));
+
 /* ---------- cameras ---------- */
 const cameraStore = new CameraStore(path.join(dataDir, "cameras.json"));
 registerCameraRoutes(app, cameraStore);
@@ -374,7 +385,7 @@ syncGarageImages(station.garage, locoImages, true);
 registerLocoImageRoutes(app, station.garage, locoImages, () => station.notify());
 
 /* ---------- backup: everything the user maintains that the Z21 does not store ---------- */
-registerBackupRoutes(app, new BackupService(station.garage, box, cameraStore, trains, runner, locoImages, () => station.notify(), { automations: automationStore, achievements, users, layoutRules: ruleStore, calibration: calibrationStore, scenery: sceneryStore }));
+registerBackupRoutes(app, new BackupService(station.garage, box, cameraStore, trains, runner, locoImages, () => station.notify(), { automations: automationStore, achievements, users, layoutRules: ruleStore, calibration: calibrationStore, scenery: sceneryStore, lighting: lightDevices }));
 
 /* Repository auf GitHub. Ein Eintrag aus der Zeit vor dem Umzug (Forgejo, sebastian/…) wird ignoriert. */
 const updateRepo = (() => { const r = setting("UPDATE_REPO"); return r && !/^sebastian\/(z21-web|openstellwerk)$/.test(r) ? r : "zap2021/openstellwerk"; })();
@@ -570,13 +581,14 @@ app.get<{ Querystring: { client?: string } }>("/ws", { websocket: true }, (socke
 const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 if (existsSync(webDist)) await app.register(fastifyStatic, { root: webDist });
 
-/* Beenden (systemd, Strg+C, Neustart nach Update): erst Loks anhalten, dann alles speichern. */
+/* Beenden (systemd, Strg+C, Neustart nach Update): erst Loks anhalten, dann alles speichern. Das Licht bleibt, wie es ist. */
 let stopping = false;
 async function shutdown(code: number) {
   if (stopping) return;
   stopping = true;
   const giveUp = setTimeout(() => process.exit(code || 1), 5000);
   try { await haltEverything("Server beendet"); station.client.disconnect(); } catch (e) { console.error("Anhalten beim Beenden:", (e as Error).message); }
+  lighting.close();
   try { JsonFile.flushPending(); } catch (e) { console.error((e as Error).message); }
   await new Promise((r) => setTimeout(r, 100)); // the last datagrams leave the socket
   clearTimeout(giveUp);

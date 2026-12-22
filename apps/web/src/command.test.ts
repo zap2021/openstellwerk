@@ -37,8 +37,8 @@ describe("Stempel", () => {
     expect(stamp(8005)).toMatch(/\.neu\.15$/);
   });
   it("gilt für Bedienbefehle, nicht für lange Vorgänge", () => {
-    for (const u of ["/api/estop", "/api/loco/3/drive", "/api/power", "/api/layout/route/r1/run", "/api/journeys"]) expect(isCommand("POST", u), u).toBe(true);
-    for (const u of ["/api/connect", "/api/update/install", "/api/backup/restore", "/api/garage/scan", "/api/login"]) expect(isCommand("POST", u), u).toBe(false);
+    for (const u of ["/api/estop", "/api/loco/3/drive", "/api/power", "/api/layout/route/r1/run", "/api/journeys", "/api/lights/l1", "/api/lighting/off", "/api/scenery/objects/h1/lights"]) expect(isCommand("POST", u), u).toBe(true);
+    for (const u of ["/api/connect", "/api/update/install", "/api/backup/restore", "/api/garage/scan", "/api/login", "/api/light-devices/test", "/api/light-devices/d1/identify"]) expect(isCommand("POST", u), u).toBe(false);
   });
 });
 

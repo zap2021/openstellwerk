@@ -76,6 +76,8 @@ export interface StationState {
   macros?: { id: string; name: string }[];
   /** Stand des Plans der Anlage; ändert er sich, lädt der Browser den Plan neu */
   sceneryRev?: number;
+  /** Stand der Lichter; ändert er sich, lädt der Browser /api/lighting neu */
+  lightRev?: number;
   /** Zielfahrten (Spiegel von apps/server/src/journeys.ts) */
   journeys?: Journey[];
   /** Loks, die der Server gerade fährt, und wie die letzten Fahrten endeten (apps/server/src/auto-drive.ts) */
@@ -256,6 +258,13 @@ export interface Camera {
   refreshMs?: number;
   insecureTls?: boolean;
 }
+
+/** Lichter und ihre Geräte (Spiegel von apps/server/src/lighting.ts und wled.ts). `on` ist der Wunsch; ob es leuchtet, sagt nur `status` "ok". */
+export type LightStatus = "none" | "ok" | "offline" | "conflict" | "error";
+export interface LightState { on: boolean; bri: number; color?: string }
+export interface LightView extends LightState { status: LightStatus; message?: string }
+export interface DeviceView { id: string; name: string; online: boolean; message?: string; ledCount?: number; version?: string }
+export interface LightingView { rev: number; lights: Record<string, LightView>; devices: DeviceView[] }
 
 /** Erfolge der Anlage (Spiegel von apps/server/src/achievements.ts). */
 export interface SessionUser { id: string; name: string; displayName: string; role: "user" | "admin"; active: boolean; createdAt: number }

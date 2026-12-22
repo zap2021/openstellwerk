@@ -9,11 +9,14 @@ import { WebSocket } from "ws";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { Z21Simulator } from "@openstellwerk/simulator";
 import { Station } from "./station.js";
+import { EMPTY_SCENERY } from "@openstellwerk/scenery";
+import { WledSimulator } from "./wled-simulator.js";
 
 /* Der ganze Server als eigener Prozess an einer simulierten Zentrale: was nur im Zusammenspiel stimmt. */
 const dir = mkdtempSync(path.join(tmpdir(), "openstellwerk-prozess-"));
 const sim = new Z21Simulator();
 const other = new Station();
+const esp = new WledSimulator({ leds: 5 });
 const SIM_PORT = 21591;
 let child: ChildProcess;
 let base = "";
@@ -52,7 +55,7 @@ beforeAll(async () => {
   await call("POST", "/api/power", { on: true });
   await until(() => other.snapshot().power === "on");
 }, 60_000);
-afterAll(async () => { child.kill("SIGKILL"); other.client.disconnect(); sim.close(); await exited(); rmSync(dir, { recursive: true, force: true }); });
+afterAll(async () => { child.kill("SIGKILL"); other.client.disconnect(); sim.close(); await esp.close(); await exited(); rmSync(dir, { recursive: true, force: true }); });
 
 it("behält Lokbilder und Original, wenn garage.json beschädigt ist, und sagt es im Verlauf", async () => {
   expect(readdirSync(path.join(dir, "a", "loco-images"))).toEqual(["3.jpg"]);
@@ -95,13 +98,68 @@ it("schickt Rohdaten nur an Seiten, die sie ansehen", async () => {
   ws.close();
 });
 
+const room = async () => (await call("GET", "/api/lighting")).json.lights.l1 as { on: boolean; status: string; message?: string };
+it("fährt bei hängendem ESP so schnell wie ohne", async () => {
+  const device = (await call("POST", "/api/light-devices", { name: "Stadt", host: `127.0.0.1:${await esp.listen()}` })).json;
+  expect((await call("PUT", "/api/scenery", {
+    ...EMPTY_SCENERY,
+    objects: [{ id: "h1", levelId: "oben", kind: "house", x: 50, y: 40, z: 0, rot: 0, w: 20, d: 13 }],
+    lights: [{ id: "l1", objectId: "h1", name: "Saal", color: "#ff0000", output: { type: "wled", deviceId: device.id, leds: [[1, 2]] } }],
+  })).status).toBe(200);
+  const before = (await call("GET", "/api/state")).json;
+  expect(before.sceneryRev).toBe(1);
+  expect((await call("POST", "/api/lights/l1", { on: true, bri: 100 })).json).toEqual({ ok: true });
+  await until(() => esp.leds.join() === "000000,ff0000,ff0000,000000,000000");
+  await until(async () => (await room()).status === "ok");
+  const { lightRev } = (await call("GET", "/api/state")).json;
+  expect(lightRev).toBeGreaterThan(before.lightRev);
+
+  esp.hang = true;
+  let driving = true;
+  const slowest = { light: 0, drive: 0 };
+  const timed = async (kind: keyof typeof slowest, url: string, body: unknown) => {
+    const start = performance.now();
+    expect((await call("POST", url, body)).status).toBe(200);
+    slowest[kind] = Math.max(slowest[kind], performance.now() - start);
+  };
+  const switching = (async () => { for (let n = 1; driving; n++) await timed("light", "/api/lights/l1", { bri: (n % 100) + 1 }); })();
+  try { for (let n = 1; n <= 20; n++) await timed("drive", "/api/loco/8/drive", { speed: n, forward: true }); } finally { driving = false; }
+  await switching;
+  expect(slowest.drive).toBeLessThan(200);
+  expect(slowest.light).toBeLessThan(200);
+  await until(async () => (await real(8)) === 20);
+  await until(async () => (await room()).status === "offline");
+  expect(await room()).toMatchObject({ on: true, message: "nicht erreichbar" });
+  await until(async () => (await call("GET", "/api/state")).json.lightRev > lightRev);
+  await call("POST", "/api/loco/8/drive", { speed: 0, forward: true });
+}, 30_000);
+
+it("schaltet Licht ohne verbundene Zentrale", async () => {
+  esp.hang = false;
+  expect((await call("POST", "/api/disconnect")).json.connected).toBe(false);
+  await until(async () => (await room()).status === "ok");
+  await call("POST", "/api/lighting/off");
+  await until(() => esp.leds.every((c) => c === "000000"));
+  await call("POST", "/api/scenery/objects/h1/lights", { on: true });
+  await call("POST", "/api/lights/l1", { bri: 100 });
+  await until(() => esp.leds[1] === "ff0000");
+  const texts = ((await call("GET", "/api/history")).json as unknown as { kind: string; text: string }[]).filter((e) => e.kind === "licht").map((e) => e.text);
+  expect(texts).toEqual(["ESP „Stadt“ wieder erreichbar", "ESP „Stadt“ nicht erreichbar"]);
+  await call("POST", "/api/connect", { host: "127.0.0.1", port: SIM_PORT });
+  await until(async () => (await call("GET", "/api/state")).json.connected);
+}, 40_000);
+
 it("hält beim Beenden alle selbst gefahrenen Loks an und speichert, was noch wartet", async () => {
   await call("POST", "/api/loco/9/drive", { speed: 70, forward: true });
   await until(async () => (await real(9)) === 70);
   await call("PUT", "/api/garage/9", { name: "Kurz vor Schluss" });
+  await call("POST", "/api/lights/l1", { bri: 60, color: "#0000ff" });
+  await until(() => esp.leds[1] === "000099");
   child.kill("SIGTERM");
   expect(await exited()).toBe(0);
   expect(await real(9)).toBe(0);
+  expect(esp.leds[1]).toBe("000099"); // das Licht bleibt an
+  expect(JSON.parse(readFileSync(path.join(dir, "a", "lighting-state.json"), "utf8")).lights.l1).toEqual({ on: true, bri: 60, color: "#0000ff" });
   const saved = readdirSync(path.join(dir, "a"));
   expect(readFileSync(path.join(dir, "a", "garage.json"), "utf8")).toContain("Kurz vor Schluss");
   expect(saved.some((f) => f.startsWith("garage.json.invalid-"))).toBe(true);

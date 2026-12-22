@@ -3,10 +3,10 @@ import type { Role } from "./users.js";
 /**
  * Welche Rolle eine Route mindestens braucht. Standard ist **admin**: was hier nicht ausdrücklich für Benutzer freigegeben ist,
  * bleibt der Verwaltung vorbehalten (sicher auch für Routen, die später dazukommen).
- * Fahren, Schalten, Fahrstraßen, Nothalt, Ansehen und das eigene Profil dürfen alle Angemeldeten.
+ * Fahren, Schalten, Licht, Fahrstraßen, Nothalt, Ansehen und das eigene Profil dürfen alle Angemeldeten.
  */
 const USER_ROUTES: [method: string, pattern: RegExp][] = [
-  ["GET", /^\/api\/(state|version|feedback|me|loco\/\d+|loco\/\d+\/mode|turnout\/\d+|turnout\/\d+\/mode|accessory\/\d+|layout|interlocking|timetable|trains|cameras|camera\/[^/]+\/feed|achievements|achievements\/me|garage\/\d+\/image|locos\/\d+\/automations|journeys|history|scenery)$/],
+  ["GET", /^\/api\/(state|version|feedback|me|loco\/\d+|loco\/\d+\/mode|turnout\/\d+|turnout\/\d+\/mode|accessory\/\d+|layout|interlocking|timetable|trains|cameras|camera\/[^/]+\/feed|achievements|achievements\/me|garage\/\d+\/image|locos\/\d+\/automations|journeys|history|scenery|lighting)$/],
   ["GET", /^\/ws$/],
   ["POST", /^\/api\/(estop|accessory-estop|power|turnout\/\d+|accessory\/\d+)$/],
   ["POST", /^\/api\/loco\/\d+\/(drive|stop|estop|function\/\d+|function-group|binary-state)$/],
@@ -15,6 +15,7 @@ const USER_ROUTES: [method: string, pattern: RegExp][] = [
   ["POST", /^\/api\/timetable\/instances\/[^/]+\/cancel$/],
   ["POST", /^\/api\/journeys(\/[^/]+\/cancel)?$/],
   ["POST", /^\/api\/layout-rules\/[^/]+\/run$/],
+  ["POST", /^\/api\/(lights\/[^/]+|scenery\/objects\/[^/]+\/lights|lighting\/off)$/],
   ["PUT", /^\/api\/garage\/\d+\/image$/],
   ["DELETE", /^\/api\/garage\/\d+\/image$/],
   ["PUT", /^\/api\/me$/],

@@ -17,7 +17,7 @@ export interface HistoryEvent { ts: number; kind: string; text: string; ok: bool
 
 const KIND: Record<string, string> = {
   verbindung: "Verbindung", fahrstrasse: "Fahrstraße", zielfahrt: "Zielfahrt", fahrautomat: "Fahrautomat", regel: "Regel",
-  fahrplan: "Fahrplan", einmessen: "Einmessen", update: "Update", system: "System",
+  fahrplan: "Fahrplan", einmessen: "Einmessen", update: "Update", licht: "Licht", system: "System",
 };
 const dateTime = (ts: number) => new Date(ts).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 

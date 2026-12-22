@@ -23,7 +23,7 @@ export function stamp(now = performance.now()): string | undefined {
 
 /** Befehle, auf die sofort eine Antwort kommen muss; lange Vorgänge (CV lesen, Update, Verbinden) gehören nicht dazu. */
 export const isCommand = (method: string, url: string) =>
-  method === "POST" && /^\/api\/(estop|accessory-estop|power|turnout\/\d+|accessory\/\d+|loco\/\d+\/(drive|stop|estop|function\/\d+|function-group|binary-state)|interlocking\/[^/]+\/(request|release)|layout\/(route\/[^/]+\/run|tile\/[^/]+\/set)|layout-rules\/[^/]+\/run|journeys(\/[^/]+\/cancel)?)$/.test(url);
+  method === "POST" && /^\/api\/(estop|accessory-estop|power|turnout\/\d+|accessory\/\d+|loco\/\d+\/(drive|stop|estop|function\/\d+|function-group|binary-state)|interlocking\/[^/]+\/(request|release)|layout\/(route\/[^/]+\/run|tile\/[^/]+\/set)|layout-rules\/[^/]+\/run|lights\/[^/]+|scenery\/objects\/[^/]+\/lights|lighting\/off|journeys(\/[^/]+\/cancel)?)$/.test(url);
 
 /**
  * Sendet höchstens alle `gapMs`, den letzten Wert aber immer (Fahrregler: auch wenn der Finger liegen bleibt).

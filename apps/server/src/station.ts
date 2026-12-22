@@ -133,6 +133,8 @@ export interface StationState {
   macros?: { id: string; name: string }[];
   /** Stand des Plans der Anlage (scenery.ts); ändert er sich, lädt der Browser den Plan neu */
   sceneryRev?: number;
+  /** Stand der Lichter (lighting.ts); ändert er sich, lädt der Browser sie neu. Mehr steht hier nicht: der Zustand geht bei jeder Lokbewegung an alle. */
+  lightRev?: number;
   /** Journeys to a chosen block (see JourneyRunner). */
   journeys?: Journey[];
   /** Locos the server drives right now and how the last drives ended (see AutoDriver). */
