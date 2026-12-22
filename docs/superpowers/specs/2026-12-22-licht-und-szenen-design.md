@@ -5,7 +5,7 @@ Kennzeichnung: **[N]** = vom Nutzer gewünscht oder bestätigt, **[V]** = Vorsch
 ## Absicht
 OpenStellwerk steuert bisher den Fahrbetrieb. Dazu kommt ein getrennter Bereich für alles rund um die Anlage, zuerst Beleuchtung, später bewegte Elemente [N]. Es geht um Stimmung auf der Anlage und darum, Lichter dort zu finden, wo sie stehen, statt in einer Adressliste [V].
 
-Ausgangslage [N]: Lampen in Gebäuden hängen heute an einfachen Schaltern. Geplant sind LED-Leisten oder LED-Module an einem Bus, angesteuert von einem ESP.
+Ausgangslage [N]: Lampen in Gebäuden hängen heute an einfachen Schaltern. Das sind Schalter von Hand, keine Decoder: Keine Lampe hängt heute an der Z21. Geplant sind LED-Leisten oder LED-Module an einem Bus, angesteuert von einem ESP; beides ist noch nicht vorhanden.
 
 ## Ziele
 - 3D-Plan der Anlage aus einem Baukasten: Grundfläche, Ebenen, Gelände, Häuser, Laternen, Bäume, Gleise in echten Maßen (cm) [N].
@@ -22,7 +22,7 @@ Ausgangslage [N]: Lampen in Gebäuden hängen heute an einfachen Schaltern. Gepl
 
 ## Muss nicht passieren (Anti-Ziele)
 - Licht darf Fahren, Stellwerk oder Nothalt weder verzögern noch blockieren, auch nicht bei nicht erreichbarem ESP.
-- Eine Lampe darf nie eine Weiche oder ein Signal der Anlage umstellen.
+- Eine Lampe darf nie eine Weiche oder ein Signal umstellen, die OpenStellwerk kennt (Gleisbild). Unbekannte Weichen kann das Programm nicht erkennen; deshalb bestätigt man beim Eintragen einer Z21-Adresse, dass dort nur die Lampe hängt [F].
 - Der Plan darf nie „an“ behaupten, wenn das Gerät nicht erreichbar ist.
 - Die übrige Oberfläche darf durch die 3D-Bibliothek nicht langsamer laden.
 
@@ -42,7 +42,7 @@ Ausgangslage [N]: Lampen in Gebäuden hängen heute an einfachen Schaltern. Gepl
 **Wer rechnet das Licht** [F]: Der Server hält den Sollzustand und schickt fertige Farben; WLED-Effekte, -Presets und -Segmente bleiben ungenutzt. So gelten Szenen über mehrere Geräte und die Z21 hinweg.
 
 ## Bedienung
-Vorlage ist der bediente und bestätigte Entwurf: Plan in der Mitte, Szenenleiste unten, Tafel mit Räumen rechts (Handy: unten). Darstellung **Miniatur** (Standard) und **Stelltisch**, je Browser gemerkt; das Weißmodell entfällt [N].
+Vorlage ist der bediente und bestätigte Entwurf (`2026-12-22-licht-und-szenen-entwurf/`, Bilder und Quelltext; Wegwerfcode, verbindlich sind Aussehen und Bedienung, nicht der Aufbau): Plan in der Mitte, Szenenleiste unten, Tafel mit Räumen rechts (Handy: unten). Darstellung **Miniatur** (Standard) und **Stelltisch**, je Browser gemerkt; das Weißmodell entfällt [N].
 
 - Neues Register „Licht“ unter „Bedienen“, ohne Zentrale das einzige Register neben dem heutigen Hinweis [F].
 - **Ansicht:** ziehen dreht, zwei Finger zoomen und verschieben. „Von oben“ ist derselbe Plan senkrecht gesehen, verschieben statt drehen; auf hochkanten Bildschirmen um 90° gedreht. Handy startet „Von oben“. Ebenen sind einzeln ausblendbar.
@@ -63,7 +63,7 @@ Terrain  { id, levelId, points: [x, y][], z, height }
 Track    { id, levelId, points: [x, y][], closed }
 SceneryObject { id, levelId, kind: "house" | "church" | "hall" | "lampGroup" | "tree" | "platform" | "street",
            name?, x, y, z, rot, w, d, floors?, roof?, color?, points?: [x, y][] }  // points: Laternen, Bäume
-Light    { id, objectId, name, output?: Output, color?: "#rrggbb" }   // Raum oder Lampengruppe
+Light    { id, objectId, name, output?: Output, color?: "#rrggbb", floor?, part?: "left" | "right" | "all" }   // Raum oder Lampengruppe
 Output   { type: "wled", deviceId, leds: [von, bis][] }  // Nummern ab 0, bis einschließlich
          | { type: "turnout", address, invert? } | { type: "ext", address, on, off }
 Device   { id, name, kind: "wled", host }
@@ -71,6 +71,8 @@ LightState { on, bri (1..100), color? }
 Scene    { id, name, fadeMs (0..60000), daylight?, entries: { lightId, on, bri?, color?, lively? }[] }
 LightRule { id, name, enabled, trigger, conditions, sceneId }
 ```
+`floor` und `part` legen fest, welche Fenster zum Raum gehören [F]. Neue Räume verteilt der Editor der Reihe nach von unten, zwei je Etage; ein einzelner Raum bekommt die ganze Etage. Der Administrator kann es ändern.
+
 Dateien: `scenery.json` (Plan und Lichter), `lighting.json` (Geräte, Szenen, Regeln, Automatik an/aus), `lighting-state.json` (letzter Sollzustand, nicht in der Sicherung). Grenzen [F]: 500 Objekte, 1000 Lichter, 16 Geräte, 100 Szenen, 100 Regeln, Grundfläche bis 2000 × 2000 cm.
 
 Gelöschte Lichter verschwinden aus Szenen. Regeln mit fehlender Szene, fehlendem Block oder fehlender Fahrstraße laufen nicht und sind markiert, wie bei den Gleisbild-Regeln.
@@ -82,10 +84,14 @@ Gelöschte Lichter verschwinden aus Szenen. Regeln mit fehlender Szene, fehlende
 - Je Gerät höchstens eine Anfrage gleichzeitig, Zeitgrenze 2 s, nur der neueste Stand wartet. Kein Folgen von Weiterleitungen, Antwort begrenzt.
 - Alle 10 s Erreichbarkeit prüfen; nach Wiederkehr oder Neustart des ESP kompletten Sollzustand senden.
 - LED-Typ, Farbreihenfolge und Strombegrenzung stellt man in WLED ein; die Anleitung erklärt es.
-- **Vor dem Bau am echten ESP messen** (Doku schweigt): ob Haupt- und Segmenthelligkeit auf `seg.i` wirken, Gammakorrektur, Verhalten von `transition` bei `seg.i`, machbare Anfragerate. Überblenden: WLED-`transition`, falls es bei Einzel-LEDs wirkt; sonst Zwischenschritte vom Server mit der gemessenen Rate; reicht die nicht, DDP (UDP 4048) nur während des Übergangs und danach der Endstand per JSON.
-- Ein WLED-Simulator für Tests und Entwicklung gehört dazu; ohne ESP ist sonst nichts prüfbar.
+- **Am echten ESP messen** (Doku schweigt): ob Haupt- und Segmenthelligkeit auf `seg.i` wirken, Gammakorrektur, Verhalten von `transition` bei `seg.i`, machbare Anfragerate. Überblenden: WLED-`transition`, falls es bei Einzel-LEDs wirkt; sonst Zwischenschritte vom Server mit der gemessenen Rate; reicht die nicht, DDP (UDP 4048) nur während des Übergangs und danach der Endstand per JSON.
+- **Reihenfolge** [F]: Es beginnt ohne Hardware mit Plan, Editor und einem WLED-Simulator, der das dokumentierte Verhalten nachbildet. Überblendet wird zunächst mit Zwischenschritten vom Server. Gemessen wird, sobald ein ESP mit LEDs da ist, danach werden Simulator und Treiber angepasst. Stufe 1 wird erst nach diesem Test veröffentlicht.
 
-**Z21:** `setTurnout` und `setExtAccessory` der vorhandenen Station, höchstens ein Schaltbefehl je 100 ms, damit Fahrbefehle Vorrang behalten [F]. Adressen, die das Gleisbild benutzt, lehnt der Server beim Speichern beider Seiten ab. Ohne Verbindung bleibt der Sollzustand vorgemerkt und wird nach dem Verbinden gesendet. Kein Dimmen; Überblendung schaltet am Anfang (an) oder Ende (aus).
+**Z21** [F]: `setTurnout` und `setExtAccessory` der vorhandenen Station. Der Treiber kommt in Stufe 1 zuletzt.
+- Lampenbefehle laufen durch dieselbe Warteschlange wie die Weichen des Gleisbilds (`SignalBox`, 250 ms Abstand), aber nachrangig: Weichen und Signale kommen immer zuerst. 100 Lampen brauchen so rund 25 s.
+- Unterstützt werden Decoder, die nach dem kurzen Schaltimpuls (150 ms) ihren Zustand halten. Decoder, die nur während des Impulses leuchten, gehen nicht; die Anleitung sagt das.
+- **Adressen:** Benutzt das Gleisbild eine Adresse, hat es Vorrang. Der Server lehnt sie beim Eintragen einer Lampe ab. Kommt sie später durch Bearbeiten, Wiederherstellen oder Demo ins Gleisbild, wird die Lampe nicht mehr geschaltet und als „Adresse belegt“ markiert. Die Register „Weichen“ und „Signale“ verweigern Adressen von Lampen mit Hinweis auf „Licht“.
+- Ohne Verbindung bleibt der Sollzustand vorgemerkt und wird nach dem Verbinden gesendet. Kein Dimmen; Überblendung schaltet am Anfang (an) oder Ende (aus).
 
 **Testen am Haus:** „LED suchen“ lässt im Editor eine gewählte LED-Nummer aufleuchten und stellt danach den Sollzustand wieder her [F].
 
@@ -99,7 +105,10 @@ Gelöschte Lichter verschwinden aus Szenen. Regeln mit fehlender Szene, fehlende
 
 ## Automatik
 - **Auslöser** [V]: Uhrzeit (Fahrplanuhr oder echte Uhrzeit, je Regel), Block belegt oder frei mit Haltezeit, Fahrstraße eingestellt oder aufgelöst. **Bedingungen** (optional): Zeitraum, Block-Zustand. **Aktion:** Szene starten.
-- Zeitregeln feuern beim Überschreiten der Uhrzeit. Werden mehrere übersprungen (Uhr gestellt, schneller Lauf, Server war aus), gilt nur die letzte fällige. Stellt man die Uhr zurück, gilt die letzte Regel vor der neuen Uhrzeit [F]. Bei gleicher Uhrzeit gilt die Reihenfolge der Liste.
+- Zeitregeln feuern beim Überschreiten der Uhrzeit, für Fahrplanuhr und echte Uhrzeit getrennt. Szenen dürfen Teile der Anlage betreffen, deshalb werden mehrere übersprungene Regeln alle der Reihe nach verrechnet und nur das Endergebnis wird gesendet [F]. Bei gleicher Uhrzeit gilt die Reihenfolge der Liste. Regeln mit nicht erfüllter Bedingung zählen nicht.
+- **Uhr stellen** (vor oder zurück) [F]: Es gilt der Zustand, den die Zeitregeln der letzten 24 Stunden bis zur neuen Uhrzeit ergeben, also auch die letzte Regel des Vortags.
+- **Nach einem Neustart** [F]: Der gespeicherte Zustand gilt samt Handänderungen. Darauf werden nur Regeln nach echter Uhrzeit angewendet, die während der Pause fällig wurden (höchstens 24 Stunden); dafür merkt sich der Server den letzten Prüfzeitpunkt. Für die Fahrplanuhr wird nichts nachgeholt, sie stand still.
+- Die Bedingung „Zeitraum“ nennt ihre Uhr selbst; eine stehende Fahrplanuhr zählt mit ihrer angezeigten Zeit [F]. Zeiträume über Mitternacht sind erlaubt.
 - Hand geht vor: Handänderungen bleiben, bis eine Szene dieses Licht ändert. Ein Schalter hält die ganze Automatik an; beim Wiedereinschalten wird nichts nachgeholt [F].
 - Erstes Lesen der Melder nach dem Verbinden löst nichts aus; ausgefallene Melder gelten weder als belegt noch frei; höchstens eine Auslösung je Regel alle 2 s (wie Gleisbild-Regeln).
 - Die Gleisbild-Regeln und Lok-Automatismen bleiben unverändert.
@@ -107,7 +116,7 @@ Gelöschte Lichter verschwinden aus Szenen. Regeln mit fehlender Szene, fehlende
 ## Störungen
 - **Nothalt und Gleisspannung aus:** ESP-Licht bleibt an, Szenen und Automatik laufen weiter [V]. Lampen am Gleisstrom können ausgehen; nach dem Wiedereinschalten sendet der Server den Sollzustand erneut.
 - **Gerät weg:** betroffene Räume „nicht erreichbar“, grau im Plan; Schalten bleibt möglich und wird vorgemerkt. Ein Eintrag im Verlauf beim Ausfall und bei der Rückkehr.
-- **Serverneustart:** der gespeicherte Sollzustand gilt weiter, auch „bewohnt“. Beim Beenden bleibt das Licht, wie es ist.
+- **Serverneustart:** der gespeicherte Sollzustand gilt weiter, auch „bewohnt“; verpasste Zeitregeln siehe Automatik. Beim Beenden bleibt das Licht, wie es ist.
 - **WLED von außen bedient:** OpenStellwerk übernimmt das nicht und stellt seinen Stand beim nächsten Schalten, spätestens beim Prüfen alle 10 s, wieder her [F].
 
 ## Schnittstelle

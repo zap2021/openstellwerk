@@ -1,0 +1,20 @@
+<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Entwurf: Licht und Szenen</title><style>
+:root{--lit:#ffb81c;--bg:#0d151c;--fg:#e3eaf0;--muted:#8fa1b0;--line:#2b3a47;--key:#25333f;--field:#162330;--slot:#0a1016}
+*{box-sizing:border-box}html,body{height:100%;margin:0}body{background:var(--bg);color:var(--fg);font:15px/1.4 Barlow,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button{font:inherit;color:inherit;background:var(--key);border:1px solid var(--line);border-radius:3px;min-height:44px;padding:6px 14px;cursor:pointer}button:hover{border-color:var(--fg)}button.active{background:var(--slot);font-weight:600;box-shadow:inset 0 -4px 0 var(--lit)}:focus-visible{outline:2px solid var(--lit);outline-offset:2px}
+header,footer{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line)}footer{border:0;border-top:1px solid var(--line)}
+h1{font-size:18px;margin:0 auto 0 0}h1 small{color:var(--muted);font-weight:400;margin-left:8px;font-size:13px}.grp{display:flex;gap:4px;align-items:center;flex-wrap:wrap}.grp>span{color:var(--muted);font-size:13px;margin-right:4px}
+main{position:relative;flex:1;min-height:0}#view{position:absolute;inset:0;touch-action:none}canvas{display:block}
+#panel{position:absolute;right:12px;top:12px;width:290px;max-height:calc(100% - 24px);overflow:auto;background:var(--field);border:1px solid var(--line);border-radius:3px;padding:12px;display:none}#panel.open{display:block}
+.ph{display:flex;justify-content:space-between;gap:8px;margin-bottom:10px}.ph b{font-size:19px;display:block}.ph small,.hint{color:var(--muted);font-size:13px}.all{width:100%;margin-bottom:8px}.room{margin:6px 0}.room button{width:100%;display:flex;align-items:center;gap:10px;text-align:left}.room span{flex:1}.room em{font-style:normal;color:var(--muted);font-size:13px}.room i{width:14px;height:14px;border-radius:50%;border:1px solid var(--muted)}.room input{width:100%;accent-color:var(--lit);height:28px;margin:0}
+#time{flex:1;min-width:160px;accent-color:var(--lit);height:32px}#clock{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
+#toast{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:var(--slot);border:1px solid var(--lit);padding:8px 14px;border-radius:3px;opacity:0;transition:opacity .2s;pointer-events:none}#toast.show{opacity:1}
+@media(max-width:620px){header,footer{padding:6px 10px;gap:6px 10px}h1{width:100%;font-size:16px}button{padding:4px 10px}#panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:46%}}
+</style></head><body>
+<header><h1>Licht und Szenen<small>Entwurf, nichts ist angeschlossen</small></h1>
+<div class="grp"><span>Aussehen</span><button data-look="mini" class="active">Miniatur</button><button data-look="weiss">Weißmodell</button><button data-look="pult">Stelltisch</button></div>
+<div class="grp"><button data-mode="3d">3D</button><button data-mode="2d">Von oben</button><button id="level">Ebene: oben</button></div></header>
+<main><div id="view"></div><div id="toast" role="status"></div><aside id="panel"></aside></main>
+<footer><div class="grp"><span>Szene</span><button data-scene="Tag">Tag</button><button data-scene="Abend">Abend</button><button data-scene="Nacht">Nacht</button><button data-scene="Alles aus">Alles aus</button></div>
+<div class="grp" style="flex:1;flex-wrap:nowrap"><span>Fahrplanuhr</span><span id="clock" style="color:var(--fg);font-size:24px"></span><input type="range" id="time" min="0" max="1439" aria-label="Fahrplanuhr"></div><button id="play">Uhr laufen lassen</button></footer>
+<script>/*JS*/</script></body></html>
