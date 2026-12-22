@@ -248,14 +248,24 @@ describe("WledDriver", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
-  it("meldet den ersten Kontakt nicht als Wiederkehr", async () => {
+  it("meldet die Rückkehr auch, wenn das Gerät schon beim Start fehlte", async () => {
     const { sim, port, host } = await simulator();
     await sim.close();
     const { d, log } = driver(host);
     await until(() => log.mock.calls.length > 0);
     await sim.listen(port);
     await until(() => d.views()[0]!.online);
-    expect(log.mock.calls).toEqual([["ESP „Stadt“ nicht erreichbar", false]]);
+    expect(log.mock.calls).toEqual([["ESP „Stadt“ nicht erreichbar", false], ["ESP „Stadt“ wieder erreichbar", true]]);
+  });
+
+  it("meldet keine Wiederkehr, wenn vorher kein Ausfall gemeldet wurde", async () => {
+    const { sim, host } = await simulator();
+    sim.hang = true;
+    const { d, log } = driver(host, { timeoutMs: 100 });
+    await until(() => sim.requests > 0);
+    sim.hang = false; // ein Fehlversuch, dann der erste Kontakt
+    await until(() => d.views()[0]!.online);
+    expect(log).not.toHaveBeenCalled();
   });
 
   it("bricht bei einem hängenden Gerät nach timeoutMs ab", async () => {

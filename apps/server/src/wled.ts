@@ -104,7 +104,6 @@ interface Link {
   timer?: NodeJS.Timeout;
   failures: number;
   online: boolean;
-  seen: boolean;
   down: boolean;
   message?: string;
   info?: Info;
@@ -199,7 +198,7 @@ export class WledDriver implements LightDriver {
     }
     for (const device of devices) {
       if (this.links.has(device.id)) continue;
-      const link: Link = { device, stop: new AbortController(), areas: [], key: "", sent: new Map(), again: false, full: true, failures: 0, online: false, seen: false, down: false };
+      const link: Link = { device, stop: new AbortController(), areas: [], key: "", sent: new Map(), again: false, full: true, failures: 0, online: false, down: false };
       this.links.set(device.id, link);
       this.take(link, byDevice);
       this.poll(link);
@@ -266,8 +265,8 @@ export class WledDriver implements LightDriver {
   }
 
   private succeeded(link: Link): void {
-    if (link.down && link.seen) this.log(link, "wieder erreichbar", true);
-    Object.assign(link, { failures: 0, online: true, seen: true, down: false, message: undefined });
+    if (link.down) this.log(link, "wieder erreichbar", true);
+    Object.assign(link, { failures: 0, online: true, down: false, message: undefined });
     this.notify();
   }
 

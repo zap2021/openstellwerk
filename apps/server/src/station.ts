@@ -156,6 +156,9 @@ export interface OperatorCommand { address?: number; kind: "drive" | "stop" | "e
 
 const POWER_OFF = "Die Gleisspannung ist aus. Bitte erst einschalten, dann die Fahrstufe einstellen.";
 
+/** Jeder offene Browser hört hier mit, dazu ein knappes Dutzend Module: Nodes Vorgabe von 10 warnt sonst schon beim dritten Tab vor einem Speicherleck. */
+const MAX_LISTENERS = 100;
+
 export class Station extends EventEmitter<{ state: [StationState]; loconet: [LocoNetLine]; connected: []; operator: [OperatorCommand]; resync: []; locoChange: [LocoInfo | undefined, LocoInfo]; locosReset: [] }> {
   /** Set by the demo mode; shown in the snapshot so the UI can say it is not real. */
   demo = false;
@@ -200,6 +203,8 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
 
   constructor(readonly garage = new Garage()) {
     super();
+    this.setMaxListeners(MAX_LISTENERS);
+    this.client.setMaxListeners(MAX_LISTENERS);
     this.ramp = new RampController({
       send: (addr, speed, forward) => {
         this.client.send(cmd.setLocoDrive(addr, speed, forward));

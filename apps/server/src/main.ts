@@ -238,7 +238,6 @@ app.put<{ Params: { addr: string }; Body: { mode: string } }>("/api/turnout/:add
 /* ---------- history: what the layout and the server did ---------- */
 const history = new EventLog(path.join(dataDir, "history.json"));
 registerHistoryRoutes(app, history);
-for (const f of JsonFile.damagedFiles) history.add("system", `${f} war beschädigt und wurde nicht geladen; das Original bleibt als Kopie im Datenordner`, false);
 let wasConnected = false;
 station.on("state", (st) => {
   if (st.connected === wasConnected) return;
@@ -390,6 +389,9 @@ registerLocoImageRoutes(app, station.garage, locoImages, () => station.notify())
 
 /* ---------- backup: everything the user maintains that the Z21 does not store ---------- */
 registerBackupRoutes(app, new BackupService(station.garage, box, cameraStore, trains, runner, locoImages, () => station.notify(), { automations: automationStore, achievements, users, layoutRules: ruleStore, calibration: calibrationStore, scenery: sceneryStore, lighting: lightDevices }));
+
+// Erst hier haben alle Speicher ihre Datei gelesen.
+for (const f of JsonFile.damagedFiles) history.add("system", `${f} war beschädigt und wurde nicht geladen; das Original bleibt als Kopie im Datenordner`, false);
 
 /* Repository auf GitHub. Ein Eintrag aus der Zeit vor dem Umzug (Forgejo, sebastian/…) wird ignoriert. */
 const updateRepo = (() => { const r = setting("UPDATE_REPO"); return r && !/^sebastian\/(z21-web|openstellwerk)$/.test(r) ? r : "zap2021/openstellwerk"; })();
