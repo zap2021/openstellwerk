@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { EMPTY_SCENERY, validateScenery, type Scenery } from "@openstellwerk/scenery";
 import { JsonFile } from "./json-file.js";
@@ -6,6 +7,9 @@ import { JsonFile } from "./json-file.js";
  * Plan der Anlage (Häuser, Gleise, Lichter): eine Datei, ein Stand (`rev`). Wer mit altem Stand speichert, wird abgewiesen
  * und behält seinen Entwurf im Browser. Der Stand geht über station.addExtra an alle Browser, die den Plan dann neu laden.
  */
+
+/** Beispielplan, relativ zu dieser Datei (repo/docs). */
+const EXAMPLE = new URL("../../../docs/beispiel-licht.json", import.meta.url);
 
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 
@@ -50,5 +54,9 @@ export class SceneryStore {
 
 export function registerSceneryRoutes(app: FastifyInstance, store: SceneryStore): void {
   app.get("/api/scenery", async () => store.get());
+  // Nur lesen: Übernommen wird er im Editor, gespeichert wie jeder andere Entwurf
+  app.get("/api/scenery/example", async (): Promise<Scenery> => {
+    try { return validateScenery(JSON.parse(readFileSync(EXAMPLE, "utf8"))); } catch (e) { throw httpError(500, `Der Beispielplan lässt sich nicht lesen: ${(e as Error).message}`); }
+  });
   app.put<{ Body: unknown }>("/api/scenery", { bodyLimit: 4 * 1024 * 1024 }, async (req) => store.save(req.body));
 }

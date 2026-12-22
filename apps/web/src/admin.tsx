@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { api, type Camera, type LocoNetLine, type SessionUser, type StationState } from "./api";
 import { BackupPanel } from "./backup";
 import { SystemStatusPage } from "./system-status";
@@ -8,6 +8,7 @@ import { CamerasTab } from "./camera";
 import { ifSure } from "./confirm";
 import { BoostersTab, ClockTab, DeviceTab, RmBusTab } from "./devices";
 import { LayoutEditorPage } from "./layout";
+import { LoadFailed } from "./load-failed";
 import { LayoutRulesPage } from "./layout-rules";
 import { CalibrationPage } from "./calibration";
 import { HistoryPage, UpdatePage } from "./system";
@@ -23,14 +24,20 @@ type Run = (p: Promise<unknown>) => Promise<void>;
 const post = (url: string, body?: unknown) => api("POST", url, body);
 const put = (url: string, body?: unknown) => api("PUT", url, body);
 
+/** Bringt three.js mit und lädt deshalb erst beim Öffnen; three teilt es sich mit dem Register „Licht“. */
+const SceneryEditorPage = lazy(() => import("./scenery-editor").catch(() => ({
+  default: () => <LoadFailed what="Die Teile zum Bearbeiten des Plans" reason="Die Verbindung ist unterbrochen, oder der Server wurde aktualisiert." retry={() => window.location.reload()} />,
+})));
+
 export type AdminPage =
-  | "station" | "network" | "update" | "history" | "layout" | "rules" | "trains" | "locos" | "timetable" | "cameras" | "users" | "achievements" | "backup" | "cv" | "calibration" | "rmbus" | "clock" | "boosters" | "device"
+  | "station" | "network" | "update" | "history" | "layout" | "scenery" | "rules" | "trains" | "locos" | "timetable" | "cameras" | "users" | "achievements" | "backup" | "cv" | "calibration" | "rmbus" | "clock" | "boosters" | "device"
   | "railcom" | "loconet" | "detectors" | "monitor" | "system";
 
 /** The administration area, grouped; the order here is the order in the navigation. */
 export const ADMIN_GROUPS: { title: string; icon: IconName; pages: [AdminPage, string][] }[] = [
   { title: "Verbindung", icon: "connection", pages: [["station", "Zentrale und Demo"], ["network", "Netzwerk"], ["update", "Update"], ["system", "Systemstatus"]] },
   { title: "Anlage", icon: "layout", pages: [["layout", "Gleisbild bearbeiten"], ["rules", "Regeln"], ["trains", "Züge"], ["locos", "Loks suchen"], ["timetable", "Fahrplan"], ["cameras", "Kameras einrichten"], ["users", "Benutzer"], ["achievements", "Erfolge"], ["backup", "Datensicherung"]] },
+  { title: "Licht", icon: "light", pages: [["scenery", "Plan bearbeiten"]] },
   { title: "Programmieren", icon: "program", pages: [["cv", "CV-Programmierung"], ["calibration", "Einmessen"]] },
   { title: "Hardware", icon: "hardware", pages: [["rmbus", "R-BUS"], ["clock", "Modellbahn-Uhr"], ["boosters", "Booster"], ["device", "Gerät"]] },
   { title: "Diagnose", icon: "diagnostics", pages: [["history", "Verlauf"], ["railcom", "RailCom"], ["loconet", "LocoNet"], ["detectors", "Melder"], ["monitor", "Rohdaten"]] },
@@ -40,12 +47,12 @@ export const ADMIN_GROUPS: { title: string; icon: IconName; pages: [AdminPage, s
 const COLLAPSIBLE = ["Hardware", "Diagnose"];
 
 /** Pages that start with a heading of their own; the others get the page title from the navigation. */
-const HAS_OWN_HEADING: AdminPage[] = ["station", "update", "history", "layout", "rules", "calibration", "trains", "timetable", "cameras", "backup"];
+const HAS_OWN_HEADING: AdminPage[] = ["station", "update", "history", "layout", "scenery", "rules", "calibration", "trains", "timetable", "cameras", "backup"];
 
 /** A Z21 offers everything; zLink boosters/decoders (behind a 10838 Z21 pro LINK) only a small part of the protocol. */
 export function adminPages(state?: StationState): AdminPage[] {
   const kind = state?.hw?.kind;
-  const always: AdminPage[] = ["station", "update", "system", "history", "cameras", "users", "achievements", "backup", "monitor"];
+  const always: AdminPage[] = ["station", "update", "system", "history", "cameras", "users", "achievements", "backup", "monitor", "scenery"];
   if (!state?.connected) return [...always, ...(state ? (["layout", "rules", "trains", "timetable"] as AdminPage[]) : [])];
   if (kind === "booster") return [...always, "device"];
   if (kind === "decoder") return [...always, "device", "cv"];
@@ -307,6 +314,11 @@ export function AdminView({ me, state, wire, watchWire, loconet, clearWire, clea
           {current === "backup" && <BackupPanel run={run} />}
           {current === "monitor" && <Monitor wire={wire} clear={clearWire} watch={watchWire} />}
           {current === "layout" && state && <LayoutEditorPage state={state} run={run} fresh={fresh} done={() => go({ area: "admin", page: "station" })} />}
+          {current === "scenery" && state && (
+            <Suspense fallback={<p className="hint" role="status">Plan wird geladen …</p>}>
+              <SceneryEditorPage state={state} run={run} fresh={fresh} toLight={() => go({ area: "operate", page: "light" })} />
+            </Suspense>
+          )}
           {current === "rules" && state && <LayoutRulesPage layout={state.layout} run={run} />}
           {current === "calibration" && state && <CalibrationPage state={state} run={run} />}
           {current === "trains" && state && <TrainsPage state={state} run={run} />}

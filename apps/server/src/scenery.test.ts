@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EMPTY_SCENERY, type Scenery } from "@openstellwerk/scenery";
+import { EMPTY_SCENERY, validateScenery, type Scenery } from "@openstellwerk/scenery";
 import { JsonFile } from "./json-file.js";
 import { requiredRole } from "./roles.js";
 import { registerSceneryRoutes, SceneryStore } from "./scenery.js";
@@ -116,5 +116,16 @@ describe("Routen", () => {
   it("lässt Benutzer lesen, aber nicht speichern", () => {
     expect(requiredRole("GET", "/api/scenery")).toBe("user");
     expect(requiredRole("PUT", "/api/scenery")).toBe("admin");
+  });
+
+  it("liefert den Beispielplan, ohne ihn zu speichern, und nur Administratoren", async () => {
+    const app = Fastify(), store = new SceneryStore();
+    registerSceneryRoutes(app, store);
+    const res = await app.inject({ method: "GET", url: "/api/scenery/example" });
+    expect(res.statusCode).toBe(200);
+    expect(validateScenery(res.json()).objects.length).toBeGreaterThanOrEqual(200);
+    expect(store.get()).toEqual(EMPTY_SCENERY);
+    expect(requiredRole("GET", "/api/scenery/example")).toBe("admin");
+    await app.close();
   });
 });

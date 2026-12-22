@@ -1,6 +1,6 @@
 import {
-  Box3, CanvasTexture, Color, DirectionalLight, EdgesGeometry, BoxGeometry, Group, HemisphereLight, LineBasicMaterial, LineSegments, MOUSE, OrthographicCamera, PCFShadowMap,
-  PerspectiveCamera, Quaternion, Raycaster, Scene, Sprite, SpriteMaterial, SRGBColorSpace, TOUCH, Vector2, Vector3, WebGLRenderer,
+  Box3, BufferGeometry, CanvasTexture, Color, DirectionalLight, EdgesGeometry, BoxGeometry, Group, HemisphereLight, InstancedMesh, Line, LineBasicMaterial, LineSegments, Matrix4, MOUSE, OrthographicCamera, PCFShadowMap,
+  PerspectiveCamera, Points, PointsMaterial, Quaternion, Raycaster, Scene, Sprite, SpriteMaterial, SRGBColorSpace, TOUCH, Vector2, Vector3, WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { Light, Point, Scenery } from "@openstellwerk/scenery";
@@ -11,15 +11,19 @@ import { atmosphere, glowOpacity, isLost, paneColor, paneLight, type Look } from
 export type { Look } from "./looks";
 
 export interface PlanSceneOptions {
-  /** Angetipptes Objekt, ohne Angabe daneben getippt. */
-  pick: (objectId?: string) => void;
+  /** Angetipptes Objekt, ohne Angabe daneben getippt; `at` ist die Stelle auf dem Bildschirm. */
+  pick: (objectId: string | undefined, at: { clientX: number; clientY: number }) => void;
   /** Der Browser hat die Grafik weggenommen und nicht zurückgegeben: Hier kommt kein Bild mehr. */
   lost: () => void;
   /** Welche Objekte Antippen trifft; durch die übrigen geht es hindurch. Fehlt es, sind es alle. */
   pickable?: (objectId: string) => boolean;
 }
 
-const TAP_PX = 7, LOST_MS = 3000, SIGN_PX = 26, SIGN_TOP_PX = 18; // von oben kleiner, sonst verdeckt es am Handy das ganze Haus
+/** Linie im Plan, die gerade gezeichnet wird oder gewählt ist; `height` über der Ebene. */
+export interface Sketch { levelId: string; points: Point[]; closed: boolean; height: number }
+
+export const TAP_PX = 7;
+const LOST_MS = 3000, SIGN_PX = 26, SIGN_TOP_PX = 18; // von oben kleiner, sonst verdeckt es am Handy das ganze Haus
 
 interface Size { w: number; h: number }
 export interface TopTurn { portrait: boolean; tall: boolean }
@@ -62,6 +66,8 @@ export class PlanScene {
   private hemi = new HemisphereLight(0xffffff, 0x556655, 1);
   private sun = new DirectionalLight(0xffffff, 2);
   private mark = new LineSegments(new EdgesGeometry(new BoxGeometry(1, 1, 1)), new LineBasicMaterial({ color: "#ffb81c" }));
+  private line = new Line(new BufferGeometry(), new LineBasicMaterial({ color: "#ffb81c", depthTest: false }));
+  private dots = new Points(this.line.geometry, new PointsMaterial({ color: "#ffb81c", size: 9, sizeAttenuation: false, depthTest: false }));
   private signs = new Group();
   private signMaterial = new SpriteMaterial({ map: warningSign(), depthTest: false, depthWrite: false });
   private resizes: ResizeObserver;
@@ -94,7 +100,8 @@ export class PlanScene {
     this.sun.shadow.normalBias = 0.4;
     this.mark.matrixAutoUpdate = false;
     this.mark.visible = false;
-    this.scene.add(this.hemi, this.sun, this.mark, this.signs);
+    for (const o of [this.line, this.dots]) { o.visible = false; o.frustumCulled = false; o.renderOrder = 9; }
+    this.scene.add(this.hemi, this.sun, this.mark, this.signs, this.line, this.dots);
     host.append(canvas);
     this.controls = new OrbitControls(this.persp, canvas);
     this.controls.enableDamping = false;
@@ -199,12 +206,54 @@ export class PlanScene {
     this.paint();
   }
 
-  groundAt(clientX: number, clientY: number, levelId: string): Point | undefined {
+  /** Wo die Stelle auf dem Bildschirm die Ebene trifft, oder eine Fläche `height` darüber. */
+  groundAt(clientX: number, clientY: number, levelId: string, height = 0): Point | undefined {
     const level = this.scenery?.levels.find((l) => l.id === levelId);
-    return level && groundPoint(this.rayAt(clientX, clientY).ray, this.board, level.z);
+    return level && groundPoint(this.rayAt(clientX, clientY).ray, this.board, level.z + height);
   }
 
-  objectAt(clientX: number, clientY: number): string | undefined { return this.hitAt(clientX, clientY); }
+  /** Alle Objekte zählen, anders als beim Antippen auch die, die `pickable` ausnimmt. */
+  objectAt(clientX: number, clientY: number, only?: (objectId: string) => boolean): string | undefined { return this.hitAt(clientX, clientY, only); }
+
+  /**
+   * Rückt ein Objekt beim Ziehen, ohne den Plan neu zu bauen; der nächste `setScenery` gilt wieder. Lichtschein und die Kanten
+   * des Stelltischs liegen je Ebene in einem Stück und bleiben so lange stehen.
+   */
+  shiftObject(id: string, x: number, y: number, z: number): void {
+    const g = this.built?.objects.get(id), level = g?.parent;
+    if (!g || !level) return;
+    const by = new Vector3(x - this.board.w / 2, z, y - this.board.d / 2).sub(g.position);
+    if (!by.lengthSq()) return;
+    g.position.add(by);
+    g.updateMatrix();
+    g.updateMatrixWorld(true);
+    // Stämme, Kronen und Masten aller Objekte einer Ebene stehen gemeinsam in einem Bündel
+    const m = new Matrix4(), step = new Matrix4().makeTranslation(by);
+    for (const batch of level.children) {
+      const ids = batch.userData.ids as string[] | undefined;
+      if (!ids || !(batch instanceof InstancedMesh)) continue;
+      ids.forEach((owner, i) => {
+        if (owner !== id) return;
+        batch.getMatrixAt(i, m);
+        batch.setMatrixAt(i, m.premultiply(step));
+        batch.instanceMatrix.needsUpdate = true;
+        batch.boundingSphere = null; // sonst trifft Antippen nur, wo es vorher stand
+      });
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+    this.select(this.selected);
+  }
+
+  setSketch(s?: Sketch): void {
+    const level = this.scenery?.levels.find((l) => l.id === s?.levelId);
+    this.line.visible = this.dots.visible = !!s && !!level;
+    if (s && level) {
+      const at = s.points.map(([x, y]) => new Vector3(x - this.board.w / 2, level.z + s.height + 0.9, y - this.board.d / 2));
+      this.line.geometry.dispose();
+      this.line.geometry = this.dots.geometry = new BufferGeometry().setFromPoints(s.closed && at[0] ? [...at, at[0]] : at);
+    }
+    this.redraw();
+  }
 
   /** Solange ein Objekt gezogen wird, bleibt die Ansicht stehen. */
   setDragging(on: boolean): void { this.controls.enabled = !on; }
@@ -221,6 +270,9 @@ export class PlanScene {
     this.built?.dispose();
     this.mark.geometry.dispose();
     this.mark.material.dispose();
+    this.line.geometry.dispose();
+    this.line.material.dispose();
+    this.dots.material.dispose();
     this.signMaterial.map?.dispose();
     this.signMaterial.dispose();
     this.sun.dispose();
@@ -380,7 +432,7 @@ export class PlanScene {
     const { down } = this;
     this.down = undefined;
     if (!down || down.id !== e.pointerId || !this.controls.enabled || Math.hypot(e.clientX - down.x, e.clientY - down.y) > TAP_PX) return;
-    this.o.pick(this.hitAt(e.clientX, e.clientY, this.o.pickable));
+    this.o.pick(this.hitAt(e.clientX, e.clientY, this.o.pickable), e);
   };
 
   private onLost = (e: Event) => { e.preventDefault(); this.contextGone = true; this.awaitContext(); };

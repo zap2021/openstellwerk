@@ -4,11 +4,12 @@ import type { LightView } from "../api";
 export type Look = "mini" | "pult";
 export type Role = "board" | "grass" | "hill" | "street" | "ballast" | "rail" | "wall" | "wall3" | "roof" | "roof2" | "trunk" | "tree" | "pole";
 
-const COLORS: Record<Look, Record<Role | "glass" | "lost", string>> = {
+export const COLORS: Record<Look, Record<Role | "glass" | "lost", string>> = {
   mini: { board: "#7d6a55", grass: "#7fa564", hill: "#6f9857", street: "#8c8f93", ballast: "#8a7f73", rail: "#4b4038", wall: "#e9dcc3", wall3: "#b9c6cc", roof: "#a4503a", roof2: "#5d646c", trunk: "#6b4d35", tree: "#4f7f45", pole: "#3b4248", glass: "#5a6a75", lost: "#a3a3a3" },
   pult: { board: "#1d2d3b", grass: "#162330", hill: "#1b2b39", street: "#223443", ballast: "#c4d0da", rail: "#c4d0da", wall: "#25384a", wall3: "#25384a", roof: "#2f465a", roof2: "#2f465a", trunk: "#22405a", tree: "#1f3a3c", pole: "#8fa1b0", glass: "#0d151c", lost: "#6d7780" },
 };
-const WARM = "#ffc46b";
+/** Lichtfarbe ohne eigene Angabe. */
+export const WARM = "#ffc46b";
 
 /** Farben der Bauteile: ein Material je Rolle, eigene Wandfarben kommen dazu. Der Stelltisch kennt keine eigenen Farben. */
 export class Palette {

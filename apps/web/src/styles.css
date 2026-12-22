@@ -567,3 +567,40 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
   /* deckender Rand hinter dem Nothalt, sonst scheint dort die Liste durch */
   .shell:has(.estop-dock) .light-panel, .shell:has(.estop-dock) .plan-stage .light-panel { max-height: calc(46vh + 72px); padding-bottom: 14px; border-bottom: calc(72px + env(safe-area-inset-bottom, 0px)) solid var(--bg); }
 }
+
+/* ---- Plan bearbeiten: Palette, Plan, Eigenschaften. Bis 1300 px weicht die Seitenleiste der Auswahl oben, der Plan braucht den Platz ---- */
+.scenery-narrow { display: none; }
+.scenery-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.scenery-head h2 { margin: 0 auto 0 0; }
+.scenery-conflict { margin-bottom: 10px; display: flex; align-items: center; gap: 8px; cursor: default; } .scenery-conflict span { flex: 1; }
+.scenery-work { --work: clamp(340px, calc(100vh - 346px), 46vw); --work: clamp(340px, calc(100dvh - 346px), 46vw); display: grid; grid-template-columns: 116px minmax(0, 1fr) 276px; gap: 12px; align-items: start; }
+.scenery-palette { display: flex; flex-direction: column; gap: 4px; }
+.scenery-palette button { display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 4px 8px; text-align: left; font-size: 14px; } .scenery-palette svg { flex: none; }
+.scenery-plan .plan-tools { margin: 0 0 8px; } .scenery-plan .plan-stage { height: var(--work); }
+.plan-canvas.aim canvas { cursor: crosshair; }
+.scenery-status { display: flex; align-items: center; gap: 8px; min-height: 48px; } .scenery-status .hint { flex: 1; }
+.scenery-empty { position: absolute; left: 12px; right: 12px; top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; background: var(--field); border: 1px solid var(--line); border-radius: var(--radius); }
+.scenery-empty span { flex: 1 1 260px; }
+.scenery-side { max-height: calc(var(--work) + 48px); overflow: auto; overscroll-behavior: contain; }
+.shell:has(.estop-dock) .scenery-side { max-height: calc(var(--work) + 24px); } /* unten rechts liegt der Nothalt */
+.scenery-side .panel { margin: 0 0 8px; padding: 1px 12px 12px; } .scenery-side .form { grid-template-columns: minmax(0, 1fr); gap: 8px 10px; }
+.scenery-side .form.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.scenery-side :is(input, select) { width: 100%; min-height: 38px; } .scenery-side input[type=checkbox] { width: auto; min-height: 0; }
+.scenery-side select { background: var(--surface); } .scenery-side .warn { color: var(--warn); }
+.scenery-side input[type=color] { padding: 3px; } .level-row input { padding: 6px 8px; }
+.color-field, .turn-keys { display: flex; gap: 4px; } .color-field input { flex: 1; min-width: 36px; } .color-field button { padding: 4px 8px; font-size: 13px; }
+.turn-keys button { flex: 1; padding: 0; font-size: 18px; color: var(--fg); }
+.wide-key { width: 100%; margin-top: 8px; }
+.level-row.form { grid-template-columns: minmax(0, 1fr) 76px auto; align-items: end; } .level-row > button { display: grid; place-items: center; width: 38px; padding: 0; min-height: 38px; }
+.room-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.room-list li.open { border: 1px solid var(--line); border-radius: var(--radius); padding: 0 8px 8px; background: var(--field-2); }
+.room-key { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 8px; text-align: left; }
+.room-key span { overflow-wrap: anywhere; } .room-key small { color: var(--muted); font-size: 12px; }
+.room-list li.open .room-key { background: transparent; border-color: transparent; padding: 6px 0; font-weight: 600; }
+@media (max-width: 1300px) {
+  .admin:has(.scenery-page) { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .admin:has(.scenery-page) .adminnav { position: static; margin: 0; } .admin:has(.scenery-page) .adminnav > .group { display: none; }
+  .admin:has(.scenery-page) .admin-page-picker { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+}
+/* Der Entwurf bleibt beim Drehen des Tablets erhalten, deshalb nur ausgeblendet */
+@media (max-width: 899px) { .scenery-narrow { display: block; } .scenery-editor { display: none; } }

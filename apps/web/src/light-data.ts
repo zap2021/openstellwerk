@@ -69,7 +69,7 @@ function loadInTime<T>(url: string): Promise<T> {
 }
 
 /** Lädt `url`, sobald sich `rev` ändert; nach einem Fehler von selbst wieder. */
-function useNewest<T>(url: string, rev: number | undefined): { value?: T; error?: string } {
+export function useNewest<T>(url: string, rev: number | undefined): { value?: T; error?: string } {
   const [value, setValue] = useState<T>();
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
