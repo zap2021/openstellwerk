@@ -402,12 +402,13 @@ table.ht th{color:var(--muted);font-weight:500}
   <li><b>Z21-Schaltdecoder:</b> ein Decoder, wie er auch Weichen stellt. Sind an und aus verkehrt, hilft „An und aus vertauschen“.</li>
   <li><b>Z21 DCCext:</b> ein Decoder für erweiterte Zubehörbefehle mit je einem Wert für an und aus.</li>
 </ul>
-<p>Der Decoder muss den Zustand nach dem kurzen Impuls selbst halten, und er kann nicht dimmen. Adressen von Weichen und Signalen im Gleisbild nimmt das Licht nicht an. Ein Decoder meldet nichts zurück: „an“ heißt hier, dass der Befehl erteilt ist.</p>
+<p>Der Decoder muss den Zustand nach dem kurzen Impuls selbst halten, und er kann nicht dimmen. Nicht geeignet sind reine Magnetartikeldecoder wie der Märklin k83: Dort leuchtet die Lampe nur während des Impulses. Adressen von Weichen und Signalen im Gleisbild nimmt das Licht nicht an. Ein Decoder meldet nichts zurück: „an“ heißt hier, dass der Befehl erteilt ist. Ist die Gleisspannung aus, steht beim Raum „soll an“ und „Gleisspannung aus“; nach dem Einschalten sendet der Server alle Lampen neu.</p>
+<p>Schalte eine Lampe aus, bevor du sie aus dem Plan nimmst. Danach sendet der Server ihr nichts mehr, und eine angeschaltete bleibt an.</p>
 
 <h3>Schalten</h3>
 <ul>
   <li><b>Plan oder Liste:</b> Beide können dasselbe. Den Plan gibt es in 3D und von oben, als Miniatur oder als Stelltisch.</li>
-  <li><b>„soll an“:</b> Der Raum ist eingeschaltet, aber das Gerät bestätigt es nicht. Beim Raum steht der Grund, etwa „nicht erreichbar“. Kommt der ESP zurück, stellt der Server das Licht von selbst wieder her.</li>
+  <li><b>„soll an“:</b> Der Raum ist eingeschaltet, aber das Gerät bestätigt es nicht. Beim Raum steht der Grund, etwa „nicht erreichbar“ oder „Gleisspannung aus“. Kommt der ESP zurück, stellt der Server das Licht von selbst wieder her.</li>
   <li><b>„Das Gerät hat nur … LEDs“:</b> Die LED-Nummern des Raums gehen über das Ende der Kette hinaus. Berichtige sie im Plan.</li>
   <li><b>Alles aus</b> schaltet alle Lichter aus.</li>
 </ul>

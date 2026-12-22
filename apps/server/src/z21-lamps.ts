@@ -12,6 +12,9 @@ import type { LightDriver, LightStatus, LightTarget } from "./wled.js";
 
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 
+/** Ohne Fahrstrom am Gleis hört kein Decoder zu. Beim Nothalt stehen nur die Loks, die Lampen leuchten weiter. */
+const NO_POWER: Partial<Record<TrackPower, string>> = { off: "Gleisspannung aus", shortCircuit: "Kurzschluss, keine Gleisspannung", programming: "Programmiermodus, keine Gleisspannung" };
+
 function command(o: Output, on: boolean): LayoutCommand | undefined {
   if (o.type === "turnout") return { type: "turnout", address: o.address, output: on !== !!o.invert ? 1 : 0 };
   if (o.type === "ext") return { type: "ext", address: o.address, value: on ? o.on : o.off };
@@ -35,11 +38,12 @@ export class Z21LampDriver implements LightDriver {
     station.on("connected", () => { this.online = true; this.resend(); });
     station.on("resync", () => this.resend());
     station.on("state", (s) => {
-      if (!s.connected && this.online) { this.online = false; this.sync(); }
       const before = this.power;
       this.power = s.power;
+      if (!s.connected && this.online) { this.online = false; this.sync(); }
       // ohne Gleisspannung hat kein Decoder zugehört; die erste Meldung nach dem Verbinden ist kein Einschalten
       if (s.power === "on" && before !== undefined && before !== "on") this.resend();
+      else if (s.power !== before) this.sync();
     });
     box.onSaved(() => this.sync());
   }
@@ -51,11 +55,17 @@ export class Z21LampDriver implements LightDriver {
 
   status(t: LightTarget): { status: LightStatus; message?: string } {
     if (this.box.addresses().has(outputKey(t.output) ?? "")) return { status: "conflict", message: "Adresse belegt" };
-    return this.online ? { status: "ok" } : { status: "offline", message: "Keine Verbindung zur Zentrale" };
+    const message = this.outage();
+    return message ? { status: "offline", message } : { status: "ok" };
   }
 
   /** Die Lampen bleiben, wie sie sind. */
   close(): void { this.closed = true; }
+
+  /** Warum gerade keine Lampe sicher leuchtet; eine noch nicht gemeldete Gleisspannung zählt nicht. */
+  private outage(): string | undefined {
+    return this.online ? this.power && NO_POWER[this.power] : "Keine Verbindung zur Zentrale";
+  }
 
   private resend(): void {
     this.sent.clear();
@@ -89,7 +99,7 @@ export class Z21LampDriver implements LightDriver {
   /** Wovon der Status abhängt. */
   private summary(): string {
     const used = this.box.addresses();
-    return `${this.online} ${this.targets.map((t) => outputKey(t.output) ?? "").filter((k) => used.has(k)).join()}`;
+    return `${this.outage()} ${this.targets.map((t) => outputKey(t.output) ?? "").filter((k) => used.has(k)).join()}`;
   }
 }
 

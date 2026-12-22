@@ -96,7 +96,8 @@ describe("Z21LampDriver", () => {
   });
 
   it("meldet offline ohne Verbindung und holt den Stand nach", async () => {
-    const { engine, station, settled, status, told, connect } = await setup();
+    const { sim, engine, station, settled, status, told, connect } = await setup();
+    sim.power = "on";
     expect(status("halle")).toEqual({ status: "offline", message: "Keine Verbindung zur Zentrale" });
     await connect();
     expect(status("halle")).toEqual({ status: "ok" });
@@ -112,8 +113,53 @@ describe("Z21LampDriver", () => {
     expect(await settled()).toEqual(["turnout:41=1", "ext:7=4"]);
   });
 
+  it("gilt ohne Gleisspannung nicht als an und sagt warum, bei Nothalt schon", async () => {
+    const { sim, engine, station, box, settled, status, told, connect } = await setup();
+    engine.set(["halle"], { on: true });
+    sim.power = "on";
+    await connect();
+    await until(() => station.snapshot().power === "on");
+    await settled();
+    told.mockClear();
+    const { rev } = engine;
+    station.setPower(false);
+    await until(() => station.snapshot().power === "off");
+    expect(status("halle")).toEqual({ status: "offline", message: "Gleisspannung aus" });
+    expect(told).toHaveBeenCalledTimes(1); // offene Browser laden neu
+    expect(engine.rev).toBeGreaterThan(rev);
+    box.save(diagram(41));
+    expect(status("halle").status).toBe("conflict"); // der Grund, den nur der Bediener beheben kann, geht vor
+    box.save(diagram());
+    await settled();
+    station.setPower(true);
+    await until(() => station.snapshot().power === "on");
+    expect(status("halle")).toEqual({ status: "ok" });
+    expect(await settled()).toEqual(["turnout:41=1", "ext:7=4"]);
+    station.emergencyStop();
+    await until(() => station.snapshot().power === "emergencyStop");
+    expect(status("halle")).toEqual({ status: "ok" }); // Loks stehen, die Spannung bleibt am Gleis
+  });
+
+  it.each([["shortCircuit", "Kurzschluss, keine Gleisspannung"], ["programming", "Programmiermodus, keine Gleisspannung"]] as const)("nennt den Grund bei %s", async (power, message) => {
+    const { sim, station, status, connect } = await setup();
+    sim.power = "on";
+    await connect();
+    await until(() => station.snapshot().power === "on");
+    station.client.emit("message", { type: "trackPower", state: power });
+    expect(status("halle")).toEqual({ status: "offline", message });
+  });
+
+  it("gilt als ok, solange die Zentrale ihre Gleisspannung noch nicht gemeldet hat", async () => {
+    const { station, status, connect } = await setup();
+    await connect();
+    (station as unknown as { power?: string }).power = undefined;
+    station.notify();
+    expect(status("halle")).toEqual({ status: "ok" });
+  });
+
   it("schaltet eine Lampe nicht, deren Adresse das Gleisbild benutzt", async () => {
-    const { engine, box, settled, status, told, connect } = await setup();
+    const { sim, engine, box, settled, status, told, connect } = await setup();
+    sim.power = "on";
     box.save(diagram(41));
     expect(status("halle")).toEqual({ status: "conflict", message: "Adresse belegt" });
     expect(status("buero").status).toBe("offline"); // ext:7 hat mit Weiche 7 nichts zu tun

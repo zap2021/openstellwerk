@@ -192,7 +192,8 @@ describe("Texte am Licht", () => {
   it("nennt den Grund", () => {
     expect(statusText(v({}))).toBeUndefined();
     expect(statusText(v({ status: "none" }))).toBe("nicht angeschlossen");
-    expect(statusText(v({ status: "offline", message: "Dort antwortet kein WLED" }))).toBe("nicht erreichbar");
+    expect(statusText(v({ status: "offline", message: "Gleisspannung aus" }))).toBe("Gleisspannung aus");
+    expect(statusText(v({ status: "offline" }))).toBe("nicht erreichbar");
     expect(statusText(v({ status: "error" }))).toBe("gestört");
   });
 });

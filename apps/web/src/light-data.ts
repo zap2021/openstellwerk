@@ -103,7 +103,7 @@ export function statusText(v: LightView): string | undefined {
   switch (v.status) {
     case "ok": return undefined;
     case "none": return "nicht angeschlossen";
-    case "offline": return "nicht erreichbar";
+    case "offline": return v.message ?? "nicht erreichbar";
     case "conflict": return "Adresse belegt";
     default: return v.message ?? "gestört";
   }

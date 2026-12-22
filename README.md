@@ -344,11 +344,11 @@ Tauschst du einen ESP aus, ändere nur die Adresse. Die Räume bleiben verbunden
 - **Setzen:** Links Haus, Kirche, Halle, Laternen, Bäume, Bahnsteig oder Straße wählen und in den Plan tippen. Gelände und Gleise zeichnest du Punkt für Punkt. Gleise sind hier nur Bild, geschaltet wird im Stellwerk.
 - **Ändern:** Antippen wählt aus, danach lässt sich das Objekt ziehen. Rechts stehen Name, Maße, Etagen, Dach, Farbe und Drehung. Ohne Auswahl stehen dort Grundfläche (bis 2000 × 2000 cm) und Ebenen, etwa für einen Schattenbahnhof.
 - **Räume:** Ein neues Haus bringt schon Räume mit, weitere legst du mit „Raum hinzufügen“ an. Welche Fenster dazugehören, verteilt der Plan selbst, oder du legst Etage und Seite fest. Eine Laternengruppe hat ein Licht und schaltet gemeinsam.
-- **Anschluss:** Je Raum ein Lichtgerät mit LED-Nummern (gezählt ab 0, z. B. `0-2, 7`) oder eine Adresse an der Zentrale. Räume ohne Anschluss darfst du schon anlegen; sie lassen sich schalten, leuchten aber nur im Plan.
+- **Anschluss:** Je Raum ein Lichtgerät mit LED-Nummern (gezählt ab 0, z. B. `0-2, 7`) oder eine Adresse an der Zentrale. Räume ohne Anschluss darfst du schon anlegen und schalten: Zum Ausprobieren leuchten ihre Fenster im Plan, auf der Raumtafel steht „soll an“ und „nicht angeschlossen“, weil in der Anlage nichts leuchtet.
 - **LED suchen:** Mit − und + gehst du die Kette durch, die gewählte LED leuchtet 3 Sekunden weiß. „LED übernehmen“ fügt die Nummer den LEDs des Raums hinzu. Beim Anschließen trägt der Editor die nächste freie Nummer ein; gehört sie nicht zum Raum, lösche sie aus dem Feld.
 - **Speichern:** Hat inzwischen jemand anderes gespeichert, wird dein Stand abgelehnt. Dein Entwurf bleibt offen, bis du „Neuen Stand laden“ wählst.
 
-Grenzen: 500 Objekte, 1000 Lichter.
+Grenzen: 500 Objekte, 1000 Lichter, 64 LED-Bereiche je Raum.
 
 ### Lampen an der Z21
 
@@ -357,21 +357,26 @@ Grenzen: 500 Objekte, 1000 Lichter.
 | **Z21-Schaltdecoder** | Schaltdecoder, wie er auch Weichen stellt. „An und aus vertauschen“ dreht die Lage um. | 1 bis 16384 |
 | **Z21 DCCext** | Decoder für erweiterte Zubehörbefehle; je ein Wert von 0 bis 255 für an und aus | 1 bis 2044 |
 
-- Der Decoder muss den Zustand nach dem kurzen Impuls selbst halten. Dimmen geht nicht.
+- Der Decoder muss den Zustand nach dem kurzen Impuls selbst halten. Nicht geeignet sind reine Magnetartikeldecoder wie der Märklin k83: Dort leuchtet die Lampe nur während des Impulses. Dimmen geht nicht.
 - Adressen aus dem Gleisbild gehören Weichen und Signalen, das Licht lehnt sie ab. Kommt eine Adresse später ins Gleisbild, zeigt der Raum „Adresse belegt“ und schaltet nicht mehr. Bei jeder neuen Adresse bestätigst du, dass dort nur diese Lampe hängt.
 - Weichen, Signale und Fahrstraßen gehen vor, Lampen werden nachrangig gesendet.
 - Ein Schaltdecoder meldet nichts zurück: „an“ heißt hier, dass der Befehl erteilt ist. Nach dem Verbinden und nach dem Einschalten der Gleisspannung sendet der Server alle Lampen neu.
+- Bei ausgeschalteter Gleisspannung, Kurzschluss oder im Programmiermodus zeigt der Raum „soll an“ und den Grund, denn dann bekommt der Decoder nichts mit. Beim Nothalt stehen nur die Loks, die Lampen leuchten weiter.
+- Schalte eine Lampe aus, bevor du sie aus dem Plan nimmst: Danach sendet der Server ihr nichts mehr, und eine angeschaltete bleibt an.
 
 ### Schalten
 
 „Plan“ zeigt die Anlage, „Liste“ dieselben Häuser als Liste, auch für Browser ohne WebGL. Den Plan gibt es in 3D und von oben, als Miniatur oder als Stelltisch. Läuft die Fahrplanuhr, folgt die Helligkeit im Plan der Uhrzeit; geschaltet wird dadurch nichts. „Alles aus“ schaltet alle Lichter aus.
 
-Der Plan zeigt einen Raum an einem ESP nur als „an“, wenn der ESP antwortet. Sonst steht dort „soll an“ und der Grund:
+Ein Raum an einem ESP gilt nur als „an“, wenn der ESP antwortet, eine Lampe an der Z21 nur bei eingeschalteter Gleisspannung. Sonst steht dort „soll an“ und der Grund:
 
 | Meldung | Bedeutung |
 |---|---|
 | nicht angeschlossen | Der Raum hat noch keinen Anschluss. |
-| nicht erreichbar | Der ESP antwortet nicht, oder die Zentrale ist nicht verbunden. Der Server versucht es alle 10 Sekunden wieder und stellt dann den gewünschten Zustand her. |
+| nicht erreichbar | Der ESP antwortet nicht. Der Server versucht es alle 10 Sekunden wieder und stellt dann den gewünschten Zustand her. |
+| Dort antwortet kein WLED | Unter der Adresse des Lichtgeräts meldet sich etwas anderes. |
+| Keine Verbindung zur Zentrale | Die Lampe hängt an der Z21, und die ist nicht verbunden. |
+| Gleisspannung aus | Die Lampe hängt an der Z21, und deren Gleisspannung ist aus. Bei Kurzschluss und im Programmiermodus steht das dabei. |
 | Das Gerät hat nur … LEDs | Die LED-Nummern des Raums gehen über das Ende der Kette hinaus. Die übrigen Räume leuchten. |
 | Gerät fehlt | Das Lichtgerät wurde gelöscht. |
 | Adresse belegt | Das Gleisbild benutzt diese Adresse. |
