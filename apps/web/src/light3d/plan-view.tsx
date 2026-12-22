@@ -61,6 +61,12 @@ export default function PlanView({ scenery, lighting, timetable, selected, picka
   useEffect(() => { for (const l of scenery.levels) plan?.setLevelVisible(l.id, !hidden.includes(l.id)); }, [plan, scenery, hidden]);
   useEffect(() => { plan?.select(selected); }, [plan, scenery, selected]);
 
+  useEffect(() => {
+    // Am Rechner liegt die Tafel über dem Bild, am Handy darunter (dann ist die Bühne nicht ihr Bezug)
+    const stage = host.current!.parentElement!, panel = stage.querySelector<HTMLElement>(".light-panel");
+    plan?.reveal(selected, panel?.offsetParent === stage ? panel.offsetLeft : undefined);
+  }, [plan, selected]);
+
   const pickMode = (m: Mode) => { if (m === mode) plan?.setMode(m); setMode(m); store(MODE, m); };
   const pickLook = (l: Look) => { setLook(l); store(LOOK, l); };
   return (

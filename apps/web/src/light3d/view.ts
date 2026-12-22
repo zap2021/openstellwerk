@@ -21,6 +21,23 @@ export interface PlanSceneOptions {
 
 const TAP_PX = 7, LOST_MS = 3000, SIGN_PX = 26, SIGN_TOP_PX = 18; // von oben kleiner, sonst verdeckt es am Handy das ganze Haus
 
+interface Size { w: number; h: number }
+export interface TopTurn { portrait: boolean; tall: boolean }
+/**
+ * Liegt der Plan „Von oben“ hochkant (um 90° gedreht)? Neu entschieden wird nur ohne `before` oder wenn sich das Fenster gedreht hat.
+ * Die Raumtafel macht die Bühne am Handy niedriger: Danach darf sich nichts richten, sonst dreht sich der Plan unter dem Finger.
+ */
+export function topTurn(before: TopTurn | undefined, win: Size, stage: Size): TopTurn {
+  const portrait = win.h > win.w;
+  return before?.portrait === portrait ? before : { portrait, tall: portrait || stage.h > stage.w };
+}
+
+/** Um wie viel lo..hi rücken muss, um mit Rand in 0..size zu liegen; passt es nicht hinein, nur bis es den Platz füllt. */
+export function shiftInto(lo: number, hi: number, size: number, margin = 8): number {
+  const start = margin - lo, end = size - margin - hi; // Weg, bis der Anfang bzw. das Ende am Rand liegt
+  return Math.max(Math.min(start, end), Math.min(0, Math.max(start, end)));
+}
+
 function warningSign(): CanvasTexture {
   const c = document.createElement("canvas");
   c.width = c.height = 64;
@@ -56,7 +73,9 @@ export class PlanScene {
   private selected?: string;
   private look: Look = "mini";
   private mode: "3d" | "top" = "3d";
-  private tall = false;
+  private turn?: TopTurn;
+  /** Verschiebung durch `reveal`, die beim Schließen der Tafel zurückgeht. */
+  private revealed?: { by: Vector3; target: Vector3 };
   private dark = 0;
   private frame = 0;
   private down?: { id: number; x: number; y: number };
@@ -118,6 +137,7 @@ export class PlanScene {
   /** Stellt auch den Ausschnitt zurück, falls sich jemand verlaufen hat. */
   setMode(m: "3d" | "top"): void {
     this.mode = m;
+    this.turn = undefined;
     this.resize();
     this.resetCamera();
     this.paint();
@@ -138,6 +158,38 @@ export class PlanScene {
       this.mark.matrixWorldNeedsUpdate = true;
     }
     this.redraw();
+  }
+
+  /** Rückt das Objekt so weit wie nötig in die freien `width` Pixel links im Bild; ohne Objekt geht es dorthin zurück, wo die Ansicht vorher war. */
+  reveal(objectId?: string, width = Infinity): void {
+    this.resize(); // die Bühne kann im selben Schritt geschrumpft sein
+    const g = objectId === undefined ? undefined : this.built?.objects.get(objectId), { target } = this.controls;
+    // Hat inzwischen jemand selbst verschoben oder zurückgesetzt, gilt das
+    if (this.revealed && !this.revealed.target.equals(target)) this.revealed = undefined;
+    if (!g) {
+      if (this.revealed) this.shiftView(this.revealed.by.clone().negate());
+      this.revealed = undefined;
+      return;
+    }
+    if (!g.parent?.visible) return;
+    const cam = this.mode === "top" ? this.ortho : this.persp, { clientWidth, clientHeight: height } = this.host;
+    const box = g.userData.box as Box3, by = this.revealed?.by ?? new Vector3();
+    // In 3D ändert Verschieben die Perspektive etwas: der zweite Durchgang gleicht den Rest aus
+    for (let i = 0; i < 2; i++) {
+      cam.updateMatrixWorld();
+      const seen = new Box3();
+      for (let c = 0; c < 8; c++) {
+        const p = new Vector3(c & 1 ? box.max.x : box.min.x, c & 2 ? box.max.y : box.min.y, c & 4 ? box.max.z : box.min.z).applyMatrix4(g.matrixWorld).project(cam);
+        seen.expandByPoint(p.set(((p.x + 1) / 2) * clientWidth, ((1 - p.y) / 2) * height, 0));
+      }
+      const dx = shiftInto(seen.min.x, seen.max.x, Math.min(width, clientWidth)), dy = shiftInto(seen.min.y, seen.max.y, height);
+      if (!dx && !dy) break;
+      const perPixel = this.perPixel(box.getCenter(new Vector3()).applyMatrix4(g.matrixWorld));
+      const step = new Vector3(-dx * perPixel, dy * perPixel, 0).applyQuaternion(cam.quaternion);
+      this.shiftView(step);
+      by.add(step);
+    }
+    if (by.lengthSq()) this.revealed = { by, target: target.clone() };
   }
 
   setDaylight(v: number): void {
@@ -186,15 +238,14 @@ export class PlanScene {
     this.renderer.setSize(w, h);
     this.persp.aspect = w / h;
     this.persp.updateProjectionMatrix();
-    const tall = h > w, pad = 16 * this.scale();
+    const before = this.turn, pad = 16 * this.scale();
+    this.turn = topTurn(before, { w: innerWidth, h: innerHeight }, { w, h });
+    const { tall } = this.turn;
     const [a, b] = tall ? [this.board.d, this.board.w] : [this.board.w, this.board.d];
     const k = Math.max((a + pad) / w, (b + pad) / h) / 2;
     Object.assign(this.ortho, { left: -w * k, right: w * k, top: h * k, bottom: -h * k });
     this.ortho.updateProjectionMatrix();
-    if (tall !== this.tall) {
-      this.tall = tall;
-      if (this.mode === "top") this.resetCamera();
-    }
+    if (before && before.tall !== tall && this.mode === "top") this.resetCamera();
   }
 
   private resetCamera() {
@@ -208,7 +259,7 @@ export class PlanScene {
     if (top) {
       c.target.set(0, 0, 0);
       // Der kleine Versatz legt fest, was im Bild oben ist: hochkant die rechte Seite der Anlage
-      this.ortho.position.set(this.tall ? -0.01 : 0, 1200, this.tall ? 0 : 0.01);
+      this.ortho.position.set(this.turn?.tall ? -0.01 : 0, 1200, this.turn?.tall ? 0 : 0.01);
       this.ortho.zoom = 1;
       this.ortho.updateProjectionMatrix();
     } else {
@@ -218,6 +269,20 @@ export class PlanScene {
     }
     c.update();
     this.redraw();
+  }
+
+  private shiftView(by: Vector3) {
+    this.controls.target.add(by);
+    this.controls.object.position.add(by);
+    this.controls.update();
+    this.redraw();
+  }
+
+  /** Zentimeter je Bildpunkt an dieser Stelle. */
+  private perPixel(at: Vector3): number {
+    const height = this.host.clientHeight || 1;
+    if (this.mode === "top") return (this.ortho.top - this.ortho.bottom) / this.ortho.zoom / height;
+    return (2 * Math.tan((this.persp.fov * Math.PI) / 360) * -at.clone().applyMatrix4(this.persp.matrixWorldInverse).z) / height;
   }
 
   private showLevels() {
@@ -282,18 +347,14 @@ export class PlanScene {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     if (this.contextGone) return;
-    const top = this.mode === "top", cam = top ? this.ortho : this.persp, height = this.host.clientHeight || 1;
+    const top = this.mode === "top", cam = top ? this.ortho : this.persp;
     // Nah und fern der Entfernung anpassen, sonst flimmern Fenster auf großen Anlagen
     const far = this.persp.position.distanceTo(this.controls.target);
     this.persp.near = Math.max(1, far / 40);
     this.persp.far = far + 1000 + 700 * this.scale();
     this.persp.updateProjectionMatrix();
     cam.updateMatrixWorld();
-    for (const s of this.signs.children) {
-      const perPixel = top ? (this.ortho.top - this.ortho.bottom) / this.ortho.zoom / height
-        : (2 * Math.tan((this.persp.fov * Math.PI) / 360) * -s.position.clone().applyMatrix4(cam.matrixWorldInverse).z) / height;
-      s.scale.setScalar(Math.max(0.01, (top ? SIGN_TOP_PX : SIGN_PX) * perPixel));
-    }
+    for (const s of this.signs.children) s.scale.setScalar(Math.max(0.01, (top ? SIGN_TOP_PX : SIGN_PX) * this.perPixel(s.position)));
     this.renderer.render(this.scene, cam);
   }
 
