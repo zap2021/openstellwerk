@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Light, Scenery, SceneryObject } from "@openstellwerk/scenery";
 import type { LightingView, LightView } from "./api";
-import { Newest, lightLabel, places, statusText } from "./light-data";
+import { LatestPatch, Newest, countText, lightLabel, places, statusText } from "./light-data";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -67,14 +67,14 @@ const view = (lights: Record<string, Partial<LightView>>): LightingView =>
   ({ rev: 1, devices: [], lights: Object.fromEntries(Object.entries(lights).map(([id, v]) => [id, { on: false, bri: 80, status: "ok", ...v }])) });
 
 describe("places", () => {
-  it("nennt nur Objekte mit Lichtern, nach Name, und zählt den Sollzustand", () => {
+  it("nennt nur Objekte mit Lichtern, nach Name, und zählt gewünschte und bestätigte Lichter getrennt", () => {
     const s = scenery(
       [object("r", { name: "Rathaus" }), object("t", { kind: "tree", name: "Ahorn" }), object("a", { name: "Ärztehaus" }), object("h10", { name: "Haus 10" }), object("h2", { name: "Haus 2" })],
       [light("r1", "r"), light("r2", "r"), light("r3", "r"), light("a1", "a"), light("x", "h10"), light("y", "h2")],
     );
     const got = places(s, view({ r1: { on: true }, r2: { on: true, status: "offline" }, r3: {}, a1: {}, x: {}, y: {} }));
     expect(got.map((p) => p.object.name)).toEqual(["Ärztehaus", "Haus 2", "Haus 10", "Rathaus"]);
-    expect(got[3]).toMatchObject({ on: 2, lights: [{ light: { id: "r1" } }, { light: { id: "r2" } }, { light: { id: "r3" } }] });
+    expect(got[3]).toMatchObject({ on: 2, lit: 1, lights: [{ light: { id: "r1" } }, { light: { id: "r2" } }, { light: { id: "r3" } }] });
   });
   it("meldet nicht erreichbare, gestörte und doppelt belegte Lichter als Problem, nicht angeschlossene nicht", () => {
     const problem = (v: Partial<LightView>) => places(scenery([object("r")], [light("a", "r"), light("b", "r")]), view({ a: {}, b: v }))[0]!.problem;
@@ -87,6 +87,85 @@ describe("places", () => {
   it("lässt Lichter aus, deren Zustand noch nicht geladen ist", () => {
     const s = scenery([object("r"), object("n")], [light("a", "r"), light("neu", "r"), light("neu2", "n")]);
     expect(places(s, view({ a: { on: true } }))).toMatchObject([{ object: { id: "r" }, on: 1, lights: [{ light: { id: "a" } }] }]);
+  });
+});
+
+describe("Zählung am Haus", () => {
+  const house = (...views: Partial<LightView>[]) => places(
+    scenery([object("r")], views.map((_, i) => light(`l${i}`, "r"))), view(Object.fromEntries(views.map((v, i) => [`l${i}`, v]))))[0]!;
+  it("zählt nur bestätigte Räume als an und nennt die übrigen gewünschten", () => {
+    const p = house({ on: true }, { on: true }, { on: true, status: "offline" }, {}, { status: "offline" });
+    expect(p).toMatchObject({ on: 3, lit: 2 });
+    expect(countText(p)).toBe("2 von 5 an, 1 soll an");
+  });
+  it("bleibt kurz, wenn alles bestätigt ist", () => {
+    expect(countText(house({ on: true }, {}))).toBe("1 von 2 an");
+    expect(countText(house({}, { status: "offline" }))).toBe("0 von 2 an");
+  });
+  it("lässt ein Haus ohne bestätigten Raum nicht leuchten", () => {
+    for (const status of ["none", "offline", "error", "conflict"] as const) {
+      const p = house({ on: true, status });
+      expect(p.lit, status).toBe(0);
+      expect(countText(p)).toBe("0 von 1 an, 1 soll an");
+    }
+  });
+});
+
+describe("LatestPatch", () => {
+  type Patch = { on?: boolean; bri?: number };
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  /** Anfragen, die der Test selbst beantwortet. */
+  function sender() {
+    const sent: { patch: Patch; at: number; done: () => void; fail: () => void }[] = [];
+    const queue = new LatestPatch<Patch>(100, () => Date.now());
+    const send = (patch: Patch) => new Promise<void>((done, fail) => { sent.push({ patch, at: Date.now(), done, fail: () => fail(new Error("weg")) }); });
+    return { sent, push: (p: Patch) => queue.push(p, send) };
+  }
+
+  it("schickt bei langsamer erster Anfrage nach zehn Werten genau zwei, die zweite mit dem letzten Wert", async () => {
+    const { sent, push } = sender();
+    for (let bri = 1; bri <= 10; bri++) { push({ bri }); await vi.advanceTimersByTimeAsync(50); }
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent.map((s) => s.patch)).toEqual([{ bri: 1 }]); // nie zwei gleichzeitig
+    sent[0]!.done();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent.map((s) => s.patch)).toEqual([{ bri: 1 }, { bri: 10 }]);
+    sent[1]!.done();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sent).toHaveLength(2);
+  });
+  it("verliert weder Schalten noch Helligkeit, wenn beides wartet", async () => {
+    const { sent, push } = sender();
+    push({ bri: 50 });
+    push({ on: true }); push({ bri: 60 }); push({ on: false }); push({ bri: 70 });
+    sent[0]!.done();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent.map((s) => s.patch)).toEqual([{ bri: 50 }, { on: false, bri: 70 }]);
+  });
+  it("hält 100 ms Abstand, auch wenn der Server sofort antwortet", async () => {
+    const { sent, push } = sender();
+    push({ bri: 1 });
+    sent[0]!.done();
+    await vi.advanceTimersByTimeAsync(10);
+    push({ bri: 2 }); push({ bri: 3 });
+    await vi.advanceTimersByTimeAsync(89);
+    expect(sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent.map((s) => s.patch)).toEqual([{ bri: 1 }, { bri: 3 }]);
+    expect(sent[1]!.at - sent[0]!.at).toBe(100);
+  });
+  it("schickt nach einem Fehler den wartenden und jeden neuen Wert", async () => {
+    const { sent, push } = sender();
+    push({ bri: 1 }); push({ bri: 2 });
+    sent[0]!.fail();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent.at(-1)!.patch).toEqual({ bri: 2 });
+    sent[1]!.fail();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent).toHaveLength(2); // der gescheiterte Wert wird nicht wiederholt
+    push({ bri: 3 });
+    expect(sent.at(-1)!.patch).toEqual({ bri: 3 });
   });
 });
 

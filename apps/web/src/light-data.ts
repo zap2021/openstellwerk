@@ -28,6 +28,36 @@ export class Newest<T> {
   }
 }
 
+/**
+ * Befehle an einen Raum: höchstens einer unterwegs, sonst könnte im langsamen Netz ein älterer Wert den neuesten überholen.
+ * Was währenddessen dazukommt, wartet zusammengefasst; zwischen zwei Sendungen liegen mindestens `gapMs`.
+ */
+export class LatestPatch<T extends object> {
+  private waiting?: { patch: T; send: (patch: T) => Promise<unknown> };
+  private busy = false;
+  private last = -Infinity;
+
+  constructor(private gapMs = 100, private now: () => number = () => performance.now()) {}
+
+  push(patch: T, send: (patch: T) => Promise<unknown>): void {
+    this.waiting = { patch: { ...this.waiting?.patch, ...patch }, send };
+    if (!this.busy) void this.deliver();
+  }
+
+  private async deliver() {
+    this.busy = true;
+    while (this.waiting) {
+      const wait = this.last + this.gapMs - this.now();
+      if (wait > 0) { await new Promise((r) => setTimeout(r, wait)); continue; }
+      const { patch, send } = this.waiting;
+      this.waiting = undefined;
+      this.last = this.now();
+      try { await send(patch); } catch { /* meldet der Aufrufer; der nächste Wert geht trotzdem raus */ }
+    }
+    this.busy = false;
+  }
+}
+
 const RETRY_MS = 3000;
 /** Eine Anfrage, die im Funkloch hängt, darf das Nachladen nicht minutenlang aufhalten. */
 const LOAD_TIMEOUT_MS = 8000;
@@ -63,8 +93,8 @@ export function useLighting(state?: StationState): { scenery?: Scenery; lighting
   return { scenery: scenery.value, lighting: lighting.value, error: scenery.error ?? lighting.error };
 }
 
-/** Ein Haus oder eine Laternengruppe mit seinen Lichtern; `on` zählt den Sollzustand. */
-export interface Place { object: SceneryObject; lights: { light: Light; view: LightView }[]; on: number; problem?: string }
+/** Ein Haus oder eine Laternengruppe mit seinen Lichtern; `on` zählt den Sollzustand, `lit` nur, was das Gerät bestätigt. */
+export interface Place { object: SceneryObject; lights: { light: Light; view: LightView }[]; on: number; lit: number; problem?: string }
 
 const KINDS: Record<ObjectKind, string> = { house: "Haus", church: "Kirche", hall: "Halle", lampGroup: "Laternen", tree: "Baum", platform: "Bahnsteig", street: "Straße" };
 export const kindName = (o: SceneryObject) => KINDS[o.kind];
@@ -81,8 +111,10 @@ export function statusText(v: LightView): string | undefined {
   }
 }
 
-/** „an“ steht nur da, wenn das Gerät es bestätigt. */
-export const lightLabel = (v: LightView) => (!v.on ? "aus" : v.status === "ok" ? "an" : "soll an");
+/** Leuchtet sicher: gewünscht und vom Gerät bestätigt. */
+export const isLit = (v: LightView) => v.on && v.status === "ok";
+export const lightLabel = (v: LightView) => (isLit(v) ? "an" : v.on ? "soll an" : "aus");
+export const countText = (p: Place) => `${p.lit} von ${p.lights.length} an${p.on > p.lit ? `, ${p.on - p.lit} soll an` : ""}`;
 
 /** Nur Objekte mit Lichtern, nach Name. Plan und Lichter laden getrennt: ein Licht ohne Zustand kommt erst mit dem nächsten Stand. */
 export function places(s: Scenery, l: LightingView): Place[] {
@@ -97,6 +129,6 @@ export function places(s: Scenery, l: LightingView): Place[] {
     const lights = byObject.get(object.id);
     if (!lights) return [];
     const bad = lights.find(({ view }) => view.status !== "ok" && view.status !== "none");
-    return [{ object, lights, on: lights.filter(({ view }) => view.on).length, problem: bad && statusText(bad.view) }];
+    return [{ object, lights, on: lights.filter(({ view }) => view.on).length, lit: lights.filter(({ view }) => isLit(view)).length, problem: bad && statusText(bad.view) }];
   }).sort((a, b) => placeName(a.object).localeCompare(placeName(b.object), "de", { numeric: true }));
 }
