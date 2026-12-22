@@ -40,6 +40,9 @@ describe("validateScenery", () => {
     ["501 Objekte", (s) => { s.objects = Array.from({ length: 501 }, (_, i) => ({ ...s.objects[0], id: "o" + i })); s.lights = []; }, /500/],
     ["LED-Bereich rückwärts", (s) => { s.lights[0].output = wled([[5, 3]]); }, /Eingang.*LED/],
     ["leere LED-Liste", (s) => { s.lights[0].output = wled([]); }, /Eingang.*LED/],
+    ["65 LED-Bereiche", (s) => { s.lights[0].output = wled(Array.from({ length: 65 }, (_, n) => [n * 2, n * 2])); }, /Eingang.*höchstens 64 LED-Bereiche/],
+    ["zu viele Bereiche, vor dem Blick auf den einzelnen", (s) => { s.lights[0].output = wled(Array.from({ length: 100_000 }, () => ["x", "x"] as any)); }, /höchstens 64/],
+    ["LED zweimal im selben Raum", (s) => { s.lights[0].output = wled([[7, 9], [0, 3], [3, 5]]); }, /Eingang.*LED 3 .*doppelt/],
     ["LED über 1199", (s) => { s.lights[0].output = wled([[0, 1200]]); }, /Eingang.*LED/],
     ["Weichenadresse 0", (s) => { s.lights[0].output = { type: "turnout", address: 0 }; }, /Eingang.*Adresse/],
     ["ext-Adresse 2045", (s) => { s.lights[0].output = { type: "ext", address: 2045, on: 1, off: 0 }; }, /Eingang.*Adresse/],
@@ -62,6 +65,14 @@ describe("validateScenery", () => {
     b.lights[0].output = wled([[0, 4]]);
     b.lights.push({ id: "l2", objectId: "h1", name: "Saal", output: wled([[4, 6]]) });
     expect(() => validateScenery(b)).toThrow(/LED 4.*Eingang.*Saal/);
+  });
+  it("nimmt 64 Bereiche an und prüft 1000 Lichter damit in unter einer Sekunde", () => {
+    const b = base();
+    // je Raum ein eigenes Gerät und fast alle 1200 LEDs: mehr kann ein Plan nicht zu prüfen geben
+    b.lights = Array.from({ length: 1000 }, (_, i) => ({ id: `l${i}`, objectId: "h1", name: `Raum ${i}`, output: wled(Array.from({ length: 64 }, (_, n) => [n * 18, n * 18 + 17]), `d${i}`) }));
+    const start = performance.now();
+    expect(validateScenery(b).lights).toHaveLength(1000);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
   it("erlaubt dieselbe LED-Nummer an verschiedenen Geräten und angrenzende Bereiche", () => {
     const b = base();

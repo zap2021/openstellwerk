@@ -204,6 +204,12 @@ function Connection({ s, light, count, devices, leds, z21, set }: { s: Scenery; 
     const deviceId = v.slice(v.indexOf(":") + 1), from = Math.min(nextLed(s, deviceId), 1200 - count);
     set({ type: "wled", deviceId, leds: [[from, from + count - 1]] });
   };
+  /** Was der Plan nicht annimmt, steht wie eine falsche Eingabe mit Meldung im LED-Feld. */
+  const take = (n: number) => {
+    if (o?.type !== "wled") return;
+    const next: [number, number][] = [...o.leds, [n, n]], text = formatLeds(next);
+    if (ledProblem(text)) leds.set(light.id, text); else set({ ...o, leds: next }, "leds");
+  };
   return (
     <>
       <label>Anschluss
@@ -216,7 +222,7 @@ function Connection({ s, light, count, devices, leds, z21, set }: { s: Scenery; 
         </select>
       </label>
       {o?.type === "wled" && <Leds key={o.deviceId} leds={o.leds} bad={leds.bad[light.id]} setBad={(t) => leds.set(light.id, t)} set={(next) => set({ ...o, leds: next }, "leds")} />}
-      {o?.type === "wled" && known && <LedFinder key={`find ${o.deviceId}`} deviceId={o.deviceId} canTake={leds.bad[light.id] === undefined} take={(n) => set({ ...o, leds: [...o.leds, [n, n]] }, "leds")} />}
+      {o?.type === "wled" && known && <LedFinder key={`find ${o.deviceId}`} deviceId={o.deviceId} canTake={leds.bad[light.id] === undefined} own={(n) => o.leds.some(([a, b]) => a <= n && n <= b)} take={take} />}
       {o && o.type !== "wled" ? <Z21Output o={o} light={light} z21={z21} set={set} />
         : devices.error ? <p className="hint warn">Lichtgeräte konnten nicht geladen werden: {devices.error}</p>
         : devices.list?.length === 0 && <p className="hint">Es ist noch kein Lichtgerät eingerichtet. Der Raum lässt sich trotzdem anlegen und später anschließen.</p>}
@@ -249,7 +255,7 @@ function Z21Output({ o, light, z21, set }: { o: Exclude<Output, { type: "wled" }
 }
 
 /** „LED suchen“: Jeder Schritt lässt die Nummer am Gerät 3 s weiß leuchten; ein Knopf trägt die gefundene Nummer in die LEDs des Raums ein. */
-function LedFinder({ deviceId, canTake, take }: { deviceId: string; canTake: boolean; take: (led: number) => void }) {
+function LedFinder({ deviceId, canTake, own, take }: { deviceId: string; canTake: boolean; own: (led: number) => boolean; take: (led: number) => void }) {
   const [text, setText] = useState("0");
   const [count, setCount] = useState<number>();
   const [problem, setProblem] = useState<string>();
@@ -290,7 +296,7 @@ function LedFinder({ deviceId, canTake, take }: { deviceId: string; canTake: boo
           <button type="button" aria-label="Eine LED weiter" disabled={value !== undefined && value >= last} onClick={() => step(1)}>+</button>
         </span>
       </label>
-      <button type="button" disabled={shown === undefined || !canTake} title={canTake ? "Nummer zu den LEDs des Raums hinzufügen" : "Erst die LEDs des Raums berichtigen"} onClick={() => take(shown!)}>{shown === undefined ? "LED übernehmen" : `LED ${shown} übernehmen`}</button>
+      <button type="button" disabled={shown === undefined || !canTake || own(shown)} title={!canTake ? "Erst die LEDs des Raums berichtigen" : shown !== undefined && own(shown) ? "Gehört schon zu diesem Raum" : "Nummer zu den LEDs des Raums hinzufügen"} onClick={() => take(shown!)}>{shown === undefined ? "LED übernehmen" : `LED ${shown} übernehmen`}</button>
       {problem ? <span className="warn" role="alert">{problem}</span> : shown !== undefined && <span className="hint" role="status">LED {shown} leuchtet 3 Sekunden weiß.</span>}
     </div>
   );

@@ -1,5 +1,5 @@
 import { LIGHT_KINDS, LIMITS, OBJECT_KINDS, type Light, type Level, type Output, type Point, type Scenery, type SceneryObject, type Terrain, type Track } from "./types.js";
-import { outputKey } from "./rooms.js";
+import { outputKey, repeatedLed } from "./rooms.js";
 
 const COLOR = /^#[0-9a-fA-F]{6}$/;
 const MAX_POINTS = 200;
@@ -114,6 +114,7 @@ function output(v: unknown, where: string): Output {
     const deviceId = text(r.deviceId, 80, where, "Gerät", true)!;
     const list = arr(r.leds, `${where}: LED-Bereiche`);
     if (!list.length) return fail(`${where}: mindestens ein LED-Bereich nötig`);
+    if (list.length > LIMITS.ledRanges) return fail(`${where}: höchstens ${LIMITS.ledRanges} LED-Bereiche erlaubt`);
     const leds = list.map((p) => {
       if (!Array.isArray(p) || p.length !== 2) return fail(`${where}: LED-Bereich ungültig`);
       const a = int(p[0], 0, MAX_LED, where, "LED-Nummer");
@@ -121,6 +122,8 @@ function output(v: unknown, where: string): Output {
       if (b < a) return fail(`${where}: LED-Bereich ${a} bis ${b} läuft rückwärts`);
       return [a, b] as [number, number];
     });
+    const twice = repeatedLed(leds);
+    if (twice !== undefined) return fail(`${where}: LED ${twice} ist doppelt angegeben`);
     return { type: "wled", deviceId, leds };
   }
   if (r.type === "turnout") {
@@ -155,17 +158,18 @@ function light(v: unknown, i: number, ids: Set<string>, objects: Map<string, Sce
 
 /** Zwei Lichter dürfen weder dieselbe LED noch dieselbe Z21-Adresse schalten. */
 function checkOverlaps(lights: Light[]): void {
-  const leds = new Map<string, Light>();
+  const leds = new Map<string, Light[]>();
   const keys = new Map<string, Light>();
   for (const l of lights) {
     const o = l.output;
     if (!o) continue;
     if (o.type === "wled") {
+      const owners = leds.get(o.deviceId) ?? [];
+      leds.set(o.deviceId, owners);
       for (const [a, b] of o.leds) for (let n = a; n <= b; n++) {
-        const k = `${o.deviceId}/${n}`;
-        const other = leds.get(k);
-        if (other && other !== l) return fail(`LED ${n} an Gerät ${o.deviceId} gehört zu „${other.name}“ und zu „${l.name}“`);
-        leds.set(k, l);
+        const other = owners[n];
+        if (other) return fail(`LED ${n} an Gerät ${o.deviceId} gehört zu „${other.name}“ und zu „${l.name}“`);
+        owners[n] = l;
       }
     } else {
       const k = outputKey(o)!;

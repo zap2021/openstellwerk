@@ -240,6 +240,10 @@ describe("LED-Bereiche", () => {
     expect(() => parseLeds("3-1")).toThrow(/rückwärts/);
     expect(() => parseLeds("1, x")).toThrow(/„x“/);
     expect(() => parseLeds("1200")).toThrow(/1199/);
+    expect(() => parseLeds("7, 0-3, 3-5")).toThrow("LED 3 ist doppelt angegeben.");
+    const many = (n: number) => Array.from({ length: n }, (_, i) => i * 2).join(",");
+    expect(parseLeds(many(64))).toHaveLength(64);
+    expect(() => parseLeds(many(65))).toThrow("Höchstens 64 LED-Bereiche je Raum, zusammenhängende LEDs als „1-3“ schreiben.");
   });
   const wled = (id: string, leds: [number, number][], deviceId = "d") => room(id, { output: { type: "wled", deviceId, leds } });
   it("findet doppelt vergebene LEDs und schlägt die nächsten freien vor", () => {
@@ -269,6 +273,11 @@ describe("firstProblem", () => {
     const s = two({}, wled([[1, 1]]));
     expect(firstProblem(s, devices, { b: "3-1" })).toEqual({ message: "LEDs von „Raum 1“ (Bäckerei): „3-1“ läuft rückwärts.", objectId: "i", lightId: "b" });
     expect(firstProblem(s, devices, { a: "3-1", weg: "x" })).toBeUndefined();
+  });
+  it("nennt doppelte LEDs im selben Raum und zu viele Bereiche mit Raum und Haus", () => {
+    const at = { objectId: "i", lightId: "b" }, many = Array.from({ length: 65 }, (_, i): [number, number] => [i * 2, i * 2]);
+    expect(firstProblem(two({}, wled([[0, 3], [2, 2]])), devices, {})).toEqual({ message: "LEDs von „Raum 1“ (Bäckerei): LED 2 ist doppelt angegeben.", ...at });
+    expect(firstProblem(two({}, wled(many)), devices, {})).toMatchObject({ message: expect.stringMatching(/^LEDs von „Raum 1“ \(Bäckerei\): Höchstens 64 LED-Bereiche/), ...at });
   });
   it("nennt eine Ebene ohne Namen mit ihrer Höhe", () => {
     expect(firstProblem(plan({ levels: [...EMPTY_SCENERY.levels, { id: "u", name: "", z: -26 }] }), devices, {})).toEqual({ message: "Die Ebene auf -26 cm hat noch keinen Namen." });

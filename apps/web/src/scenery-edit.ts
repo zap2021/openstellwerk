@@ -1,4 +1,4 @@
-import { LIGHT_KINDS, LIMITS, outputKey, type Level, type Light, type ObjectKind, type Output, type Point, type Scenery, type SceneryObject, type Terrain, type Track } from "@openstellwerk/scenery";
+import { LIGHT_KINDS, LIMITS, outputKey, repeatedLed, type Level, type Light, type ObjectKind, type Output, type Point, type Scenery, type SceneryObject, type Terrain, type Track } from "@openstellwerk/scenery";
 import { kindName, placeName } from "./light-data";
 
 /*
@@ -280,7 +280,8 @@ export const formatLeds = (leds: [number, number][]) => leds.map(([a, b]) => (a 
 export function parseLeds(text: string): [number, number][] {
   const parts = text.split(/[,;]/).map((p) => p.trim()).filter(Boolean);
   if (!parts.length) throw new Error("Mindestens eine LED angeben, zum Beispiel „1-3, 7“.");
-  return parts.map((p) => {
+  if (parts.length > LIMITS.ledRanges) throw new Error(`Höchstens ${LIMITS.ledRanges} LED-Bereiche je Raum, zusammenhängende LEDs als „1-3“ schreiben.`);
+  const leds = parts.map((p): [number, number] => {
     const m = /^(\d+)(?:\s*[-–—]\s*(\d+))?$/.exec(p);
     if (!m) throw new Error(`„${p}“ ist keine LED-Nummer. Beispiel: „1-3, 7“.`);
     const a = Number(m[1]), b = Number(m[2] ?? m[1]);
@@ -288,6 +289,9 @@ export function parseLeds(text: string): [number, number][] {
     if (b > MAX_LED) throw new Error(`LED-Nummern gehen von 0 bis ${MAX_LED}.`);
     return [a, b];
   });
+  const twice = repeatedLed(leds);
+  if (twice !== undefined) throw new Error(`LED ${twice} ist doppelt angegeben.`);
+  return leds;
 }
 
 /** Warum sich ein LED-Feld nicht lesen lässt. */
@@ -358,7 +362,7 @@ export function firstProblem(s: Scenery, devices: { id: string; name: string }[]
       if (needsConfirm(l, z21.saved) && !z21.confirmed.has(confirmKey(l))) return { message: `${lightPlace(s, l)}: Bitte bestätigen, dass an Adresse ${address} nur diese Lampe hängt.`, ...at };
       continue;
     }
-    const unread = badLeds[l.id] === undefined ? undefined : ledProblem(badLeds[l.id]!);
+    const unread = ledProblem(badLeds[l.id] ?? formatLeds(l.output.leds));
     if (unread) return { message: `LEDs von ${lightPlace(s, l)}: ${unread}`, ...at };
     const clash = ledClash(s, l), { deviceId } = l.output, device = devices.find((d) => d.id === deviceId);
     if (clash) return { message: `LED ${clash.led} an ${device ? `„${device.name}“` : "einem unbekannten Gerät"} gehört zu ${lightPlace(s, l)} und zu ${lightPlace(s, clash.light)}.`, ...at };

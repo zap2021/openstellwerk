@@ -41,6 +41,16 @@ export function roomSlots(floors: number, rooms: Pick<Light, "floor" | "part">[]
   });
 }
 
+/** Erste LED, die in den Bereichen eines Raums mehr als einmal steht. */
+export function repeatedLed(leds: [number, number][]): number | undefined {
+  let end = -1;
+  for (const [a, b] of [...leds].sort((x, y) => x[0] - y[0])) {
+    if (a <= end) return a;
+    end = b;
+  }
+  return undefined;
+}
+
 /** Schlüssel für Ausgänge, die nur einmal vergeben werden dürfen; WLED-Bereiche prüft die Validierung einzeln. */
 export function outputKey(o: Output): string | undefined {
   if (o.type === "turnout") return `turnout:${o.address}`;
