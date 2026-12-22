@@ -1,0 +1,340 @@
+import {
+  Box3, CanvasTexture, Color, DirectionalLight, EdgesGeometry, BoxGeometry, Group, HemisphereLight, LineBasicMaterial, LineSegments, MOUSE, OrthographicCamera, PCFShadowMap,
+  PerspectiveCamera, Quaternion, Raycaster, Scene, Sprite, SpriteMaterial, SRGBColorSpace, TOUCH, Vector2, Vector3, WebGLRenderer,
+} from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import type { Light, Point, Scenery } from "@openstellwerk/scenery";
+import type { LightingView, LightView } from "../api";
+import { buildScenery, groundPoint, pickObject, type Built } from "./build";
+import { atmosphere, glowOpacity, isLost, paneColor, paneLight, type Look } from "./looks";
+
+export type { Look } from "./looks";
+
+export interface PlanSceneOptions {
+  /** Angetipptes Objekt, ohne Angabe daneben getippt. */
+  pick: (objectId?: string) => void;
+  /** Der Browser hat die Grafik weggenommen und nicht zurückgegeben: Hier kommt kein Bild mehr. */
+  lost: () => void;
+  /** Welche Objekte Antippen trifft; durch die übrigen geht es hindurch. Fehlt es, sind es alle. */
+  pickable?: (objectId: string) => boolean;
+}
+
+const TAP_PX = 7, LOST_MS = 3000, SIGN_PX = 26, SIGN_TOP_PX = 18; // von oben kleiner, sonst verdeckt es am Handy das ganze Haus
+
+function warningSign(): CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const g = c.getContext("2d")!;
+  g.lineJoin = "round";
+  g.beginPath(); g.moveTo(32, 8); g.lineTo(58, 55); g.lineTo(6, 55); g.closePath();
+  g.lineWidth = 9; g.strokeStyle = "#0f1a24"; g.stroke();
+  g.lineWidth = 3; g.strokeStyle = g.fillStyle = "#ff9a1f"; g.fill(); g.stroke();
+  g.fillStyle = "#0f1a24"; g.fillRect(29, 24, 6, 17); g.fillRect(29, 45, 6, 6);
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  return t;
+}
+
+/** Zeichnet den Plan und nimmt Drehen, Zoomen und Antippen entgegen. Gezeichnet wird nur, wenn sich etwas geändert hat. Ohne WebGL wirft der Konstruktor. */
+export class PlanScene {
+  private renderer: WebGLRenderer;
+  private scene = new Scene();
+  private persp = new PerspectiveCamera(38, 1, 5, 2000);
+  private ortho = new OrthographicCamera(-1, 1, 1, -1, 1, 2500);
+  private controls: OrbitControls;
+  private hemi = new HemisphereLight(0xffffff, 0x556655, 1);
+  private sun = new DirectionalLight(0xffffff, 2);
+  private mark = new LineSegments(new EdgesGeometry(new BoxGeometry(1, 1, 1)), new LineBasicMaterial({ color: "#ffb81c" }));
+  private signs = new Group();
+  private signMaterial = new SpriteMaterial({ map: warningSign(), depthTest: false, depthWrite: false });
+  private resizes: ResizeObserver;
+  private built?: Built;
+  private scenery?: Scenery;
+  private lights: LightingView["lights"] = {};
+  private hidden = new Set<string>();
+  private board = { w: 300, d: 150 };
+  private selected?: string;
+  private look: Look = "mini";
+  private mode: "3d" | "top" = "3d";
+  private tall = false;
+  private dark = 0;
+  private frame = 0;
+  private down?: { id: number; x: number; y: number };
+  private contextGone = false;
+  private lostTimer?: ReturnType<typeof setTimeout>;
+
+  constructor(private host: HTMLElement, private o: PlanSceneOptions) {
+    this.renderer = new WebGLRenderer({ antialias: true, powerPreference: "low-power" });
+    const { shadowMap, domElement: canvas } = this.renderer;
+    shadowMap.enabled = true;
+    shadowMap.type = PCFShadowMap;
+    shadowMap.autoUpdate = false; // die Sonne steht still, neu nur mit Plan oder Ebenen
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.bias = -0.0008;
+    this.sun.shadow.normalBias = 0.4;
+    this.mark.matrixAutoUpdate = false;
+    this.mark.visible = false;
+    this.scene.add(this.hemi, this.sun, this.mark, this.signs);
+    host.append(canvas);
+    this.controls = new OrbitControls(this.persp, canvas);
+    this.controls.enableDamping = false;
+    this.controls.maxPolarAngle = 1.45;
+    this.controls.minZoom = 0.7;
+    this.controls.maxZoom = 15;
+    this.controls.addEventListener("change", this.redraw);
+    canvas.addEventListener("pointerdown", this.onDown);
+    canvas.addEventListener("pointerup", this.onUp);
+    canvas.addEventListener("pointercancel", this.onCancel);
+    canvas.addEventListener("webglcontextlost", this.onLost);
+    canvas.addEventListener("webglcontextrestored", this.onRestored);
+    this.resizes = new ResizeObserver(() => { this.resize(); this.draw(); });
+    this.resizes.observe(host);
+    this.resize();
+    this.resetCamera();
+  }
+
+  setScenery(s: Scenery): void {
+    this.built?.dispose();
+    if (this.built) this.scene.remove(this.built.root);
+    this.scenery = s;
+    this.built = buildScenery(s);
+    this.scene.add(this.built.root);
+    const { w, d } = s.board, r = Math.hypot(w, d) / 2 + 20, k = this.scale(s.board);
+    this.sun.position.set(100 * k, 199 * k, 150 * k);
+    Object.assign(this.sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 270 * k + r + 300 });
+    this.sun.shadow.camera.updateProjectionMatrix();
+    if (w !== this.board.w || d !== this.board.d) {
+      this.board = { w, d };
+      this.resize();
+      this.resetCamera();
+    }
+    this.showLevels();
+  }
+
+  setLights(l: LightingView): void { this.lights = l.lights; this.paint(); }
+  setLook(l: Look): void { this.look = l; this.paint(); }
+
+  /** Stellt auch den Ausschnitt zurück, falls sich jemand verlaufen hat. */
+  setMode(m: "3d" | "top"): void {
+    this.mode = m;
+    this.resize();
+    this.resetCamera();
+    this.paint();
+  }
+
+  setLevelVisible(id: string, on: boolean): void {
+    if (on) this.hidden.delete(id); else this.hidden.add(id);
+    this.showLevels();
+  }
+
+  select(objectId?: string): void {
+    this.selected = objectId;
+    const g = objectId === undefined ? undefined : this.built?.objects.get(objectId);
+    this.mark.visible = !!g && !!g.parent?.visible;
+    if (g) {
+      const b = (g.userData.box as Box3).clone().expandByScalar(0.6);
+      this.mark.matrix.compose(b.getCenter(new Vector3()), new Quaternion(), b.getSize(new Vector3())).premultiply(g.matrixWorld);
+      this.mark.matrixWorldNeedsUpdate = true;
+    }
+    this.redraw();
+  }
+
+  setDaylight(v: number): void {
+    const dark = 1 - Math.min(1, Math.max(0, v));
+    if (Math.abs(dark - this.dark) < 0.004 && dark !== 0 && dark !== 1 || dark === this.dark) return;
+    this.dark = dark;
+    this.paint();
+  }
+
+  groundAt(clientX: number, clientY: number, levelId: string): Point | undefined {
+    const level = this.scenery?.levels.find((l) => l.id === levelId);
+    return level && groundPoint(this.rayAt(clientX, clientY).ray, this.board, level.z);
+  }
+
+  objectAt(clientX: number, clientY: number): string | undefined { return this.hitAt(clientX, clientY); }
+
+  /** Solange ein Objekt gezogen wird, bleibt die Ansicht stehen. */
+  setDragging(on: boolean): void { this.controls.enabled = !on; }
+
+  dispose(): void {
+    cancelAnimationFrame(this.frame);
+    clearTimeout(this.lostTimer);
+    document.removeEventListener("visibilitychange", this.onVisible);
+    this.resizes.disconnect();
+    this.controls.dispose();
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener("webglcontextlost", this.onLost);
+    canvas.removeEventListener("webglcontextrestored", this.onRestored);
+    this.built?.dispose();
+    this.mark.geometry.dispose();
+    this.mark.material.dispose();
+    this.signMaterial.map?.dispose();
+    this.signMaterial.dispose();
+    this.sun.dispose();
+    this.renderer.dispose();
+    if (!this.contextGone) this.renderer.forceContextLoss(); // sonst sammeln sich beim Wechsel zwischen Plan und Liste Kontexte an
+    canvas.remove();
+  }
+
+  /** Größe gegenüber der Grundfläche des Entwurfs (300 × 150). */
+  private scale(b = this.board) { return Math.max(b.w / 300, b.d / 150); }
+
+  private resize() {
+    const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight);
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.setSize(w, h);
+    this.persp.aspect = w / h;
+    this.persp.updateProjectionMatrix();
+    const tall = h > w, pad = 16 * this.scale();
+    const [a, b] = tall ? [this.board.d, this.board.w] : [this.board.w, this.board.d];
+    const k = Math.max((a + pad) / w, (b + pad) / h) / 2;
+    Object.assign(this.ortho, { left: -w * k, right: w * k, top: h * k, bottom: -h * k });
+    this.ortho.updateProjectionMatrix();
+    if (tall !== this.tall) {
+      this.tall = tall;
+      if (this.mode === "top") this.resetCamera();
+    }
+  }
+
+  private resetCamera() {
+    const c = this.controls, k = this.scale(), top = this.mode === "top";
+    c.object = top ? this.ortho : this.persp;
+    c.enableRotate = !top;
+    c.mouseButtons.LEFT = top ? MOUSE.PAN : MOUSE.ROTATE;
+    c.touches.ONE = top ? TOUCH.PAN : TOUCH.ROTATE;
+    c.minDistance = top ? 0 : 40;
+    c.maxDistance = top ? Infinity : 700 * k;
+    if (top) {
+      c.target.set(0, 0, 0);
+      // Der kleine Versatz legt fest, was im Bild oben ist: hochkant die rechte Seite der Anlage
+      this.ortho.position.set(this.tall ? -0.01 : 0, 1200, this.tall ? 0 : 0.01);
+      this.ortho.zoom = 1;
+      this.ortho.updateProjectionMatrix();
+    } else {
+      const { aspect } = this.persp, wide = aspect > 1.9, f = k * (aspect < 1 ? 1.9 : aspect < 1.5 ? 1.25 : wide ? 0.88 : 1);
+      c.target.set(6 * k, 0, (wide ? 16 : 6) * k);
+      this.persp.position.set(-85 * f, 175 * f, 275 * f);
+    }
+    c.update();
+    this.redraw();
+  }
+
+  private showLevels() {
+    for (const [id, g] of this.built?.levels ?? []) g.visible = !this.hidden.has(id);
+    this.renderer.shadowMap.needsUpdate = true;
+    this.select(this.selected);
+    this.paint();
+  }
+
+  private viewOf = (l: Light): LightView[] => {
+    const v = this.lights[l.id];
+    return v ? [{ ...v, color: v.color ?? l.color }] : [];
+  };
+
+  private paint() {
+    const b = this.built;
+    if (!b) return;
+    const { look, dark } = this, top = this.mode === "top", c = new Color();
+    b.palette.apply(look);
+    for (const e of b.edges) e.visible = look === "pult";
+    for (const { lights, mesh, glows } of b.allPanes) {
+      const light = paneLight(lights.flatMap(this.viewOf)), lit = typeof light === "object";
+      paneColor(mesh.material.color, look, dark, light);
+      for (const g of glows) g.set(lit ? c.set(light.color) : c, lit ? g.strength * glowOpacity(look, dark, light.bri) : 0);
+    }
+    for (const g of b.roofGlow) g.visible = top;
+    if (top) for (const { lights, glow } of b.roofs) {
+      const lit = lights.map((l) => paneLight(this.viewOf(l))).filter((l) => typeof l === "object");
+      glow.set(c.set(lit[0]?.color ?? "#000000"), lit.length ? 0.35 + (0.5 * lit.length) / lights.length : 0);
+    }
+    this.placeSigns(b);
+    const air = atmosphere(look, dark, top || this.hidden.size > 0);
+    this.scene.background = air.background;
+    this.hemi.color.copy(air.sky);
+    this.hemi.groundColor.copy(air.ground);
+    this.hemi.intensity = air.skyIntensity;
+    this.sun.color.copy(air.sun);
+    this.sun.intensity = air.sunIntensity;
+    this.redraw();
+  }
+
+  private placeSigns(b: Built) {
+    this.signs.clear();
+    const lost = new Set(this.scenery!.lights.filter((l) => { const v = this.lights[l.id]; return v && isLost(v); }).map((l) => l.objectId));
+    for (const id of lost) {
+      const g = b.objects.get(id);
+      if (!g?.parent?.visible) continue;
+      const box = g.userData.box as Box3, s = new Sprite(this.signMaterial);
+      s.position.set((box.min.x + box.max.x) / 2, box.max.y + 1, (box.min.z + box.max.z) / 2).applyMatrix4(g.matrixWorld);
+      s.center.set(0.5, this.mode === "top" ? 0.5 : 0);
+      s.renderOrder = 10;
+      s.userData.objectId = id;
+      this.signs.add(s);
+    }
+  }
+
+  private redraw = () => {
+    if (!this.frame) this.frame = requestAnimationFrame(() => this.draw());
+  };
+
+  private draw() {
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    if (this.contextGone) return;
+    const top = this.mode === "top", cam = top ? this.ortho : this.persp, height = this.host.clientHeight || 1;
+    // Nah und fern der Entfernung anpassen, sonst flimmern Fenster auf großen Anlagen
+    const far = this.persp.position.distanceTo(this.controls.target);
+    this.persp.near = Math.max(1, far / 40);
+    this.persp.far = far + 1000 + 700 * this.scale();
+    this.persp.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    for (const s of this.signs.children) {
+      const perPixel = top ? (this.ortho.top - this.ortho.bottom) / this.ortho.zoom / height
+        : (2 * Math.tan((this.persp.fov * Math.PI) / 360) * -s.position.clone().applyMatrix4(cam.matrixWorldInverse).z) / height;
+      s.scale.setScalar(Math.max(0.01, (top ? SIGN_TOP_PX : SIGN_PX) * perPixel));
+    }
+    this.renderer.render(this.scene, cam);
+  }
+
+  private rayAt(clientX: number, clientY: number): Raycaster {
+    const b = this.renderer.domElement.getBoundingClientRect(), ray = new Raycaster();
+    const cam = this.mode === "top" ? this.ortho : this.persp;
+    cam.updateMatrixWorld();
+    ray.setFromCamera(new Vector2(((clientX - b.left) / b.width) * 2 - 1, 1 - ((clientY - b.top) / b.height) * 2), cam);
+    return ray;
+  }
+
+  private hitAt(clientX: number, clientY: number, pickable?: (id: string) => boolean): string | undefined {
+    if (!this.built) return undefined;
+    const ray = this.rayAt(clientX, clientY);
+    // Das Warnzeichen steht vor allem anderen und meint sein Haus
+    const sign = ray.intersectObjects(this.signs.children)[0]?.object.userData.objectId as string | undefined;
+    return sign ?? pickObject(this.built, ray, pickable);
+  }
+
+  private onDown = (e: PointerEvent) => { this.down = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : undefined; };
+  private onCancel = () => { this.down = undefined; };
+  private onUp = (e: PointerEvent) => {
+    const { down } = this;
+    this.down = undefined;
+    if (!down || down.id !== e.pointerId || !this.controls.enabled || Math.hypot(e.clientX - down.x, e.clientY - down.y) > TAP_PX) return;
+    this.o.pick(this.hitAt(e.clientX, e.clientY, this.o.pickable));
+  };
+
+  private onLost = (e: Event) => { e.preventDefault(); this.contextGone = true; this.awaitContext(); };
+  private onRestored = () => {
+    this.contextGone = false;
+    clearTimeout(this.lostTimer);
+    this.renderer.shadowMap.needsUpdate = true;
+    this.redraw();
+  };
+
+  /** Im Hintergrund gibt der Browser die Grafik nicht zurück: Die Frist läuft erst, wenn die Seite wieder zu sehen ist. */
+  private awaitContext() {
+    clearTimeout(this.lostTimer);
+    if (document.hidden) document.addEventListener("visibilitychange", this.onVisible, { once: true });
+    else this.lostTimer = setTimeout(() => { if (document.hidden) this.awaitContext(); else this.o.lost(); }, LOST_MS);
+  }
+  private onVisible = () => { if (this.contextGone) this.awaitContext(); };
+}

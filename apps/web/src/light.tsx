@@ -1,16 +1,48 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { api, type StationState } from "./api";
 import { places, useLighting } from "./light-data";
 import { LightList, LightPanel } from "./light-panel";
+import type { PlanViewProps } from "./light3d/plan-view";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 
-/** Register „Licht“: links die Häuser und Laternen, rechts (am Handy unten) die Räume des gewählten. */
+type NoPlan = "none" | "lost" | "load";
+const NO_PLAN: Record<NoPlan, string> = {
+  none: "Dieser Browser kann den 3D-Plan nicht zeichnen (WebGL fehlt oder ist abgeschaltet). Alles geht auch über die Liste.",
+  lost: "Der Browser hat die Grafik für den 3D-Plan beendet. Mit „Plan“ versuchst du es noch einmal, alles geht auch über die Liste.",
+  load: "Der 3D-Plan konnte nicht geladen werden. Lade die Seite neu, wenn die Verbindung wieder da ist. Alles geht auch über die Liste.",
+};
+
+/** three.js kommt erst, wenn jemand den Plan sieht. */
+const PlanView = lazy(() => import("./light3d/plan-view").catch(() => ({
+  default: function PlanMissing({ failed }: PlanViewProps) {
+    useEffect(() => failed("load"), []); // eslint-disable-line react-hooks/exhaustive-deps
+    return <></>;
+  },
+})));
+
+const VIEW = "openstellwerk.lightView";
+const storedList = () => { try { return localStorage.getItem(VIEW) === "list"; } catch { return false; } };
+
+/** Register „Licht“: Plan oder Liste der Häuser und Laternen, rechts (am Handy unten) die Räume des gewählten. */
 export function LightTab({ state, run, toAdmin }: { state?: StationState; run: Run; toAdmin?: (page: string) => void }) {
   const { scenery, lighting, error } = useLighting(state);
   const [selected, setSelected] = useState<string>();
   const all = useMemo(() => (scenery && lighting ? places(scenery, lighting) : []), [scenery, lighting]);
   const place = all.find((p) => p.object.id === selected);
+  const [list, setList] = useState(storedList);
+  const [noPlan, setNoPlan] = useState<NoPlan>();
+  const planShown = !list && !noPlan;
+  // Am Handy steht der Plan weit unten: beim Öffnen der Tafel nach oben holen, sonst liegt sie genau darüber
+  const open = !!place;
+  useEffect(() => {
+    if (open && planShown && window.matchMedia("(max-width: 600px)").matches) document.getElementById("light-plan")?.parentElement?.scrollIntoView({ block: "start" });
+  }, [open, planShown]);
+  const show = (what: "plan" | "list") => {
+    setNoPlan(undefined);
+    setList(what === "list");
+    try { localStorage.setItem(VIEW, what); } catch { /* private mode */ }
+  };
   const failed = error && <p className="hint warn" role="alert">Das Licht konnte nicht geladen werden: {error} Es wird weiter versucht.</p>;
   if (!scenery || !lighting) return <div className="panel">{failed || <p className="hint" role="status">Licht wird geladen …</p>}</div>;
   if (!scenery.lights.length) {
@@ -26,19 +58,32 @@ export function LightTab({ state, run, toAdmin }: { state?: StationState; run: R
   }
   const close = () => {
     setSelected(undefined);
-    if (place) document.getElementById(`light-${place.object.id}`)?.focus({ preventScroll: true });
+    if (place) (document.getElementById(`light-${place.object.id}`) ?? document.getElementById("light-plan"))?.focus({ preventScroll: true });
   };
+  const panel = place && <LightPanel place={place} run={run} close={close} />;
   return (
-    <section className={`light${place ? " open" : ""}`} aria-label="Licht">
+    <section className={`light${place ? " open" : ""}${planShown ? " with-plan" : ""}`} aria-label="Licht">
       <div className="panel light-main">
         <div className="head">
           <h2>Licht</h2>
+          <div className="plan-keys" role="group" aria-label="Plan oder Liste">
+            <button type="button" className={planShown ? "active" : ""} aria-pressed={planShown} onClick={() => show("plan")}>Plan</button>
+            <button type="button" className={planShown ? "" : "active"} aria-pressed={!planShown} onClick={() => show("list")}>Liste</button>
+          </div>
           <button type="button" onClick={() => void run(api("POST", "/api/lighting/off"))}>Alles aus</button>
         </div>
         {failed}
-        <LightList places={all} select={setSelected} selected={place?.object.id} />
+        {planShown ? (
+          <Suspense fallback={<p className="hint plan-stage" role="status">Plan wird geladen …</p>}>
+            <PlanView scenery={scenery} lighting={lighting} timetable={state?.timetable} selected={place?.object.id} pickable={(id) => all.some((p) => p.object.id === id)}
+              select={setSelected} failed={setNoPlan}>{panel}</PlanView>
+          </Suspense>
+        ) : <>
+          {noPlan && <p className="hint warn" role="status">{NO_PLAN[noPlan]}</p>}
+          <LightList places={all} select={setSelected} selected={place?.object.id} />
+        </>}
       </div>
-      {place && <LightPanel place={place} run={run} close={close} />}
+      {!planShown && panel}
     </section>
   );
 }

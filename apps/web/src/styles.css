@@ -542,9 +542,28 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
 .light-room { margin: 8px 0; }
 .light-room .slider { display: block; margin: 0; touch-action: pan-y; } /* über den Reglern bleibt die Tafel mit dem Finger scrollbar */
 .light-room:not(.on) .slider { --lit: #8fa1b0; }
+/* Plan: Tafel liegt wie im Entwurf über dem Bild, die Ansicht springt beim Öffnen nicht */
+.light.open.with-plan { grid-template-columns: minmax(0, 1fr); }
+.plan-keys { display: flex; gap: 4px; }
+.light-main > .head h2 { margin-right: 0; } .light-main > .head .plan-keys { margin-right: auto; }
+.plan-tools { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0; }
+.plan-stage { position: relative; height: max(320px, calc(100vh - 290px)); height: max(320px, calc(100dvh - 290px)); }
+.plan-canvas { height: 100%; overflow: hidden; border-radius: var(--radius); outline: none; }
+.plan-canvas canvas { display: block; touch-action: none; }
+.plan-stage .light-panel { position: absolute; top: 12px; right: 12px; width: 290px; max-height: calc(100% - 24px); margin: 0; border: 1px solid var(--line); }
+.shell:has(.estop-dock) .plan-stage .light-panel { max-height: calc(100% - 76px); } /* unten rechts liegt der Nothalt */
+@media (min-width: 601px) {
+  /* Alles Bedienbare in einer Zeile, der Rest gehört dem Bild */
+  .with-plan .light-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+  .with-plan .light-main > .head { display: contents; } .with-plan .light-main > .head h2 { margin: 0; } .with-plan .light-main > .head .plan-keys { margin: 0; }
+  .with-plan .light-main > .head > button { order: 1; margin-left: auto; }
+  .with-plan .plan-tools { margin: 0; } .with-plan .plan-stage { order: 2; flex: 0 0 100%; } .with-plan .light-main > .hint { flex: 0 0 100%; }
+}
 @media (max-width: 600px) {
+  /* Tafel offen: Der Plan füllt genau den Rest, das gewählte Haus bleibt zu sehen */
+  .light.open .plan-stage { height: calc(54vh - 84px); min-height: 200px; scroll-margin-top: 6px; }
   .light.open { grid-template-columns: minmax(0, 1fr); padding-bottom: 46vh; }
-  .light-panel { position: fixed; left: 0; right: 0; top: auto; bottom: 0; z-index: 15; max-height: 46vh; margin: 0; border-top: 1px solid var(--line); box-shadow: 0 -4px 16px rgba(0,0,0,.35); overscroll-behavior: contain; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+  .light-panel, .plan-stage .light-panel { position: fixed; left: 0; right: 0; top: auto; bottom: 0; width: auto; z-index: 15; max-height: 46vh; margin: 0; border-top: 1px solid var(--line); box-shadow: 0 -4px 16px rgba(0,0,0,.35); overscroll-behavior: contain; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
   /* deckender Rand hinter dem Nothalt, sonst scheint dort die Liste durch */
-  .shell:has(.estop-dock) .light-panel { max-height: calc(46vh + 72px); padding-bottom: 14px; border-bottom: calc(72px + env(safe-area-inset-bottom, 0px)) solid var(--bg); }
+  .shell:has(.estop-dock) .light-panel, .shell:has(.estop-dock) .plan-stage .light-panel { max-height: calc(46vh + 72px); padding-bottom: 14px; border-bottom: calc(72px + env(safe-area-inset-bottom, 0px)) solid var(--bg); }
 }
