@@ -289,8 +289,9 @@ export class WledDriver implements LightDriver {
     const state = (await this.ask(link, "state") ?? {}) as WledState;
     if (!ready(state, count)) {
       const rest = (state.seg ?? []).flatMap((s) => (s.id ? [{ id: s.id, stop: 0 }] : []));
-      await this.ask(link, "state", { on: true, bri: 255, transition: 0, seg: [{ id: 0, start: 0, stop: count, on: true, bri: 255, fx: 0, col: [[0, 0, 0]] }, ...rest] });
-      link.sent.clear();
+      await this.ask(link, "state", { on: true, bri: 255, transition: 0, seg: [{ id: 0, start: 0, stop: count, on: true, bri: 255, fx: 0, col: [[0, 0, 0]], frz: false }, ...rest] });
+      // Nicht vergessen, nur als unsicher merken: LEDs ohne Raum gehen so ausdrücklich auf Schwarz.
+      for (const led of link.sent.keys()) link.sent.set(led, undefined);
       full = true;
     }
     // Erst jetzt vergleichen: was sich während des Lesens geändert hat, geht gleich mit.

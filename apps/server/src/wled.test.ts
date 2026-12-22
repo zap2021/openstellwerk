@@ -120,6 +120,17 @@ describe("WledDriver", () => {
     await until(() => sim.leds[0] === BLACK);
   });
 
+  it("löscht LEDs ohne Raum auch, wenn das Gerät dabei neu eingerichtet wird", async () => {
+    const { sim, host } = await simulator();
+    const { d } = driver(host, { pollMs: 60_000 });
+    d.apply([target([[0, 1]]), target([[3, 4]], RED, "d1", "l2")]);
+    await until(() => sim.leds[0] === "ff0000" && sim.leds[4] === "ff0000" && d.views()[0]!.online);
+    await post(host, { bri: 100 }); // Segment bleibt eingefroren, nur die Haupthelligkeit weicht ab
+    d.apply([target([[0, 1]])]);
+    await until(() => sim.bri === 255);
+    await until(() => sim.leds.join() === ["ff0000", "ff0000", BLACK, BLACK, BLACK].join());
+  });
+
   it("lässt ein Gerät ohne Lichter und LEDs ohne Raum in Ruhe", async () => {
     const { sim, host } = await simulator();
     const { d } = driver(host);
