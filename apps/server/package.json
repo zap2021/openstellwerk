@@ -13,6 +13,7 @@
     "@openstellwerk/interlocking": "*",
     "@openstellwerk/protocol": "*",
     "@openstellwerk/simulator": "*",
+    "@openstellwerk/scenery": "*",
     "@openstellwerk/timetable": "*",
     "fastify": "^5.2.0",
     "tsx": "^4.19.0"
