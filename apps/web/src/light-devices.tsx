@@ -1,0 +1,108 @@
+import { useCallback, useEffect, useState } from "react";
+import type { Scenery } from "@openstellwerk/scenery";
+import { api, type LightingView, type StationState } from "./api";
+import { sure } from "./confirm";
+
+type Run = (p: Promise<unknown>) => Promise<void>;
+interface Device { id: string; name: string; kind: string; host: string }
+interface Found { name: string; version: string; ledCount: number }
+
+/** Geräteliste mit Adresse, Zustand aus dem Lichtstand und Pläne für die Zahl der betroffenen Räume; lädt neu, wenn ein Gerät an- oder abgeht. */
+function useDeviceData(state?: StationState) {
+  const [data, setData] = useState<{ list: Device[]; view?: LightingView; scenery?: Scenery }>();
+  const [error, setError] = useState<string>();
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    Promise.all([api<Device[]>("GET", "/api/light-devices"), api<LightingView>("GET", "/api/lighting"), api<Scenery>("GET", "/api/scenery")])
+      .then(([list, view, scenery]) => { if (alive) { setData({ list, view, scenery }); setError(undefined); } }, (e: Error) => { if (alive) setError(e.message); });
+    return () => { alive = false; };
+  }, [state?.lightRev, state?.sceneryRev, again]);
+  return { ...data, error, reload: useCallback(() => setAgain((n) => n + 1), []) };
+}
+
+const roomsOf = (s: Scenery | undefined, id: string) => s?.lights.filter((l) => l.output?.type === "wled" && l.output.deviceId === id).length ?? 0;
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const EMPTY = { name: "", host: "" };
+
+export function LightDevicesPage({ state, run }: { state?: StationState; run: Run }) {
+  const { list = [], view, scenery, error, reload } = useDeviceData(state);
+  const [selected, setSelected] = useState<string>();
+  const [form, setForm] = useState(EMPTY);
+  const [found, setFound] = useState<{ host: string; info?: Found; problem?: string }>();
+  const [checking, setChecking] = useState(false);
+  const current = list.find((d) => d.id === selected);
+  const live = (id: string) => view?.devices.find((d) => d.id === id);
+
+  const edit = (d?: Device) => { setSelected(d?.id); setForm(d ? { name: d.name, host: d.host } : EMPTY); setFound(undefined); };
+  const probe = async (): Promise<boolean> => {
+    const host = form.host.trim();
+    setChecking(true);
+    try { const info = await api<Found>("POST", "/api/light-devices/test", { host }); setFound({ host, info }); return true; }
+    catch (e) { setFound({ host, problem: (e as Error).message }); return false; }
+    finally { setChecking(false); }
+  };
+  const save = async () => {
+    if (!form.host.trim()) { setFound({ host: "", problem: "Bitte eine Adresse eintragen." }); return; }
+    const ok = found?.host === form.host.trim() && found.info ? true : await probe();
+    if (!ok && !await sure("Dort antwortet kein WLED. Das Gerät trotzdem speichern?")) return;
+    await run(api<Device>(selected ? "PUT" : "POST", selected ? `/api/light-devices/${selected}` : "/api/light-devices", { name: form.name, host: form.host.trim() }).then((d) => { setSelected(d.id); reload(); }));
+  };
+  const remove = async () => {
+    if (!current) return;
+    const n = roomsOf(scenery, current.id);
+    const text = n === 0 ? `Gerät „${current.name}“ löschen?` : `Gerät „${current.name}“ löschen? ${plural(n, "Raum ist", "Räume sind")} damit verbunden. ${n === 1 ? "Er behält seinen Anschluss und zeigt" : "Sie behalten ihren Anschluss und zeigen"} „Gerät fehlt“, bis du ein anderes Gerät wählst.`;
+    if (await sure(text)) await run(api("DELETE", `/api/light-devices/${current.id}`).then(() => { edit(); reload(); }));
+  };
+
+  return (
+    <section className="drive">
+      <aside className="panel locos">
+        <h2>Lichtgeräte</h2>
+        {error && <p className="hint warn" role="alert">Die Geräte konnten nicht geladen werden: {error}</p>}
+        <ul className="loco-list">
+          {!error && list.length === 0 && <li className="empty">Noch kein Gerät eingerichtet.</li>}
+          {list.map((d) => {
+            const v = live(d.id);
+            return (
+              <li key={d.id}>
+                <button className={`loco-item ${selected === d.id ? "active" : ""}`} onClick={() => edit(d)}>
+                  <span className={`dot ${v?.online ? "ok" : "bad"}`} aria-hidden="true" />
+                  <span className="meta">
+                    <strong>{d.name}</strong>
+                    <small>{d.host} · {v?.online ? `erreichbar${v.ledCount !== undefined ? `, ${v.ledCount} LEDs` : ""}${v.version ? `, WLED ${v.version}` : ""}` : v?.message ?? "nicht erreichbar"}</small>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        <button onClick={() => edit()}>+ Neues Gerät</button>
+      </aside>
+
+      <div className="controls">
+        <div className="panel">
+          <h2>{selected ? "Gerät bearbeiten" : "Neues Gerät"}</h2>
+          <div className="form">
+            <label>Name <input value={form.name} maxLength={40} placeholder="z. B. Stadt" onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+            <label>Adresse <input value={form.host} placeholder="192.168.178.60" autoComplete="off" autoCapitalize="none" onChange={(e) => setForm({ ...form, host: e.target.value })} /></label>
+          </div>
+          <div className="row">
+            <button disabled={checking || !form.host.trim()} onClick={() => void probe()}>{checking ? "Prüft …" : "Prüfen"}</button>
+            <button className="active" disabled={checking} onClick={() => void save()}>Speichern</button>
+            {current && <button className="danger" onClick={() => void remove()}>Löschen</button>}
+          </div>
+          {found?.info && found.host === form.host.trim() && (
+            <p className="hint" role="status">
+              Gefunden: WLED „{found.info.name}“, Version {found.info.version}, {found.info.ledCount} LEDs.{" "}
+              {form.name.trim() !== found.info.name && <button type="button" onClick={() => setForm({ ...form, name: found.info!.name })}>„{found.info.name}“ als Namen übernehmen</button>}
+            </p>
+          )}
+          {found?.problem && <p className="hint warn" role="alert">{found.problem}</p>}
+          {current && <p className="hint">Wird die Adresse geändert, bleibt das Gerät dasselbe: Die verbundenen Räume ({scenery ? roomsOf(scenery, current.id) : "…"}) bleiben angeschlossen.</p>}
+          <p className="hint">Ein ESP mit WLED. Räume werden im Plan mit einem Gerät und LED-Nummern verbunden („Plan bearbeiten“).</p>
+        </div>
+      </div>
+    </section>
+  );
+}

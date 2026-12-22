@@ -1,5 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -333,6 +335,25 @@ describe("Routen", () => {
     expect(sim.leds[4]).toBe("ffffff");
     expect((await call("POST", `/api/light-devices/${id}/identify`)).status).toBe(400);
     expect((await call("POST", "/api/light-devices/nix/identify", { led: 1 })).status).toBe(404);
+  });
+
+  it("meldet beim Prüfen: fremder Webserver und fehlende Gegenstelle", async () => {
+    const { call } = await server();
+    // fremder Webserver: antwortet, aber kein WLED
+    const web = createServer((_q, r) => { r.setHeader("content-type", "text/html"); r.end("<html>Router</html>"); });
+    await new Promise<void>((ok) => web.listen(0, "127.0.0.1", ok));
+    cleanup.push(() => new Promise<void>((ok) => { web.closeAllConnections(); web.close(() => ok()); }));
+    const foreign = await call("POST", "/api/light-devices/test", { host: `127.0.0.1:${(web.address() as AddressInfo).port}` });
+    expect(foreign).toMatchObject({ status: 400, json: { message: "Dort antwortet kein WLED" } });
+    // Gegenstelle nimmt an und schweigt: nach höchstens 2,5 s die Meldung
+    const mute = createServer(() => undefined);
+    await new Promise<void>((ok) => mute.listen(0, "127.0.0.1", ok));
+    cleanup.push(() => new Promise<void>((ok) => { mute.closeAllConnections(); mute.close(() => ok()); }));
+    const t0 = Date.now();
+    const gone = await call("POST", "/api/light-devices/test", { host: `127.0.0.1:${(mute.address() as AddressInfo).port}` });
+    expect(gone.status).toBe(400);
+    expect(gone.json.message).toContain("nicht erreichbar");
+    expect(Date.now() - t0).toBeLessThan(2500);
   });
 
   it("zeigt Benutzern keine Geräteadresse und lässt sie keine Geräte ändern", async () => {

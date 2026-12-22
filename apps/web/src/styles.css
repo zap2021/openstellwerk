@@ -604,3 +604,7 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
 }
 /* Der Entwurf bleibt beim Drehen des Tablets erhalten, deshalb nur ausgeblendet */
 @media (max-width: 899px) { .scenery-narrow { display: block; } .scenery-editor { display: none; } }
+.led-finder { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 10px; margin: 8px 0; }
+.led-finder label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); }
+.led-finder .stepper { display: flex; gap: 4px; } .led-finder .stepper input { width: 5em; text-align: center; color: var(--fg); }
+.led-finder .stepper button { min-width: 40px; } .led-finder .hint, .led-finder .warn { flex-basis: 100%; margin: 0; font-size: 13px; }

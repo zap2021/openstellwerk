@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { LIGHT_KINDS, LIMITS, roomSlots, type Light, type Scenery, type SceneryObject, type Terrain, type Track } from "@openstellwerk/scenery";
-import { api } from "./api";
+import { api, type LightingView } from "./api";
 import { kindName } from "./light-data";
 import { ROOFS } from "./light3d/build";
 import { COLORS, WARM } from "./light3d/looks";
@@ -205,9 +205,57 @@ function Connection({ s, light, count, devices, leds, set }: { s: Scenery; light
         </select>
       </label>
       {o?.type === "wled" && <Leds key={o.deviceId} leds={o.leds} bad={leds.bad[light.id]} setBad={(t) => leds.set(light.id, t)} set={(next) => set({ ...o, leds: next }, "leds")} />}
+      {o?.type === "wled" && known && <LedFinder key={`find ${o.deviceId}`} deviceId={o.deviceId} canTake={leds.bad[light.id] === undefined} take={(n) => set({ ...o, leds: [...o.leds, [n, n]] }, "leds")} />}
       {devices.error ? <p className="hint warn">Lichtgeräte konnten nicht geladen werden: {devices.error}</p>
         : devices.list?.length === 0 && <p className="hint">Es ist noch kein Lichtgerät eingerichtet. Der Raum lässt sich trotzdem anlegen und später anschließen.</p>}
     </>
+  );
+}
+
+/** „LED suchen“: Jeder Schritt lässt die Nummer am Gerät 3 s weiß leuchten; ein Knopf trägt die gefundene Nummer in die LEDs des Raums ein. */
+function LedFinder({ deviceId, canTake, take }: { deviceId: string; canTake: boolean; take: (led: number) => void }) {
+  const [text, setText] = useState("0");
+  const [count, setCount] = useState<number>();
+  const [problem, setProblem] = useState<string>();
+  const [shown, setShown] = useState<number>();
+  const ask = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => {
+    api<LightingView>("GET", "/api/lighting").then((v) => setCount(v.devices.find((d) => d.id === deviceId)?.ledCount), () => undefined);
+    return () => { ask.current++; clearTimeout(timer.current); };
+  }, [deviceId]);
+  const last = count === undefined ? 1199 : count - 1;
+  const light = (led: number, wait = 0) => {
+    const n = ++ask.current;
+    clearTimeout(timer.current);
+    setProblem(undefined); setShown(undefined);
+    timer.current = setTimeout(() => {
+      api("POST", `/api/light-devices/${deviceId}/identify`, { led }).then(
+        () => { if (ask.current === n) setShown(led); },
+        (e: Error) => { if (ask.current === n) setProblem(e.message); },
+      );
+    }, wait);
+  };
+  const value = /^\d{1,4}$/.test(text.trim()) ? Number(text) : undefined;
+  const step = (d: number) => { const n = Math.max(0, Math.min(last, (value ?? 0) + d)); setText(String(n)); light(n); };
+  const type = (t: string) => {
+    setText(t);
+    const n = /^\d{1,4}$/.test(t.trim()) ? Number(t) : undefined;
+    if (n === undefined) { ask.current++; setProblem("Bitte eine ganze Zahl eintragen."); setShown(undefined); }
+    else if (n > last) { ask.current++; setShown(undefined); setProblem(`Das Gerät hat nur ${count} LEDs (0 bis ${last}).`); }
+    else light(n, 400);
+  };
+  return (
+    <div className="led-finder">
+      <label>LED suchen
+        <span className="stepper">
+          <button type="button" aria-label="Eine LED zurück" disabled={!value} onClick={() => step(-1)}>−</button>
+          <input inputMode="numeric" value={text} autoComplete="off" onChange={(e) => type(e.target.value)} />
+          <button type="button" aria-label="Eine LED weiter" disabled={value !== undefined && value >= last} onClick={() => step(1)}>+</button>
+        </span>
+      </label>
+      <button type="button" disabled={shown === undefined || !canTake} title={canTake ? "Nummer zu den LEDs des Raums hinzufügen" : "Erst die LEDs des Raums berichtigen"} onClick={() => take(shown!)}>{shown === undefined ? "LED übernehmen" : `LED ${shown} übernehmen`}</button>
+      {problem ? <span className="warn" role="alert">{problem}</span> : shown !== undefined && <span className="hint" role="status">LED {shown} leuchtet 3 Sekunden weiß.</span>}
+    </div>
   );
 }
 
