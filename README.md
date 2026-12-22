@@ -20,6 +20,7 @@ Ein Browser kann weder UDP noch zuverlässig serielle Ports ansprechen (Web Seri
 |---|---|
 | `packages/z21-protocol` | Frames, XOR-Checksummen, Befehle, Antwort-Parser. Reines TypeScript, ohne I/O, mit Tests. |
 | `packages/interlocking` | Stellwerkslogik (Sicherung): Zustandsautomat für Fahrstraßen mit Verriegelung, Belegtprüfung und Auflösung. Rein, ohne I/O, mit Tests. |
+| `packages/scenery` | Plan der Anlage und seine Lichter: Datenmodell, Prüfung, Verteilung der Räume auf Fenster. Rein, ohne I/O, mit Tests. |
 | `packages/z21-simulator` | Z21 in Software (UDP). Entwicklung und Tests ohne Hardware. |
 | `apps/server` | UDP-Client mit Keepalive, `Station`-Modell (Zustand der Zentrale), REST- und WebSocket-API. |
 | `apps/web` | Oberfläche: Zentrale, Fahren, Weichen, CV-Programmierung, Protokoll-Monitor. |
@@ -31,6 +32,7 @@ Die Sicherung (`packages/interlocking`) läuft im Server oberhalb von `Station` 
 ```bash
 npm install
 npm run dev        # Simulator + Server (:3001) + Web (:5173)
+npm run dev:wled   # bei Bedarf dazu: simulierter ESP mit WLED (127.0.0.1:8090, 60 LEDs), siehe „Licht“
 ```
 
 Dann <http://localhost:5173> öffnen und mit `127.0.0.1` (Simulator) oder der IP der echten Z21 verbinden. Der Server bindet standardmäßig nur an `127.0.0.1` und fragt dann kein Passwort ab. Für den Zugriff aus dem Netz siehe „Dauerbetrieb“.
@@ -290,9 +292,118 @@ Alle Stellbefehle laufen über die Sicherung: Ein von einer Fahrstraße verriege
 
 Das erste Lesen der Melder nach dem Verbinden löst nichts aus, ein ausgefallener Melder gilt weder als belegt noch als frei, und jede Regel löst höchstens alle 2 s aus. Verweist eine Regel auf einen Block, ein Feld oder eine Fahrstraße, die es im Gleisbild nicht mehr gibt, läuft sie nicht und wird markiert. Gespeichert in `layout-rules.json` im Datenordner, Teil der Datensicherung. REST: `GET/PUT /api/layout-rules`.
 
+## Licht
+
+Unter **Bedienen → Licht** steht deine Anlage als Plan in 3D. Du tippst ein Haus oder eine Laternengruppe an und schaltest oder dimmst die Räume einzeln. Angeschlossen wird das Licht über einen ESP32 mit der freien Software [WLED](https://kno.wled.ge) oder über Schaltdecoder an der Zentrale. WLED braucht keine Zentrale: Das Register ist auch ohne Verbindung zur Z21 da.
+
+**Mit echter Hardware noch nicht erprobt.** Die Steuerung von WLED ist bisher nur gegen einen Simulator geprüft (`npm run dev:wled`), nicht an einem echten ESP. Lampen an Schaltdecodern sind ebenfalls nur gegen den Z21-Simulator geprüft. Fang mit einem ESP und wenigen LEDs an, bevor du Häuser fest verkabelst.
+
+### Einkaufsliste und Verdrahtung
+
+| Teil | Hinweis |
+|---|---|
+| ESP32-Board | Am einfachsten eines mit USB-Anschluss |
+| LEDs WS2812B | Als Band oder als einzelne Module, 5 V, eine LED je Raum genügt |
+| Netzteil 5 V | Mit Reserve, siehe Rechnung |
+| Leitungen | Für 5 V und Masse kräftiger als für die Datenleitung |
+
+**Netzteil berechnen.** Eine LED braucht bei vollem Weiß bis zu 60 mA. Beispiel: 40 LEDs × 60 mA = 2,4 A. Dazu kommen der ESP und etwas Reserve, also ein Netzteil mit 5 V und 4 A.
+
+**Verdrahten**, bei ausgeschaltetem Netzteil:
+
+1. Netzteil +5 V an 5 V der LEDs, Netzteil Masse (GND) an GND der LEDs.
+2. GND des ESP mit derselben Masse verbinden. Ohne gemeinsame Masse kommen die Daten nicht sauber an.
+3. Datenausgang des ESP (der in WLED eingestellte Pin) an **DIN** der ersten LED, von dort DOUT an DIN der nächsten. Die Pfeile auf den LEDs zeigen vom ESP weg.
+4. Den ESP über USB versorgen oder über seinen 5-V-Anschluss aus demselben Netzteil, nicht beides zugleich.
+
+Der ESP32 sendet mit 3,3 V, die LEDs erwarten an 5 V eigentlich 5 V. Halte die Datenleitung zur ersten LED kurz. Flackert es trotzdem, hilft ein Pegelwandler (z. B. 74AHCT125).
+
+**Nur Kleinspannung.** In der Anlage liegen höchstens die 5 V für die LEDs. 230 V gehören nicht hinein: Nimm ein fertiges, geschlossenes Netzteil. Die LEDs hängen an ihrem eigenen Netzteil, nicht am Gleis.
+
+### WLED einrichten
+
+1. **Aufspielen:** ESP per USB an den Rechner stecken, <https://install.wled.me> in Chrome oder Edge öffnen und der Anleitung folgen.
+2. **Ins WLAN:** Mit dem WLAN `WLED-AP` verbinden (Passwort `wled1234`), `4.3.2.1` im Browser öffnen, unter **Config → WiFi Setup** Name und Passwort deines WLANs eintragen.
+3. **Feste Adresse:** Im Router dafür sorgen, dass der ESP immer dieselbe IP-Adresse bekommt, oder sie unter „WiFi Setup“ bei „Static IP“ eintragen.
+4. **LEDs:** Unter **Config → LED Preferences** bei „Hardware setup“ den LED-Typ (WS281x), die Anzahl („Length“) und den Pin („Data GPIO“) einstellen. Stimmen die Farben nicht, die Farbreihenfolge („Color Order“) ändern, bis Rot rot ist.
+5. **Strom begrenzen:** Auf derselben Seite „Enable automatic brightness limiter“ einschalten und bei „Maximum PSU Current“ weniger eintragen, als das Netzteil liefert, im Beispiel 3000 mA.
+6. **Beim Einschalten dunkel:** „Turn LEDs on after power up/reset“ ausschalten. Sonst leuchtet nach jedem Einschalten die ganze Kette, bis OpenStellwerk den ESP gefunden hat.
+
+Ein ESP gehört ganz OpenStellwerk: Der Server macht aus der Kette ein einziges Segment und stellt Helligkeit und Farben ein. Was du daneben in der WLED-App änderst, wird nach spätestens etwa 10 Sekunden überschrieben. Ein ESP, mit dem noch kein Raum verbunden ist, bleibt unberührt.
+
+### Gerät eintragen
+
+**Verwaltung → Licht → Lichtgeräte** (Admin): „+ Neues Gerät“, Name und Adresse eintragen, „Prüfen“ zeigt WLED-Version und Zahl der LEDs, dann „Speichern“. Es gehen bis zu 16 Geräte. Zum Ausprobieren ohne ESP startet `npm run dev:wled` einen simulierten mit 60 LEDs; Adresse `127.0.0.1:8090`.
+
+Tauschst du einen ESP aus, ändere nur die Adresse. Die Räume bleiben verbunden.
+
+### Plan zeichnen
+
+**Verwaltung → Licht → Plan bearbeiten** (Admin, Fenster mindestens 900 Pixel breit, also Rechner oder Tablet quer). Ist der Plan leer, bietet er „Beispielplan laden“ an.
+
+- **Setzen:** Links Haus, Kirche, Halle, Laternen, Bäume, Bahnsteig oder Straße wählen und in den Plan tippen. Gelände und Gleise zeichnest du Punkt für Punkt. Gleise sind hier nur Bild, geschaltet wird im Stellwerk.
+- **Ändern:** Antippen wählt aus, danach lässt sich das Objekt ziehen. Rechts stehen Name, Maße, Etagen, Dach, Farbe und Drehung. Ohne Auswahl stehen dort Grundfläche (bis 2000 × 2000 cm) und Ebenen, etwa für einen Schattenbahnhof.
+- **Räume:** Ein neues Haus bringt schon Räume mit, weitere legst du mit „Raum hinzufügen“ an. Welche Fenster dazugehören, verteilt der Plan selbst, oder du legst Etage und Seite fest. Eine Laternengruppe hat ein Licht und schaltet gemeinsam.
+- **Anschluss:** Je Raum ein Lichtgerät mit LED-Nummern (gezählt ab 0, z. B. `0-2, 7`) oder eine Adresse an der Zentrale. Räume ohne Anschluss darfst du schon anlegen; sie lassen sich schalten, leuchten aber nur im Plan.
+- **LED suchen:** Mit − und + gehst du die Kette durch, die gewählte LED leuchtet 3 Sekunden weiß. „LED übernehmen“ fügt die Nummer den LEDs des Raums hinzu. Beim Anschließen trägt der Editor die nächste freie Nummer ein; gehört sie nicht zum Raum, lösche sie aus dem Feld.
+- **Speichern:** Hat inzwischen jemand anderes gespeichert, wird dein Stand abgelehnt. Dein Entwurf bleibt offen, bis du „Neuen Stand laden“ wählst.
+
+Grenzen: 500 Objekte, 1000 Lichter.
+
+### Lampen an der Z21
+
+| Anschluss | Wofür | Adresse |
+|---|---|---|
+| **Z21-Schaltdecoder** | Schaltdecoder, wie er auch Weichen stellt. „An und aus vertauschen“ dreht die Lage um. | 1 bis 16384 |
+| **Z21 DCCext** | Decoder für erweiterte Zubehörbefehle; je ein Wert von 0 bis 255 für an und aus | 1 bis 2044 |
+
+- Der Decoder muss den Zustand nach dem kurzen Impuls selbst halten. Dimmen geht nicht.
+- Adressen aus dem Gleisbild gehören Weichen und Signalen, das Licht lehnt sie ab. Kommt eine Adresse später ins Gleisbild, zeigt der Raum „Adresse belegt“ und schaltet nicht mehr. Bei jeder neuen Adresse bestätigst du, dass dort nur diese Lampe hängt.
+- Weichen, Signale und Fahrstraßen gehen vor, Lampen werden nachrangig gesendet.
+- Ein Schaltdecoder meldet nichts zurück: „an“ heißt hier, dass der Befehl erteilt ist. Nach dem Verbinden und nach dem Einschalten der Gleisspannung sendet der Server alle Lampen neu.
+
+### Schalten
+
+„Plan“ zeigt die Anlage, „Liste“ dieselben Häuser als Liste, auch für Browser ohne WebGL. Den Plan gibt es in 3D und von oben, als Miniatur oder als Stelltisch. Läuft die Fahrplanuhr, folgt die Helligkeit im Plan der Uhrzeit; geschaltet wird dadurch nichts. „Alles aus“ schaltet alle Lichter aus.
+
+Der Plan zeigt einen Raum an einem ESP nur als „an“, wenn der ESP antwortet. Sonst steht dort „soll an“ und der Grund:
+
+| Meldung | Bedeutung |
+|---|---|
+| nicht angeschlossen | Der Raum hat noch keinen Anschluss. |
+| nicht erreichbar | Der ESP antwortet nicht, oder die Zentrale ist nicht verbunden. Der Server versucht es alle 10 Sekunden wieder und stellt dann den gewünschten Zustand her. |
+| Das Gerät hat nur … LEDs | Die LED-Nummern des Raums gehen über das Ende der Kette hinaus. Die übrigen Räume leuchten. |
+| Gerät fehlt | Das Lichtgerät wurde gelöscht. |
+| Adresse belegt | Das Gleisbild benutzt diese Adresse. |
+
+Ein hängender ESP hält weder Fahrbefehle noch Stellwerk oder Nothalt auf. Beim Beenden des Servers bleibt das Licht, wie es ist; nach dem Start gilt der letzte Zustand weiter. Lichtszenen sind geplant, es gibt sie noch nicht.
+
+### Dateien und REST
+
+| Datei im Datenordner | Inhalt | Datensicherung |
+|---|---|---|
+| `scenery.json` | Plan der Anlage mit Räumen und Anschlüssen | ja |
+| `lighting.json` | Lichtgeräte (Name, Adresse) | ja |
+| `lighting-state.json` | welches Licht an ist, Helligkeit | nein |
+
+| Aufruf | Zweck | Rolle |
+|---|---|---|
+| `GET /api/scenery` | Plan mit Stand `rev` | Benutzer |
+| `PUT /api/scenery` | Plan speichern; mit altem `rev` Antwort 409 | Admin |
+| `GET /api/scenery/example` | Beispielplan (`docs/beispiel-licht.json`) | Admin |
+| `GET /api/lighting` | Zustand aller Lichter und Geräte | Benutzer |
+| `POST /api/lights/:id` | `{"on":true,"bri":60,"color":"#ffc46b"}`, jedes Feld für sich möglich, `bri` 1 bis 100 | Benutzer |
+| `POST /api/scenery/objects/:id/lights` | `{"on":true}` für alle Räume eines Hauses | Benutzer |
+| `POST /api/lighting/off` | alles aus | Benutzer |
+| `GET/POST /api/light-devices`, `PUT/DELETE /api/light-devices/:id` | Lichtgeräte verwalten, `{"name":"Stadt","host":"192.168.1.50"}` | Admin |
+| `POST /api/light-devices/test` | Adresse prüfen, `{"host":"192.168.1.50"}` | Admin |
+| `POST /api/light-devices/:id/identify` | eine LED 3 s weiß, `{"led":7}` | Admin |
+
+Schaltbefehle antworten sofort; ob das Gerät erreichbar ist, steht in `GET /api/lighting` bei `status`.
+
 ## Verlauf
 
-Unter **Verwaltung → Diagnose → Verlauf** steht, was die Anlage und der Server getan haben: Verbindung, Ende jeder Fahrstraße, Zielfahrten, Fahrautomat, Regeln und Abläufe, beendete oder gestörte Fahrplanfahrten, Messreihen und Updates, jeweils mit Zeit und Ergebnis; „nur Probleme“ filtert auf das, was nicht gelungen ist. Der Server behält die letzten 500 Einträge (`history.json` im Datenordner, nicht Teil der Datensicherung). REST: `GET /api/history`, `DELETE /api/history` (Admin).
+Unter **Verwaltung → Diagnose → Verlauf** steht, was die Anlage und der Server getan haben: Verbindung, Ende jeder Fahrstraße, Zielfahrten, Fahrautomat, Regeln und Abläufe, Ausfall und Rückkehr von Lichtgeräten, beendete oder gestörte Fahrplanfahrten, Messreihen und Updates, jeweils mit Zeit und Ergebnis; „nur Probleme“ filtert auf das, was nicht gelungen ist. Der Server behält die letzten 500 Einträge (`history.json` im Datenordner, nicht Teil der Datensicherung). REST: `GET /api/history`, `DELETE /api/history` (Admin).
 
 ## Benutzer und Rollen
 
@@ -300,8 +411,8 @@ Zugriff mit **Benutzername und Passwort**, zwei Rollen:
 
 | Rolle | Darf |
 |---|---|
-| **Benutzer** | Fahren, Weichen und Signale schalten, Fahrstraßen anfordern, Zielfahrten starten, Nothalt, Fahrplan und Stellwerk ansehen, Lok-Bilder ändern, eigenes Profil (Anzeigename, Passwort) und eigene Erfolge |
-| **Admin** | zusätzlich die ganze Verwaltung: Benutzer, Gleisbild, Regeln, Züge, Fahrplan, Kameras, CV-Programmierung, Netzwerk, Datensicherung, Automatismen, Zurücksetzen der Erfolge |
+| **Benutzer** | Fahren, Weichen und Signale schalten, Licht schalten und dimmen, Fahrstraßen anfordern, Zielfahrten starten, Nothalt, Fahrplan und Stellwerk ansehen, Lok-Bilder ändern, eigenes Profil (Anzeigename, Passwort) und eigene Erfolge |
+| **Admin** | zusätzlich die ganze Verwaltung: Benutzer, Gleisbild, Plan der Anlage und Lichtgeräte, Regeln, Züge, Fahrplan, Kameras, CV-Programmierung, Netzwerk, Datensicherung, Automatismen, Zurücksetzen der Erfolge |
 
 - **Erster Start:** Gibt es keine `users.json` und ist `OPENSTELLWERK_PASSWORD` gesetzt, entsteht der Admin `admin` mit diesem Passwort (einmalige Neuanmeldung). Danach gilt das Konto; `OPENSTELLWERK_PASSWORD` wird nicht mehr zum Anmelden benutzt. Läuft der Server nur lokal ohne Passwort und ohne Konten, ist alles offen wie bisher; das erste in der Verwaltung angelegte Konto wird Admin und schaltet die Anmeldung ein.
 - **Verwaltung → Anlage → Benutzer** (Admin): anlegen, Rolle ändern, sperren, Passwort setzen, löschen. Der letzte aktive Admin lässt sich nicht löschen, sperren oder herabstufen. Rollenwechsel und Sperren wirken sofort.
@@ -323,6 +434,7 @@ Unter **Verwaltung → Datensicherung** lädst du alles herunter, was du in der 
 - **Züge und Fahrplan:** Züge (ohne Standort), Fahrten und Verspätungsgrenze
 - **Lok-Bilder:** die kleinen Bilder der Loks (standardmäßig dabei, über „Lok-Bilder einschließen“ abwählbar); die Datei wird dadurch etwas größer
 - **Automatismen** der Loks, **Regeln der Anlage**, **Kennlinien** (Einmessen) und **Erfolge** mit Zählern
+- **Licht:** Plan der Anlage und Lichtgeräte (nicht, was gerade leuchtet)
 - **Benutzer** mit Rollen und Passwort-Hashes (Wiederherstellen verlangt mindestens einen aktiven Admin)
 - **Kameras:** Kamera-Passwörter nur, wenn du sie ausdrücklich einschließt (sie stehen dann im Klartext in der Datei)
 

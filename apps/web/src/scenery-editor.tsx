@@ -293,7 +293,7 @@ function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: 
         <div key={selected ?? "board"} className="scenery-side" onBlur={() => { lastKey.current = undefined; }}>
           {object ? (
             <ObjectPanel key={object.id} s={draft} o={object} change={change} devices={devices}
-              leds={{ bad: badLeds, set: (id, text) => setBadLeds(({ [id]: _, ...rest }) => (text === undefined ? rest : { ...rest, [id]: text })) }} 
+              leds={{ bad: badLeds, set: (id, text) => setBadLeds(({ [id]: _, ...rest }) => (text === undefined ? rest : { ...rest, [id]: text })) }}
               z21={{ saved: base.plan, confirmed, confirm: (key, on) => setConfirmed((all) => new Set(on ? [...all, key] : [...all].filter((k) => k !== key))) }}
               duplicate={duplicate} remove={remove} posting={tool === "post"} post={(on) => setTool(on ? "post" : "select")}
               openRoom={openRoom} setOpenRoom={setOpenRoom} toLevel={(id) => { change((s) => patchObject(s, object.id, { levelId: id })); setLevel(id); }} />

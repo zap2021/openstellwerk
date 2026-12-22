@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hilfe – OpenStellwerk</title>
-<meta name="description" content="Hilfe zu OpenStellwerk: Fahren, Einstellungen, realistische Beschleunigung, Stellwerk, Fahrplan, Automatik und Verwaltung.">
+<meta name="description" content="Hilfe zu OpenStellwerk: Fahren, Einstellungen, realistische Beschleunigung, Stellwerk, Fahrplan, Automatik, Licht und Verwaltung.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/IBMPlexSans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="fonts.css">
@@ -211,7 +211,7 @@ table.ht th{color:var(--muted);font-weight:500}
 <main class="page">
 <a class="back" href="./">← Zur Projektseite</a>
 <h1>Hilfe</h1>
-<p class="hlead">So bedienst du OpenStellwerk: von der ersten Fahrt über die Einstellungen einer Lok bis zu Stellwerk, Fahrplan und Verwaltung. Alles lässt sich im Demo-Modus ohne Zentrale ausprobieren.</p>
+<p class="hlead">So bedienst du OpenStellwerk: von der ersten Fahrt über die Einstellungen einer Lok bis zu Stellwerk, Fahrplan, Licht und Verwaltung. Alles lässt sich im Demo-Modus ohne Zentrale ausprobieren.</p>
 <ul class="toc" aria-label="Inhalt">
   <li><a href="#start">Erste Schritte</a></li>
   <li><a href="#fahren">Fahren</a></li>
@@ -222,6 +222,7 @@ table.ht th{color:var(--muted);font-weight:500}
   <li><a href="#fahrplan">Fahrplan und Abfahrtstafel</a></li>
   <li><a href="#selbstfahren">Selbst fahren lassen</a></li>
   <li><a href="#regeln">Regeln der Anlage</a></li>
+  <li><a href="#licht">Licht</a></li>
   <li><a href="#verwaltung">Verwaltung und Sicherung</a></li>
   <li><a href="#hilfe">Probleme und Fragen</a></li>
 </ul>
@@ -351,12 +352,74 @@ table.ht th{color:var(--muted);font-weight:500}
 </ul>
 </section>
 
+<section class="hsec" id="licht">
+<h2>Licht</h2>
+<p>Unter <b>Bedienen → Licht</b> siehst du deine Anlage als Plan in 3D. Tippe ein Haus oder eine Laternengruppe an, dann schaltest und dimmst du die Räume einzeln. Das Licht hängt an einem kleinen Steuergerät (ESP32) mit der freien Software <a href="https://kno.wled.ge" rel="noopener">WLED</a> oder an Schaltdecodern deiner Z21.</p>
+<div class="tip">Die Steuerung von WLED ist bisher nur gegen einen Simulator geprüft, noch nicht an einem echten ESP. Fang mit einem ESP und wenigen LEDs an, bevor du Häuser fest verkabelst.</div>
+
+<h3>Was du brauchst</h3>
+<ul class="tiles">
+  <li><strong>ESP32-Board</strong>Am einfachsten eines mit USB-Anschluss.</li>
+  <li><strong>LEDs WS2812B</strong>Als Band oder einzelne Module für 5 V. Eine LED je Raum genügt.</li>
+  <li><strong>Netzteil 5 V</strong>Mit Reserve. Bei vollem Weiß braucht eine LED bis zu 60 mA.</li>
+</ul>
+<p>Beispiel: 40 LEDs × 60 mA = 2,4 A. Dazu kommen der ESP und etwas Reserve, also ein Netzteil mit 5 V und 4 A.</p>
+
+<h3>So verdrahtest du</h3>
+<p>Schalte das Netzteil vorher aus.</p>
+<ol>
+  <li>Verbinde +5 V und Masse (GND) des Netzteils mit 5 V und GND der LEDs.</li>
+  <li>Verbinde GND des ESP mit derselben Masse. Ohne gemeinsame Masse kommen die Daten nicht sauber an.</li>
+  <li>Führe die Datenleitung vom ESP an <b>DIN</b> der ersten LED. Weiter geht es von DOUT an DIN der nächsten.</li>
+  <li>Versorge den ESP über USB oder über seinen 5-V-Anschluss aus demselben Netzteil, nicht beides zugleich.</li>
+</ol>
+<p>Halte die Datenleitung zur ersten LED kurz. Flackert es trotzdem, hilft ein Pegelwandler von 3,3 auf 5 V.</p>
+<div class="tip"><b>Nur Kleinspannung.</b> 230 V gehören nicht in die Anlage. Nimm ein fertiges, geschlossenes Netzteil. Die LEDs hängen an diesem Netzteil, nicht am Gleis.</div>
+
+<h3>WLED einrichten</h3>
+<ol>
+  <li><b>Aufspielen.</b> ESP per USB an den Rechner stecken, <a href="https://install.wled.me" rel="noopener">install.wled.me</a> in Chrome oder Edge öffnen und der Anleitung folgen.</li>
+  <li><b>Ins WLAN.</b> Mit dem WLAN <span class="k">WLED-AP</span> verbinden (Passwort <span class="k">wled1234</span>), im Browser <span class="k">4.3.2.1</span> öffnen und unter Config → WiFi Setup dein WLAN eintragen.</li>
+  <li><b>Feste Adresse.</b> Stelle im Router ein, dass der ESP immer dieselbe IP-Adresse bekommt, oder trage sie unter „WiFi Setup“ bei „Static IP“ ein.</li>
+  <li><b>LEDs.</b> Unter Config → LED Preferences den LED-Typ (WS281x), die Anzahl („Length“) und den Pin („Data GPIO“) einstellen. Stimmen die Farben nicht, ändere die Farbreihenfolge („Color Order“).</li>
+  <li><b>Strom begrenzen.</b> „Enable automatic brightness limiter“ einschalten und bei „Maximum PSU Current“ weniger eintragen, als das Netzteil liefert, im Beispiel 3000 mA.</li>
+  <li><b>Beim Einschalten dunkel.</b> „Turn LEDs on after power up/reset“ ausschalten. Sonst leuchtet nach dem Einschalten kurz die ganze Kette.</li>
+</ol>
+<p>Der ESP gehört dann ganz OpenStellwerk. Was du daneben in der WLED-App änderst, wird nach kurzer Zeit überschrieben.</p>
+
+<h3>Mit OpenStellwerk verbinden</h3>
+<ol>
+  <li><b>Gerät eintragen.</b> Verwaltung → Licht → Lichtgeräte: Name und Adresse eingeben, „Prüfen“, „Speichern“.</li>
+  <li><b>Plan zeichnen.</b> Verwaltung → Licht → Plan bearbeiten, am Rechner oder auf dem Tablet im Querformat. Links wählst du Haus, Laternen, Bäume und mehr und tippst in den Plan. Für den Anfang gibt es einen Beispielplan.</li>
+  <li><b>Räume anlegen.</b> Haus antippen und einen Raum öffnen oder mit „Raum hinzufügen“ anlegen. Bei „Anschluss“ wählst du das Gerät und trägst die LED-Nummern ein, zum Beispiel <span class="k">0-2, 7</span>. Gezählt wird ab 0.</li>
+  <li><b>LED suchen.</b> Weißt du die Nummer nicht, gehst du mit − und + die Kette durch. Die gewählte LED leuchtet 3 Sekunden weiß, „LED übernehmen“ fügt sie dem Raum hinzu. Die vorgeschlagene Nummer löschst du, wenn sie nicht dazugehört.</li>
+  <li><b>Speichern</b> und unter Bedienen → Licht schalten.</li>
+</ol>
+
+<h3>Lampen an der Z21</h3>
+<p>Statt eines ESP kannst du bei „Anschluss“ auch einen Decoder an der Zentrale wählen:</p>
+<ul>
+  <li><b>Z21-Schaltdecoder:</b> ein Decoder, wie er auch Weichen stellt. Sind an und aus verkehrt, hilft „An und aus vertauschen“.</li>
+  <li><b>Z21 DCCext:</b> ein Decoder für erweiterte Zubehörbefehle mit je einem Wert für an und aus.</li>
+</ul>
+<p>Der Decoder muss den Zustand nach dem kurzen Impuls selbst halten, und er kann nicht dimmen. Adressen von Weichen und Signalen im Gleisbild nimmt das Licht nicht an. Ein Decoder meldet nichts zurück: „an“ heißt hier, dass der Befehl erteilt ist.</p>
+
+<h3>Schalten</h3>
+<ul>
+  <li><b>Plan oder Liste:</b> Beide können dasselbe. Den Plan gibt es in 3D und von oben, als Miniatur oder als Stelltisch.</li>
+  <li><b>„soll an“:</b> Der Raum ist eingeschaltet, aber das Gerät bestätigt es nicht. Beim Raum steht der Grund, etwa „nicht erreichbar“. Kommt der ESP zurück, stellt der Server das Licht von selbst wieder her.</li>
+  <li><b>„Das Gerät hat nur … LEDs“:</b> Die LED-Nummern des Raums gehen über das Ende der Kette hinaus. Berichtige sie im Plan.</li>
+  <li><b>Alles aus</b> schaltet alle Lichter aus.</li>
+</ul>
+<p>Lichtszenen sind geplant, es gibt sie noch nicht.</p>
+</section>
+
 <section class="hsec" id="verwaltung">
 <h2>Verwaltung und Sicherung</h2>
 <table class="ht">
   <tr><th>Thema</th><th>Wo und was</th></tr>
-  <tr><td><b>Benutzer und Rollen</b></td><td>Zwei Rollen: <b>Benutzer</b> dürfen fahren, schalten und ansehen. <b>Admin</b> darf zusätzlich die ganze Verwaltung nutzen. Passwörter liegen nur als Hash auf dem Server.</td></tr>
-  <tr><td><b>Datensicherung</b></td><td>Verwaltung → Datensicherung lädt Loks, Gleisbild, Züge, Fahrplan, Lok-Bilder, Automatismen, Regeln, Kennlinien, Erfolge und Benutzer herunter. Beim Wiederherstellen wählst du die Teile einzeln aus, vorher wird alles geprüft.</td></tr>
+  <tr><td><b>Benutzer und Rollen</b></td><td>Zwei Rollen: <b>Benutzer</b> dürfen fahren, schalten (auch das Licht) und ansehen. <b>Admin</b> darf zusätzlich die ganze Verwaltung nutzen. Passwörter liegen nur als Hash auf dem Server.</td></tr>
+  <tr><td><b>Datensicherung</b></td><td>Verwaltung → Datensicherung lädt Loks, Gleisbild, Züge, Fahrplan, Lok-Bilder, Automatismen, Regeln, Kennlinien, Erfolge, den Plan der Anlage, Lichtgeräte und Benutzer herunter. Beim Wiederherstellen wählst du die Teile einzeln aus, vorher wird alles geprüft.</td></tr>
   <tr><td><b>Verlauf</b></td><td>Verwaltung → Diagnose → Verlauf zeigt, was die Anlage getan hat, mit Zeit und Ergebnis. „nur Probleme“ filtert auf Fehlschläge.</td></tr>
   <tr><td><b>CV-Programmierung</b></td><td>Programmiergleis und Programmieren auf dem Hauptgleis (POM) für Loks und Zubehör.</td></tr>
   <tr><td><b>Kamera</b></td><td>Kameras richtest du in der Verwaltung ein. Der Schalter „Kamera“ in der Kopfzeile blendet sie ein und aus.</td></tr>
