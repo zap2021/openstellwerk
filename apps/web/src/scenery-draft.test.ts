@@ -60,6 +60,12 @@ describe("Entwurf aufheben und wiederherstellen", () => {
     const draft = { ...plan(4, 300, [{ name: "", ...leds }, leds]), levels: [{ id: "oben", name: "", z: 0 }] };
     expect(restoreDraft(packDraft("u1", 4, draft), "u1", plan(4))?.plan).toEqual(draft);
   });
+  it("behält auch fehlende und doppelte Z21-Adressen", () => {
+    const at = (address: number) => ({ output: { type: "turnout" as const, address } });
+    const draft = plan(4, 300, [at(0), at(41), at(41), { output: { type: "ext", address: 99999, on: 1, off: 0 } }]);
+    expect(restoreDraft(packDraft("u1", 4, draft), "u1", plan(4))?.plan).toEqual(draft);
+    expect(restoreDraft(packDraft("u1", 4, plan(4, 300, [at("5" as never)])), "u1", plan(4))).toBeUndefined();
+  });
   it("lässt eine beschädigte Zeichnung weg und behält den Plan", () => {
     const kept = JSON.stringify({ user: "u1", rev: 4, plan: plan(4, 320), drawing: { tool: "track", levelId: "weg", points } });
     expect(restoreDraft(kept, "u1", plan(4))).toEqual({ rev: 4, plan: plan(4, 320) });

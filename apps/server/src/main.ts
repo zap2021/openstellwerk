@@ -20,6 +20,7 @@ import { SystemInfoService, registerSystemRoutes } from "./system-info.js";
 import { registerSceneryRoutes, SceneryStore } from "./scenery.js";
 import { DeviceStore, LightEngine, registerLightingRoutes } from "./lighting.js";
 import { WledDriver } from "./wled.js";
+import { assertNotLamp, checkLampAddresses, Z21LampDriver } from "./z21-lamps.js";
 import { LayoutRuleEngine, LayoutRuleStore, locosInBlock, registerLayoutRuleRoutes } from "./layout-rules.js";
 import { CameraStore, registerCameraRoutes } from "./cameras.js";
 import { discover } from "./z21-client.js";
@@ -172,6 +173,7 @@ app.post<{ Params: { addr: string; fn: string }; Body: { action: "on" | "off" | 
 app.post<{ Params: { addr: string }; Body: { output: 0 | 1 } }>("/api/turnout/:addr", async (req) => {
   const addr = int(req.params.addr, 1, 16384, "address");
   box.assertAddressFree("turnout", addr); // a turnout locked by an interlocked route must not be moved by hand
+  assertNotLamp(sceneryStore.get(), box.addresses(), "turnout", addr);
   station.setTurnout(addr, int(req.body.output, 0, 1, "output") as 0 | 1);
   return { ok: true };
 });
@@ -363,13 +365,15 @@ registerLayoutRuleRoutes(app, ruleStore, layoutRules);
 
 /* ---------- plan of the layout (Licht) ---------- */
 const sceneryStore = new SceneryStore(path.join(dataDir, "scenery.json"), later);
+sceneryStore.check = (next, before) => checkLampAddresses(next, before, box.addresses());
 registerSceneryRoutes(app, sceneryStore);
 station.addExtra(() => ({ sceneryRev: sceneryStore.get().rev }));
 
 /* ---------- lights: braucht keine Zentrale und hält Fahrbefehle nie auf ---------- */
 const lightDevices = new DeviceStore(path.join(dataDir, "lighting.json"));
 const wled: WledDriver = new WledDriver({ devices: () => lightDevices.list(), changed: () => lighting.statusChanged(), log: (text, ok) => history.add("licht", text, ok) });
-const lighting: LightEngine = new LightEngine({ scenery: sceneryStore, drivers: { wled }, views: () => wled.views(), stateFile: path.join(dataDir, "lighting-state.json"), changed: later });
+const lamps: Z21LampDriver = new Z21LampDriver(box, station, () => lighting.statusChanged());
+const lighting: LightEngine = new LightEngine({ scenery: sceneryStore, drivers: { wled, turnout: lamps, ext: lamps }, views: () => wled.views(), stateFile: path.join(dataDir, "lighting-state.json"), changed: later });
 lightDevices.onSaved(() => { wled.refresh(); lighting.apply(); });
 lighting.apply(); // nach einem Neustart gilt der gespeicherte Zustand weiter
 registerLightingRoutes(app, lighting, lightDevices, wled);
@@ -460,6 +464,7 @@ app.post<{ Params: { addr: string }; Body: { state: number; on: boolean } }>("/a
 app.post<{ Params: { addr: string }; Body: { value: number } }>("/api/accessory/:addr", async (req) => {
   const addr = int(req.params.addr, 1, 2044, "address");
   box.assertAddressFree("ext", addr);
+  assertNotLamp(sceneryStore.get(), box.addresses(), "ext", addr);
   station.setExtAccessory(addr, int(req.body?.value, 0, 255, "value"));
   return { ok: true };
 });

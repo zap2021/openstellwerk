@@ -1,8 +1,9 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Fastify from "fastify";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Z21Simulator } from "@openstellwerk/simulator";
 import { routeIsSet, tileState, type Layout } from "@openstellwerk/protocol";
 import { registerLayoutRoutes, SignalBox } from "./layout.js";
@@ -103,4 +104,95 @@ it("keeps the detectors of the diagram subscribed and reads them", async () => {
   await until(() => live().rmbus.some((m) => m.module === 1));
   station.setMonitors({ rmbus: false }); // closing the R-BUS tab must not blind the diagram
   expect(station.client.flags & 0x02).toBe(0x02);
+});
+
+/** Eigene Zentrale und eigenes Stellwerk; `sent` nennt jeden Schaltbefehl mit Zeitpunkt. */
+async function lampBox(gapMs?: number) {
+  const sim = new Z21Simulator(), station = new Station();
+  await sim.listen(0, "127.0.0.1");
+  const box = new SignalBox(station, undefined, gapMs);
+  box.save(layout);
+  const { port } = sim.socket.address() as AddressInfo;
+  const connect = () => station.connect("127.0.0.1", port);
+  await connect();
+  const sent: { key: string; value: number; at: number }[] = [];
+  const turnout = station.setTurnout.bind(station), ext = station.setExtAccessory.bind(station);
+  station.setTurnout = (a, o) => { sent.push({ key: `turnout:${a}`, value: o, at: performance.now() }); turnout(a, o); };
+  station.setExtAccessory = (a, v) => { sent.push({ key: `ext:${a}`, value: v, at: performance.now() }); ext(a, v); };
+  onTestFinished(() => { station.client.disconnect(); sim.close(); });
+  return { station, box, sent, connect, keys: () => sent.map((s) => s.key) };
+}
+const lamp = (address: number, output: 0 | 1 = 1) => ({ type: "turnout" as const, address, output });
+
+describe("Lampen in der Warteschlange", () => {
+  it("lässt Weichen und Signale vor wartenden Lampen durch", async () => {
+    const { box, sent, keys } = await lampBox(40);
+    for (let a = 101; a <= 105; a++) box.queueLamp(lamp(a));
+    const turnout = box.setTile("w1", 1), signal = box.setTile("s1", 1);
+    await Promise.all([turnout, signal]);
+    expect(keys().slice(0, 3)).toEqual(["turnout:101", "turnout:11", "ext:5"]);
+    await until(() => sent.length === 7);
+    expect(keys().slice(3)).toEqual(["turnout:102", "turnout:103", "turnout:104", "turnout:105"]);
+  });
+
+  it("lässt auch nacheinander gegebene Weichenbefehle nicht zwischen Lampen warten", async () => {
+    const { box, keys } = await lampBox(40);
+    for (let a = 101; a <= 105; a++) box.queueLamp(lamp(a));
+    await box.setTile("w1", 1);
+    await box.setTile("w2", 1); // so arbeitet eine Regel mit mehreren Schritten
+    expect(keys().slice(0, 3)).toEqual(["turnout:101", "turnout:11", "turnout:12"]);
+  });
+
+  it("hält 250 ms Abstand auch zwischen Lampe und Weiche", async () => {
+    const { box, sent } = await lampBox();
+    box.queueLamp(lamp(101));
+    box.queueLamp(lamp(102));
+    await box.setTile("w1", 1);
+    await until(() => sent.length === 3);
+    expect(sent[1]!.key).toBe("turnout:11");
+    expect(sent[1]!.at - sent[0]!.at).toBeGreaterThanOrEqual(245);
+    expect(sent[2]!.at - sent[1]!.at).toBeGreaterThanOrEqual(245);
+  });
+
+  it("sendet je Lampe nur den neuesten Wert", async () => {
+    const { box, sent } = await lampBox(40);
+    box.queueLamp(lamp(101));
+    for (const output of [1, 0, 1, 0] as const) box.queueLamp(lamp(102, output));
+    box.queueLamp(lamp(103));
+    await until(() => sent.length === 3);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(sent.map((s) => [s.key, s.value])).toEqual([["turnout:101", 1], ["turnout:102", 0], ["turnout:103", 1]]);
+  });
+
+  it("lässt eine Fahrstraße nicht scheitern, wenn Lampen warten und die Verbindung abbricht", async () => {
+    const { station, box, sent, keys, connect } = await lampBox(40);
+    for (let a = 101; a <= 105; a++) box.queueLamp(lamp(a));
+    const { finished } = box.runRoute("r1");
+    await until(() => station.snapshot().routeRun?.done === 3); // alles gestellt, die Lampen warten noch
+    station.client.disconnect();
+    await finished;
+    expect(station.snapshot().routeRun).toEqual({ routeId: "r1", done: 3, total: 3, running: false });
+    expect(keys()).toEqual(["turnout:101", "turnout:11", "turnout:12", "ext:5"]);
+    await connect();
+    await box.setTile("w1", 0);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(sent.slice(4).map((s) => [s.key, s.value])).toEqual([["turnout:11", 0]]); // die alten Lampenbefehle sind verfallen
+  });
+
+  it("kennt alle Adressen des Gleisbilds und schaltet dort keine Lampe, auch keine wartende", async () => {
+    const { box, sent } = await lampBox(40);
+    expect([...box.addresses()].sort()).toEqual(["ext:5", "turnout:11", "turnout:12"]);
+    box.queueLamp(lamp(101));
+    box.queueLamp(lamp(102));
+    box.queueLamp(lamp(103));
+    box.queueLamp(lamp(11));
+    box.dropLamp("turnout:103");
+    const saved = vi.fn();
+    box.onSaved(saved);
+    box.save({ ...layout, tiles: [...layout.tiles, { id: "dkw", x: 5, y: 0, kind: "doubleSlip", rot: 0, address: 90, address2: 102 }] });
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect([...box.addresses()].sort()).toEqual(["ext:5", "turnout:102", "turnout:11", "turnout:12", "turnout:90"]);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sent.map((s) => s.key)).toEqual(["turnout:101"]);
+  });
 });

@@ -213,7 +213,7 @@ export class LightEngine {
   private status(l: Light): { status: LightStatus; message?: string } {
     if (!l.output) return { status: "none" };
     const driver = this.o.drivers[l.output.type];
-    return driver ? driver.status(this.target(l, l.output)) : { status: "offline", message: "Z21-Lampen werden noch nicht geschaltet" };
+    return driver ? driver.status(this.target(l, l.output)) : { status: "offline" };
   }
 
   /** Zustände von Lichtern, die es im Plan nicht (mehr) gibt. */

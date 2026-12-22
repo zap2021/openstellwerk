@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Light, ObjectKind, Scenery, SceneryObject } from "@openstellwerk/scenery";
+import { kindName, placeName, type Light, type Scenery, type SceneryObject } from "@openstellwerk/scenery";
 import { api, type LightingView, type LightView, type StationState } from "./api";
 
 /** Hält einen Stand aktuell, den der Server über eine Nummer meldet: lädt nie doppelt und holt nach, wenn die Nummer beim Laden weitergezählt hat. */
@@ -96,9 +96,7 @@ export function useLighting(state?: StationState): { scenery?: Scenery; lighting
 /** Ein Haus oder eine Laternengruppe mit seinen Lichtern; `on` zählt den Sollzustand, `lit` nur, was das Gerät bestätigt. */
 export interface Place { object: SceneryObject; lights: { light: Light; view: LightView }[]; on: number; lit: number; problem?: string }
 
-const KINDS: Record<ObjectKind, string> = { house: "Haus", church: "Kirche", hall: "Halle", lampGroup: "Laternen", tree: "Baum", platform: "Bahnsteig", street: "Straße" };
-export const kindName = (o: SceneryObject) => KINDS[o.kind];
-export const placeName = (o: SceneryObject) => o.name ?? kindName(o);
+export { kindName, placeName };
 
 /** Warum ein Licht nicht sicher leuchtet; undefined, wenn alles stimmt. */
 export function statusText(v: LightView): string | undefined {

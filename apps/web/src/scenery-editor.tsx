@@ -6,7 +6,7 @@ import { placeName, useNewest } from "./light-data";
 import type { PlanScene } from "./light3d/view";
 import { keptDraft, onNewer, packDraft, refusal, restoreDraft, type Drawing as Sketched } from "./scenery-draft";
 import {
-  addObject, addPost, addTerrain, addTrack, copyObject, firstProblem, History, landing, moveObject, patchObject, pushOver, removeObject, removePath, rotateObject, terrainAt, trackAt, type GroundAt,
+  addObject, addPost, addTerrain, addTrack, copyObject, firstProblem, History, landing, moveObject, patchObject, pushOver, removeObject, removePath, rotateObject, terrainAt, trackAt, type Confirmed, type GroundAt,
 } from "./scenery-edit";
 import { BoardPanel, ObjectPanel, TerrainPanel, TrackPanel, useDevices, type Change } from "./scenery-panels";
 import { groundUnder, Stage } from "./scenery-stage";
@@ -64,6 +64,8 @@ function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: 
   const [mode, setMode] = useState<"3d" | "top">(restored?.drawing ? "top" : "3d");
   const [openRoom, setOpenRoom] = useState<string>();
   const [badLeds, setBadLeds] = useState<Record<string, string>>({});
+  /** Nicht im Plan und nicht im aufgehobenen Entwurf: Nach einer neuen Anmeldung wird noch einmal gefragt. */
+  const [confirmed, setConfirmed] = useState<Confirmed>(new Set());
   const devices = useDevices(selected);
   const levelId = draft.levels.some((l) => l.id === level) ? level : mainLevel(draft);
   const object = draft.objects.find((o) => o.id === selected), terrain = draft.terrain.find((t) => t.id === selected), track = draft.tracks.find((t) => t.id === selected);
@@ -102,11 +104,11 @@ function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: 
     if (id) pick(id);
     return id;
   };
-  const adopt = (s: Scenery) => { history.current = new History(s); lastKey.current = undefined; setBase({ rev: s.rev, plan: s }); setConflict(false); setNotice(undefined); setDrawn([]); setBadLeds({}); redraw(); };
+  const adopt = (s: Scenery) => { history.current = new History(s); lastKey.current = undefined; setBase({ rev: s.rev, plan: s }); setConflict(false); setNotice(undefined); setDrawn([]); setBadLeds({}); setConfirmed(new Set()); redraw(); };
 
   /* ---- Speichern ---- */
   const save = () => {
-    const sent = history.current!.value, problem = firstProblem(sent, devices.list ?? [], badLeds);
+    const sent = history.current!.value, problem = firstProblem(sent, devices.list ?? [], badLeds, { saved: base.plan, confirmed });
     if (problem) {
       const at = sent.objects.find((o) => o.id === problem.objectId);
       pick(problem.objectId);
@@ -292,6 +294,7 @@ function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: 
           {object ? (
             <ObjectPanel key={object.id} s={draft} o={object} change={change} devices={devices}
               leds={{ bad: badLeds, set: (id, text) => setBadLeds(({ [id]: _, ...rest }) => (text === undefined ? rest : { ...rest, [id]: text })) }} 
+              z21={{ saved: base.plan, confirmed, confirm: (key, on) => setConfirmed((all) => new Set(on ? [...all, key] : [...all].filter((k) => k !== key))) }}
               duplicate={duplicate} remove={remove} posting={tool === "post"} post={(on) => setTool(on ? "post" : "select")}
               openRoom={openRoom} setOpenRoom={setOpenRoom} toLevel={(id) => { change((s) => patchObject(s, object.id, { levelId: id })); setLevel(id); }} />
           ) : terrain ? (

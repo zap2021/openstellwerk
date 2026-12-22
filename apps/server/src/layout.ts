@@ -10,6 +10,11 @@ import type { RouteRun, Station } from "./station.js";
 interface Job { total: number; sent: number; resolve: () => void; reject: (e: Error) => void; onStep?: (done: number) => void }
 
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
+const commandKey = (c: LayoutCommand) => `${c.type}:${c.address}`;
+
+/** Jede Adresse, die ein Feld in irgendeiner Stellung schaltet, auch die zweite von Dreiwegweichen und Doppelkreuzungen. */
+const usedAddresses = (layout: Layout) =>
+  new Set(layout.tiles.flatMap((t) => Array.from({ length: stateCount(t) }, (_, state) => tileCommands(t, state)).flat().map(commandKey)));
 
 /**
  * Signal box: keeps the track diagram and turns clicks and routes into commands for the station.
@@ -23,6 +28,10 @@ export class SignalBox {
   private file: JsonFile<Layout>;
   private pending: { c: LayoutCommand; job: Job }[] = [];
   private draining = false;
+  /** Lampen warten getrennt, je Adresse nur der neueste Befehl. Sie gehören zu keinem Job und fahren nur, wenn `pending` leer ist. */
+  private lamps = new Map<string, LayoutCommand>();
+  private used: Set<string>;
+  private savedListeners: (() => void)[] = [];
   private routeRun?: RouteRun;
   private il: Interlocking;
   private ticker?: NodeJS.Timeout;
@@ -37,6 +46,7 @@ export class SignalBox {
     if (stored) {
       try { this.layout = validateLayout(stored); } catch (e) { console.error("layout.json ignoriert:", (e as Error).message); this.file.markDamaged(); }
     } else if (stored !== undefined) this.file.markDamaged();
+    this.used = usedAddresses(this.layout);
     this.il = new Interlocking(this.layout, { releaseHold: this.releaseHoldMs });
     station.addExtra(() => ({ layout: this.layout, routeRun: this.routeRun, interlocking: this.il.states() }));
     station.on("connected", () => {
@@ -46,10 +56,17 @@ export class SignalBox {
     });
     station.on("resync", () => this.sync()); // the station was restarted: its reports of the meantime are missing
     station.on("state", () => this.evaluate());
+    station.on("state", (s) => { if (!s.connected) this.lamps.clear(); }); // nach dem Verbinden kommt der ganze Stand neu
     this.pin();
   }
 
   get(): Layout { return this.layout; }
+
+  /** „turnout:5“, „ext:7“: alle Adressen, die das Gleisbild schaltet. */
+  addresses(): ReadonlySet<string> { return this.used; }
+
+  /** Nach jedem neuen Gleisbild, egal ob gespeichert, wiederhergestellt oder aus der Demo. */
+  onSaved(listener: () => void) { this.savedListeners.push(listener); }
 
   /** Weiterer Grund, das Gleisbild gerade nicht zu ersetzen (Zielfahrt zwischen zwei Abschnitten); main.ts setzt das. */
   inUse: () => string | undefined = () => undefined;
@@ -63,9 +80,12 @@ export class SignalBox {
     try { this.layout = validateLayout(input); } catch (e) { throw httpError(400, (e as Error).message); }
     this.collectEnded(); // a route that just completed must not get lost with the old interlocking
     this.il = new Interlocking(this.layout, { releaseHold: this.releaseHoldMs });
+    this.used = usedAddresses(this.layout);
+    for (const key of this.used) this.lamps.delete(key);
     this.file.write(() => this.layout);
     this.pin();
     this.sync();
+    for (const l of this.savedListeners) { try { l(); } catch (e) { console.error("Gleisbild: Zuhörer fehlgeschlagen:", (e as Error).message); } }
     this.station.notify();
     return this.layout;
   }
@@ -94,7 +114,7 @@ export class SignalBox {
   private lastSent = new Map<string, number>();
 
   private send(c: LayoutCommand) {
-    this.lastSent.set(`${c.type}:${c.address}`, Date.now());
+    this.lastSent.set(commandKey(c), Date.now());
     if (c.type === "turnout") this.station.setTurnout(c.address, c.output);
     else this.station.setExtAccessory(c.address, c.value);
   }
@@ -120,11 +140,10 @@ export class SignalBox {
    * The dropped commands count as done for their jobs, so nobody waits for them.
    */
   private supersede(urgent: LayoutCommand[]): LayoutCommand[] {
-    const key = (c: LayoutCommand) => `${c.type}:${c.address}`;
-    const keys = new Set(urgent.map(key));
-    const dropped = this.pending.filter((i) => keys.has(key(i.c)));
+    const keys = new Set(urgent.map(commandKey));
+    const dropped = this.pending.filter((i) => keys.has(commandKey(i.c)));
     if (!dropped.length) return [];
-    this.pending = this.pending.filter((i) => !keys.has(key(i.c)));
+    this.pending = this.pending.filter((i) => !keys.has(commandKey(i.c)));
     for (const { job } of dropped) job.total--;
     for (const job of new Set(dropped.map((i) => i.job))) {
       // nothing left to send for this job; a job that is already complete was resolved by drain()
@@ -137,8 +156,10 @@ export class SignalBox {
     if (this.draining) return;
     this.draining = true;
     try {
-      while (this.pending.length) {
-        const { c, job } = this.pending.shift()!;
+      while (this.pending.length || this.lamps.size) {
+        const next = this.pending.shift();
+        if (!next) { await this.sendLamp(); continue; }
+        const { c, job } = next;
         if (!this.station.client.connected) {
           const jobs = new Set([job, ...this.pending.map((i) => i.job)]);
           this.pending = [];
@@ -150,8 +171,28 @@ export class SignalBox {
         job.onStep?.(job.sent);
         await new Promise((r) => setTimeout(r, this.gapMs));
         if (job.sent === job.total) job.resolve();
+        // wer auf diesen Befehl gewartet hat, darf den nächsten geben, bevor eine Lampe drankommt
+        if (!this.pending.length && this.lamps.size) await new Promise((r) => setImmediate(r));
       }
     } finally { this.draining = false; }
+  }
+
+  /** Eine Lampe an einem Schaltdecoder, nachrangig zu allem anderen. Adressen des Gleisbilds und Befehle ohne Verbindung verfallen. */
+  queueLamp(c: LayoutCommand): void {
+    if (!this.station.client.connected || this.used.has(commandKey(c))) return;
+    this.lamps.set(commandKey(c), c);
+    void this.drain();
+  }
+
+  /** Nimmt einen wartenden Lampenbefehl zurück. */
+  dropLamp(key: string): void { this.lamps.delete(key); }
+
+  /** Eine wartende Lampe und die übliche Pause; ein Fehler hier darf die Warteschlange nicht anhalten. */
+  private async sendLamp() {
+    const [key, c] = this.lamps.entries().next().value!;
+    this.lamps.delete(key);
+    try { this.send(c); } catch (e) { console.error("Lampe nicht geschaltet:", (e as Error).message); }
+    await new Promise((r) => setTimeout(r, this.gapMs));
   }
 
   async setTile(id: string, state: number) {
@@ -208,14 +249,13 @@ export class SignalBox {
    * wanted position is sent in any case, and the signal waits until reports of the old position have died down.
    */
   private settle(id: string, commands: LayoutCommand[]): LayoutCommand[] {
-    const key = (c: LayoutCommand) => `${c.type}:${c.address}`;
     const all = this.il.switchCommands(id);
-    const doubtful = new Set(this.supersede(all).map(key));
+    const doubtful = new Set(this.supersede(all).map(commandKey));
     const now = Date.now();
-    for (const c of all) if (now - (this.lastSent.get(key(c)) ?? -Infinity) < RECENT_MS) doubtful.add(key(c));
+    for (const c of all) if (now - (this.lastSent.get(commandKey(c)) ?? -Infinity) < RECENT_MS) doubtful.add(commandKey(c));
     if (!doubtful.size) return commands;
-    const planned = new Set(commands.map(key));
-    const extra = all.filter((c) => doubtful.has(key(c)) && !planned.has(key(c)));
+    const planned = new Set(commands.map(commandKey));
+    const extra = all.filter((c) => doubtful.has(commandKey(c)) && !planned.has(commandKey(c)));
     this.il.distrustUntil(id, now + (commands.length + extra.length) * this.gapMs + 1000);
     return [...commands, ...extra];
   }

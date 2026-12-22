@@ -1,4 +1,4 @@
-import { LIGHT_KINDS, LIMITS, type Level, type Light, type ObjectKind, type Point, type Scenery, type SceneryObject, type Terrain, type Track } from "@openstellwerk/scenery";
+import { LIGHT_KINDS, LIMITS, outputKey, type Level, type Light, type ObjectKind, type Output, type Point, type Scenery, type SceneryObject, type Terrain, type Track } from "@openstellwerk/scenery";
 import { kindName, placeName } from "./light-data";
 
 /*
@@ -310,6 +310,31 @@ export function ledClash(s: Scenery, light: Light): { led: number; light: Light 
 /** Nummer hinter der letzten vergebenen LED eines Geräts. */
 export const nextLed = (s: Scenery, deviceId: string) => Math.max(-1, ...s.lights.flatMap(({ output: o }) => (o?.type === "wled" && o.deviceId === deviceId ? o.leds.map((r) => r[1]) : []))) + 1;
 
+/* ---- Lampen an der Z21 ---- */
+
+export const maxAddress = (type: "turnout" | "ext") => (type === "ext" ? 2044 : 16384);
+
+/** Ein Entwurf darf jede Zahl enthalten, 0 heißt: noch keine Adresse eingetragen. */
+export function addressProblem(o: Output | undefined): string | undefined {
+  if (!o || o.type === "wled") return undefined;
+  if (!o.address) return "Die Z21-Adresse fehlt.";
+  return o.address > maxAddress(o.type) ? `Die Z21-Adresse muss von 1 bis ${maxAddress(o.type)} gehen.` : undefined;
+}
+
+const z21Key = (l: Light | undefined) => l?.output && outputKey(l.output);
+
+/** Anderer Raum mit derselben Z21-Adresse. */
+export function addressClash(s: Scenery, light: Light): Light | undefined {
+  const key = z21Key(light);
+  return key && !addressProblem(light.output) ? s.lights.find((l) => l.id !== light.id && z21Key(l) === key) : undefined;
+}
+
+/** Haken „hier hängt nur diese Lampe“, je Licht und Adresse: Rückgängig bringt mit der Adresse auch ihren Haken zurück. */
+export type Confirmed = ReadonlySet<string>;
+export const confirmKey = (l: Light): string => `${l.id} ${z21Key(l)}`;
+/** Neu oder anders als gespeichert: Eine falsche Adresse würde eine Weiche unter einem Zug stellen. */
+export const needsConfirm = (l: Light, saved?: Scenery): boolean => { const key = z21Key(l); return !!key && z21Key(saved?.lights.find((x) => x.id === l.id)) !== key; };
+
 /** „Küche“ (Rathaus) */
 export function lightPlace(s: Scenery, l: Light): string {
   const o = s.objects.find((x) => x.id === l.objectId);
@@ -319,13 +344,20 @@ export function lightPlace(s: Scenery, l: Light): string {
 export interface Problem { message: string; objectId?: string; lightId?: string }
 
 /** Was das Speichern verhindert, mit Haus, Raum und Gerät beim Namen; der Server kennt für seine Meldung nur Ids. `badLeds`: unlesbare Eingaben je Raum. */
-export function firstProblem(s: Scenery, devices: { id: string; name: string }[], badLeds: Record<string, string>): Problem | undefined {
+export function firstProblem(s: Scenery, devices: { id: string; name: string }[], badLeds: Record<string, string>, z21: { saved?: Scenery; confirmed: Confirmed } = { confirmed: new Set() }): Problem | undefined {
   const level = s.levels.find((l) => !l.name.trim());
   if (level) return { message: `Die Ebene auf ${level.z} cm hat noch keinen Namen.` };
   for (const l of s.lights) {
     const at = { objectId: l.objectId, lightId: l.id }, object = s.objects.find((o) => o.id === l.objectId);
     if (!l.name.trim()) return { message: `Ein Raum in „${object ? placeName(object) : "?"}“ hat noch keinen Namen.`, ...at };
-    if (l.output?.type !== "wled") continue;
+    if (!l.output) continue;
+    if (l.output.type !== "wled") {
+      const { address } = l.output, wrong = addressProblem(l.output), twin = addressClash(s, l);
+      if (wrong) return { message: `${lightPlace(s, l)}: ${wrong}`, ...at };
+      if (twin) return { message: `Die Z21-Adresse ${address} gehört zu ${lightPlace(s, l)} und zu ${lightPlace(s, twin)}.`, ...at };
+      if (needsConfirm(l, z21.saved) && !z21.confirmed.has(confirmKey(l))) return { message: `${lightPlace(s, l)}: Bitte bestätigen, dass an Adresse ${address} nur diese Lampe hängt.`, ...at };
+      continue;
+    }
     const unread = badLeds[l.id] === undefined ? undefined : ledProblem(badLeds[l.id]!);
     if (unread) return { message: `LEDs von ${lightPlace(s, l)}: ${unread}`, ...at };
     const clash = ledClash(s, l), { deviceId } = l.output, device = devices.find((d) => d.id === deviceId);

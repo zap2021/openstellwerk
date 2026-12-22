@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { EMPTY_SCENERY, LIMITS, roomSlots, validateScenery, type Light, type Point, type Scenery, type SceneryObject, type Terrain } from "@openstellwerk/scenery";
 import {
-  addLevel, addObject, addPost, addTerrain, addTrack, boardProblem, copyObject, dropPost, firstProblem, formatLeds, History, landing, ledClash, moveObject, nextLed, parseLeds, patchLevel,
+  addLevel, addObject, addPost, addressClash, addressProblem, addTerrain, addTrack, boardProblem, copyObject, dropPost, firstProblem, formatLeds, History, landing, ledClash, moveObject, needsConfirm, nextLed, parseLeds, patchLevel,
   patchObject, patchTerrain, pushOver, removeLevel, removeObject, removePath, rotateObject, setBoard, setRooms, surfaceAt, terrainAt, trackAt,
 } from "./scenery-edit";
 
@@ -272,6 +272,45 @@ describe("firstProblem", () => {
   });
   it("nennt eine Ebene ohne Namen mit ihrer Höhe", () => {
     expect(firstProblem(plan({ levels: [...EMPTY_SCENERY.levels, { id: "u", name: "", z: -26 }] }), devices, {})).toEqual({ message: "Die Ebene auf -26 cm hat noch keinen Namen." });
+  });
+});
+
+describe("Lampen an der Z21", () => {
+  const turnout = (address: number) => ({ output: { type: "turnout" as const, address } });
+  const ext = (address: number) => ({ output: { type: "ext" as const, address, on: 1, off: 0 } });
+  const two = (a: Partial<Light>, b: Partial<Light>) => plan({ objects: [house(), house({ id: "i", name: "Bäckerei" })], lights: [{ ...room("a"), name: "Raum 1", ...a }, { ...room("b"), objectId: "i", name: "Raum 1", ...b }] });
+  const problem = (s: Scenery, saved?: Scenery, confirmed: string[] = []) => firstProblem(s, [], {}, { saved, confirmed: new Set(confirmed) });
+
+  it("nennt Haus und Raum bei fehlender oder unmöglicher Adresse", () => {
+    expect(problem(two({}, turnout(0)))).toEqual({ message: "„Raum 1“ (Bäckerei): Die Z21-Adresse fehlt.", objectId: "i", lightId: "b" });
+    expect(problem(two({}, turnout(16385)))?.message).toBe("„Raum 1“ (Bäckerei): Die Z21-Adresse muss von 1 bis 16384 gehen.");
+    expect(problem(two({}, ext(2045)))?.message).toBe("„Raum 1“ (Bäckerei): Die Z21-Adresse muss von 1 bis 2044 gehen.");
+    expect([addressProblem(turnout(16384).output), addressProblem(ext(2044).output), addressProblem({ type: "wled", deviceId: "d", leds: [[0, 0]] })]).toEqual([undefined, undefined, undefined]);
+  });
+  it("nennt bei doppelter Adresse beide Räume mit Haus, Schaltdecoder und DCCext zählen getrennt", () => {
+    const s = two(turnout(41), turnout(41));
+    expect(problem(s, s)).toEqual({ message: "Die Z21-Adresse 41 gehört zu „Raum 1“ (Rathaus) und zu „Raum 1“ (Bäckerei).", objectId: "h", lightId: "a" });
+    expect(addressClash(s, s.lights[1]!)).toBe(s.lights[0]);
+    const apart = two(turnout(41), ext(41)), missing = two(turnout(0), turnout(0));
+    expect([addressClash(apart, apart.lights[0]!), addressClash(missing, missing.lights[0]!)]).toEqual([undefined, undefined]);
+  });
+  it("verlangt den Haken für neue und geänderte Adressen, nicht für gespeicherte", () => {
+    const saved = two(turnout(41), {}), message = "„Raum 1“ (Rathaus): Bitte bestätigen, dass an Adresse 42 nur diese Lampe hängt.";
+    expect(problem(saved, saved)).toBeUndefined();
+    expect(problem(two(turnout(42), {}), saved)).toEqual({ message, objectId: "h", lightId: "a" });
+    expect(problem(two(turnout(42), {}), saved, ["a turnout:42"])).toBeUndefined();
+    expect(problem(two(turnout(41), {}))?.message).toContain("Adresse 41");
+    expect(needsConfirm(two(ext(41), {}).lights[0]!, saved)).toBe(true); // andere Anschlussart, anderer Decoder
+    expect(needsConfirm(two({ ...turnout(41), name: "Saal" }, {}).lights[0]!, saved)).toBe(false);
+  });
+  it("behält den Haken für seine Adresse über Rückgängig und Wiederholen, aber nicht für eine andere", () => {
+    const saved = two(turnout(41), {}), h = new History(saved), confirmed = ["a turnout:42"];
+    h.push(two(turnout(42), {}));
+    h.undo(); expect(problem(h.value, saved, confirmed)).toBeUndefined();
+    h.redo(); expect(problem(h.value, saved, confirmed)).toBeUndefined();
+    h.push(two(turnout(43), {})); expect(problem(h.value, saved, confirmed)?.message).toContain("Adresse 43");
+    confirmed.push("a turnout:43"); h.undo();
+    expect([h.value.lights[0]!.output, problem(h.value, saved, confirmed)]).toEqual([turnout(42).output, undefined]); // auch der erste Haken gilt noch
   });
 });
 

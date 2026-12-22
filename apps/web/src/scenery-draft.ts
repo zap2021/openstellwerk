@@ -28,14 +28,16 @@ export const refusal = (status: number | undefined, serverRev: number | undefine
 /** `user` ist leer, wenn es keine Konten gibt. */
 export const packDraft = (user: string, rev: number, plan: Scenery, drawing?: Drawing) => JSON.stringify({ user, rev, plan, drawing });
 
-/** Leere Namen und doppelt vergebene Anschlüsse darf ein Entwurf haben, sonst muss er ein Plan sein. */
+/** Leere Namen, fehlende Adressen und doppelt vergebene Anschlüsse darf ein Entwurf haben, sonst muss er ein Plan sein. */
 function isPlan(v: unknown): v is Scenery {
   const named = <T extends { name: string }>(x: T): T => ({ ...x, name: typeof x.name === "string" && !x.name.trim() ? "–" : x.name });
   try {
     const s = v as Scenery;
     validateScenery({ ...s, levels: s.levels.map(named), lights: s.lights.map((l, i) => {
       const { output, ...rest } = named(l);
-      return output?.type === "wled" && typeof output.deviceId === "string" ? { ...rest, output: { ...output, deviceId: `${i}` } } : rest;
+      if (!output) return rest;
+      if (output.type === "wled") return typeof output.deviceId === "string" ? { ...rest, output: { ...output, deviceId: `${i}` } } : l;
+      return Number.isInteger(output.address) ? { ...rest, output: { ...output, address: i + 1 } } : l;
     }) });
     return true;
   } catch { return false; }

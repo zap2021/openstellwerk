@@ -103,12 +103,12 @@ describe("LightEngine", () => {
     expect(applied.at(-1)!.map((t) => t.lightId)).not.toContain("keller");
   });
 
-  it("zeigt Lampen an der Z21 als nicht erreichbar, solange ihr Treiber fehlt", () => {
+  it("zeigt Lichter ohne Treiber als nicht erreichbar", () => {
     const { engine, applied } = setup({ lights: [{ id: "l", objectId: "h1", name: "Saal", output: { type: "turnout", address: 5 } }, { id: "m", objectId: "h1", name: "Büro", output: { type: "ext", address: 5, on: 1, off: 0 } }] });
     engine.set(["l"], { on: true });
     expect(engine.view().lights).toEqual({
-      l: { on: true, bri: 80, status: "offline", message: "Z21-Lampen werden noch nicht geschaltet" },
-      m: { on: false, bri: 80, status: "offline", message: "Z21-Lampen werden noch nicht geschaltet" },
+      l: { on: true, bri: 80, status: "offline" },
+      m: { on: false, bri: 80, status: "offline" },
     });
     expect(applied.at(-1)).toEqual([]);
   });

@@ -1,0 +1,189 @@
+import type { AddressInfo } from "node:net";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { Z21Simulator } from "@openstellwerk/simulator";
+import type { Layout } from "@openstellwerk/protocol";
+import { EMPTY_SCENERY, type Light, type Output, type Scenery } from "@openstellwerk/scenery";
+import { SignalBox } from "./layout.js";
+import { LightEngine } from "./lighting.js";
+import { SceneryStore } from "./scenery.js";
+import { Station } from "./station.js";
+import { assertNotLamp, checkLampAddresses, lampAt, Z21LampDriver } from "./z21-lamps.js";
+
+const until = async (ok: () => boolean, ms = 3000) => {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) throw new Error(`Bedingung nicht erfüllt: ${ok}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+};
+const pause = (ms = 120) => new Promise((r) => setTimeout(r, ms));
+const failure = (f: () => unknown) => { try { f(); } catch (e) { return { status: (e as { statusCode?: number }).statusCode, message: (e as Error).message }; } return undefined; };
+
+const turnout = (address: number, invert?: boolean): Output => ({ type: "turnout", address, ...(invert === undefined ? {} : { invert }) });
+const halle: Light = { id: "halle", objectId: "h1", name: "Halle", output: turnout(41) };
+const buero: Light = { id: "buero", objectId: "h1", name: "Büro", output: { type: "ext", address: 7, on: 30, off: 4 } };
+const plan = (lights: Light[] = [halle, buero], rev = 0): Scenery => ({
+  ...structuredClone(EMPTY_SCENERY), rev, lights,
+  objects: [{ id: "h1", levelId: "oben", kind: "hall", name: "Werkstatt", x: 50, y: 40, z: 0, rot: 0, w: 24, d: 14 }, { id: "h2", levelId: "oben", kind: "house", x: 90, y: 40, z: 0, rot: 0, w: 12, d: 10 }],
+});
+const diagram = (address?: number): Layout => ({ cols: 10, rows: 5, routes: [], tiles: address === undefined ? [] : [{ id: "w1", x: 0, y: 0, kind: "turnoutLeft", rot: 0, address }] });
+
+/** Zentrale, Stellwerk und Licht wie im Server. `sent` sammelt „Adresse=Wert“. */
+async function setup(lights?: Light[]) {
+  const sim = new Z21Simulator(), station = new Station();
+  await sim.listen(0, "127.0.0.1");
+  const { port } = sim.socket.address() as AddressInfo;
+  const box = new SignalBox(station, undefined, 5);
+  const scenery = new SceneryStore();
+  scenery.check = (next, before) => checkLampAddresses(next, before, box.addresses());
+  scenery.save(plan(lights));
+  const told = vi.fn();
+  const driver: Z21LampDriver = new Z21LampDriver(box, station, () => { told(); engine.statusChanged(); });
+  const engine: LightEngine = new LightEngine({ scenery, drivers: { turnout: driver, ext: driver }, views: () => [] });
+  engine.apply();
+  const sent: string[] = [];
+  const setTurnout = station.setTurnout.bind(station), setExt = station.setExtAccessory.bind(station);
+  station.setTurnout = (a, o) => { sent.push(`turnout:${a}=${o}`); setTurnout(a, o); };
+  station.setExtAccessory = (a, v) => { sent.push(`ext:${a}=${v}`); setExt(a, v); };
+  onTestFinished(() => { engine.close(); station.client.disconnect(); sim.close(); });
+  /** Was seit dem letzten Aufruf gesendet wurde, wenn nichts mehr kommt. */
+  const settled = async () => { await pause(); return sent.splice(0); };
+  const status = (id: string) => { const { status, message } = engine.view().lights[id]!; return { status, message }; };
+  return { sim, station, box, scenery, driver, engine, told, sent, settled, status, connect: () => station.connect("127.0.0.1", port) };
+}
+
+describe("Z21LampDriver", () => {
+  it("setzt invert und die ext-Werte on/off um", async () => {
+    const { engine, settled, connect } = await setup([halle, { ...halle, id: "tor", name: "Tor", output: turnout(42, true) }, buero]);
+    await connect();
+    expect(await settled()).toEqual(["turnout:41=0", "turnout:42=1", "ext:7=4"]);
+    engine.set(["halle", "tor", "buero"], { on: true });
+    expect(await settled()).toEqual(["turnout:41=1", "turnout:42=0", "ext:7=30"]);
+  });
+
+  it("sendet unveränderte Lampen nicht noch einmal", async () => {
+    const { engine, settled, connect } = await setup();
+    await connect();
+    await settled();
+    engine.set(["halle"], { on: true });
+    expect(await settled()).toEqual(["turnout:41=1"]);
+    engine.set(["halle"], { on: true, bri: 20 }); // Helligkeit kennt der Decoder nicht
+    engine.apply();
+    expect(await settled()).toEqual([]);
+  });
+
+  it("sendet alles neu nach connected, resync und nach dem Einschalten der Gleisspannung", async () => {
+    const { engine, station, settled, connect } = await setup();
+    const all = ["turnout:41=1", "ext:7=4"];
+    engine.set(["halle"], { on: true });
+    await connect();
+    expect(await settled()).toEqual(all);
+    await connect(); // auch eine andere Zentrale oder die Demo
+    expect(await settled()).toEqual(all);
+    station.emit("resync");
+    expect(await settled()).toEqual(all);
+    station.setPower(true); // der Simulator beginnt ohne Gleisspannung
+    await until(() => station.snapshot().power === "on");
+    expect(await settled()).toEqual(all);
+    station.setPower(true);
+    expect(await settled()).toEqual([]);
+    station.emergencyStop();
+    await until(() => station.snapshot().power === "emergencyStop");
+    expect(await settled()).toEqual([]);
+    station.setPower(true);
+    await until(() => station.snapshot().power === "on");
+    expect(await settled()).toEqual(all);
+  });
+
+  it("meldet offline ohne Verbindung und holt den Stand nach", async () => {
+    const { engine, station, settled, status, told, connect } = await setup();
+    expect(status("halle")).toEqual({ status: "offline", message: "Keine Verbindung zur Zentrale" });
+    await connect();
+    expect(status("halle")).toEqual({ status: "ok" });
+    expect(told).toHaveBeenCalledTimes(1);
+    await settled();
+    station.client.disconnect();
+    expect(status("halle").status).toBe("offline");
+    expect(told).toHaveBeenCalledTimes(2);
+    engine.set(["halle"], { on: true });
+    expect(await settled()).toEqual([]);
+    await connect();
+    expect(status("halle").status).toBe("ok");
+    expect(await settled()).toEqual(["turnout:41=1", "ext:7=4"]);
+  });
+
+  it("schaltet eine Lampe nicht, deren Adresse das Gleisbild benutzt", async () => {
+    const { engine, box, settled, status, told, connect } = await setup();
+    box.save(diagram(41));
+    expect(status("halle")).toEqual({ status: "conflict", message: "Adresse belegt" });
+    expect(status("buero").status).toBe("offline"); // ext:7 hat mit Weiche 7 nichts zu tun
+    await connect();
+    engine.set(["halle"], { on: true });
+    expect(await settled()).toEqual(["ext:7=4"]);
+    told.mockClear();
+    box.save(diagram(43)); // Adresse wieder frei: die Lampe bekommt ihren Stand
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(status("halle")).toEqual({ status: "ok" });
+    expect(await settled()).toEqual(["turnout:41=1"]);
+    box.save(diagram(41));
+    expect(status("halle").status).toBe("conflict");
+    engine.set(["halle"], { on: false });
+    expect(await settled()).toEqual([]);
+  });
+
+  it("sendet nichts mehr für Lampen, die aus dem Plan genommen sind, auch nichts Wartendes", async () => {
+    const lights = Array.from({ length: 10 }, (_, n): Light => ({ id: `l${n}`, objectId: "h1", name: `L${n}`, output: turnout(100 + n) }));
+    const { scenery, settled, connect } = await setup(lights);
+    await connect();
+    scenery.save(plan(lights.slice(0, 2), 1));
+    expect((await settled()).filter((s) => !/turnout:10[01]=/.test(s))).toEqual([]);
+    scenery.save(plan(lights.slice(0, 3), 2));
+    expect(await settled()).toEqual(["turnout:102=0"]);
+  });
+
+  it("sendet beim Schließen nichts", async () => {
+    const { engine, station, settled, connect } = await setup();
+    engine.set(["halle"], { on: true });
+    await connect();
+    await settled();
+    engine.set(["halle"], { on: false });
+    await settled();
+    engine.set(["buero"], { on: true });
+    await settled();
+    engine.close();
+    station.emit("resync");
+    engine.apply();
+    expect(await settled()).toEqual([]);
+  });
+});
+
+describe("Adressen", () => {
+  it("nennt Haus und Raum zu einer Adresse", () => {
+    const s = plan([halle, buero, { id: "x", objectId: "h2", name: "Küche", output: turnout(9) }, { id: "y", objectId: "h2", name: "Bad" }]);
+    expect([lampAt(s, "turnout:41"), lampAt(s, "ext:7"), lampAt(s, "ext:41"), lampAt(s, "turnout:9")]).toEqual(["Werkstatt: Halle", "Werkstatt: Büro", undefined, "Haus: Küche"]);
+  });
+
+  it("lehnt eine neu eingetragene belegte Adresse mit 400 ab, eine schon vorhandene nicht", async () => {
+    const { box, scenery } = await setup([halle]);
+    box.save(diagram(50));
+    const taken = failure(() => scenery.save(plan([halle, { ...buero, output: turnout(50) }], 1)));
+    expect(taken).toEqual({ status: 400, message: "Adresse 50 für die Lampe „Werkstatt: Büro“ benutzt schon das Gleisbild. Bitte eine freie Adresse eintragen." });
+    expect(failure(() => scenery.save(plan([{ ...halle, output: turnout(50) }], 1)))?.status).toBe(400);
+    expect(scenery.get().lights).toEqual([halle]);
+    box.save(diagram(41)); // das Gleisbild kam nach der Lampe
+    expect(scenery.save(plan([{ ...halle, name: "Große Halle" }], 1)).rev).toBe(2);
+    // dieselbe Adresse an einem anderen Licht ist neu eingetragen
+    expect(failure(() => scenery.save(plan([{ ...halle, id: "neu" }], 2)))?.status).toBe(400);
+  });
+
+  it("verweigert Direktbefehle auf Lampenadressen mit 409", () => {
+    const f = failure(() => assertNotLamp(plan(), new Set(), "turnout", 41));
+    expect(f).toEqual({ status: 409, message: "Adresse 41 gehört zur Lampe „Werkstatt: Halle“. Bitte unter „Licht“ schalten." });
+    expect(failure(() => assertNotLamp(plan(), new Set(), "ext", 7))?.message).toMatch(/Werkstatt: Büro.*Licht/);
+    expect(failure(() => assertNotLamp(plan(), new Set(), "ext", 41))).toBeUndefined();
+  });
+
+  it("lässt Direktbefehle zu, wenn das Gleisbild dieselbe Adresse benutzt", () => {
+    expect(failure(() => assertNotLamp(plan(), new Set(["turnout:41"]), "turnout", 41))).toBeUndefined();
+  });
+});

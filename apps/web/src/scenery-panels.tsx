@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { LIGHT_KINDS, LIMITS, roomSlots, type Light, type Scenery, type SceneryObject, type Terrain, type Track } from "@openstellwerk/scenery";
+import { LIGHT_KINDS, LIMITS, roomSlots, type Light, type Output, type Scenery, type SceneryObject, type Terrain, type Track } from "@openstellwerk/scenery";
 import { api, type LightingView } from "./api";
 import { kindName, LatestPatch } from "./light-data";
 import { ROOFS } from "./light3d/build";
 import { COLORS, WARM } from "./light3d/looks";
 import {
-  addLevel, dropPost, formatLeds, ledClash, ledProblem, levelEmpty, lightPlace, newId, nextLed, parseLeds, patchLevel, patchObject, patchTerrain, patchTrack, removeLevel, rotateObject, setBoard, setRooms,
+  addLevel, addressClash, addressProblem, confirmKey, dropPost, formatLeds, ledClash, ledProblem, levelEmpty, lightPlace, maxAddress, needsConfirm, newId, nextLed, parseLeds, patchLevel, patchObject, patchTerrain, patchTrack, removeLevel, rotateObject, setBoard, setRooms, type Confirmed,
 } from "./scenery-edit";
 import { UiIcon } from "./ui-icon";
 
@@ -45,8 +45,8 @@ function ColorField({ label, value, standard, set }: { label: string; value?: st
   );
 }
 
-export function ObjectPanel({ s, o, change, devices, leds, duplicate, remove, posting, post, openRoom, setOpenRoom, toLevel }: {
-  s: Scenery; o: SceneryObject; change: Change; devices: Devices; leds: LedTexts; duplicate: () => void; remove: () => void; posting: boolean; post: (on: boolean) => void;
+export function ObjectPanel({ s, o, change, devices, leds, z21, duplicate, remove, posting, post, openRoom, setOpenRoom, toLevel }: {
+  s: Scenery; o: SceneryObject; change: Change; devices: Devices; leds: LedTexts; z21: Z21Checks; duplicate: () => void; remove: () => void; posting: boolean; post: (on: boolean) => void;
   openRoom?: string; setOpenRoom: (id?: string) => void; toLevel: (id: string) => void;
 }) {
   const patch = (p: Partial<SceneryObject>, key?: string) => change((d) => patchObject(d, o.id, p), key);
@@ -94,7 +94,7 @@ export function ObjectPanel({ s, o, change, devices, leds, duplicate, remove, po
           <button type="button" className="danger" onClick={remove}>Löschen</button>
         </div>
       </div>
-      {LIGHT_KINDS.includes(o.kind) && <RoomsPanel s={s} o={o} change={change} devices={devices} leds={leds} open={openRoom} setOpen={setOpenRoom} />}
+      {LIGHT_KINDS.includes(o.kind) && <RoomsPanel s={s} o={o} change={change} devices={devices} leds={leds} z21={z21} open={openRoom} setOpen={setOpenRoom} />}
     </>
   );
 }
@@ -106,7 +106,7 @@ function windowChoices(o: SceneryObject): [string, string][] {
   return Array.from({ length: o.floors ?? (o.kind === "hall" ? 1 : 2) }, (_, f) => ([["all", "ganz"], ["left", "links"], ["right", "rechts"]] as const).map(([p, t]): [string, string] => [`${f} ${p}`, `${floorName(f)} ${t}`])).flat();
 }
 
-function RoomsPanel({ s, o, change, devices, leds, open, setOpen }: { s: Scenery; o: SceneryObject; change: Change; devices: Devices; leds: LedTexts; open?: string; setOpen: (id?: string) => void }) {
+function RoomsPanel({ s, o, change, devices, leds, z21, open, setOpen }: { s: Scenery; o: SceneryObject; change: Change; devices: Devices; leds: LedTexts; z21: Z21Checks; open?: string; setOpen: (id?: string) => void }) {
   const opened = useRef<HTMLLIElement>(null);
   useEffect(() => { opened.current?.scrollIntoView({ block: "nearest" }); }, [open]);
   const rooms = s.lights.filter((l) => l.objectId === o.id), lamps = o.kind === "lampGroup", choices = windowChoices(o);
@@ -131,12 +131,12 @@ function RoomsPanel({ s, o, change, devices, leds, open, setOpen }: { s: Scenery
             return n;
           }), key && `${key} ${r.id}`);
           const own = r.floor === undefined ? ANY : `${r.floor} ${r.part ?? "all"}`, auto = slots[i]!;
-          const clash = ledClash(s, r), bad = r.output?.type === "wled" && leds.bad[r.id] !== undefined;
+          const clash = ledClash(s, r), twin = addressClash(s, r), bad = r.output?.type === "wled" ? leds.bad[r.id] !== undefined : !!addressProblem(r.output);
           return (
             <li key={r.id} ref={open === r.id ? opened : undefined} className={open === r.id ? "open" : ""}>
               <button type="button" className="room-key" aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? undefined : r.id)}>
                 <span>{r.name || "Ohne Namen"}</span>
-                <small className={clash || bad ? "warn" : ""}>{clash ? `LED ${clash.led} doppelt` : bad ? "LEDs unlesbar" : outputText(r, devices.list)}</small>
+                <small className={clash || twin || bad ? "warn" : ""}>{clash ? `LED ${clash.led} doppelt` : twin ? `${outputText(r)} doppelt` : bad && r.output?.type === "wled" ? "LEDs unlesbar" : outputText(r, devices.list)}</small>
               </button>
               {open === r.id && (
                 <div className="form">
@@ -150,8 +150,9 @@ function RoomsPanel({ s, o, change, devices, leds, open, setOpen }: { s: Scenery
                     </label>
                   )}
                   <ColorField label="Lichtfarbe" value={r.color} standard={WARM} set={(color) => patch({ color }, "glow")} />
-                  <Connection s={s} light={r} count={lamps ? o.points?.length || 1 : 1} devices={devices} leds={leds} set={(output, key) => patch({ output }, key)} />
+                  <Connection s={s} light={r} count={lamps ? o.points?.length || 1 : 1} devices={devices} leds={leds} z21={z21} set={(output, key) => patch({ output }, key)} />
                   {clash && <p className="hint warn" role="alert">LED {clash.led} gehört schon zu {lightPlace(s, clash.light)}. So lässt sich der Plan nicht speichern.</p>}
+                  {twin && <p className="hint warn" role="alert">Diese Adresse gehört schon zu {lightPlace(s, twin)}. So lässt sich der Plan nicht speichern.</p>}
                   <button type="button" className="danger" onClick={() => { rewrite((list) => list.filter((l) => l.id !== r.id)); setOpen(undefined); }}>{lamps ? "Licht entfernen" : "Raum entfernen"}</button>
                 </div>
               )}
@@ -178,20 +179,28 @@ export function useDevices(selected?: string): Devices {
 /** Unlesbare LED-Eingaben je Raum: Sie stehen nicht im Plan, dürfen beim Speichern aber nicht übersehen werden. */
 export interface LedTexts { bad: Record<string, string>; set: (lightId: string, text: string | undefined) => void }
 
+/** Gespeicherter Plan und die Haken zu neuen Z21-Adressen. */
+export interface Z21Checks { saved: Scenery; confirmed: Confirmed; confirm: (key: string, on: boolean) => void }
+
 function outputText({ output: o }: Light, devices: Device[] = []): string {
   if (!o) return "nicht angeschlossen";
-  if (o.type !== "wled") return `Z21, Adresse ${o.address}`;
+  if (o.type !== "wled") return `Z21, Adresse ${o.address || "fehlt"}`;
   return `${devices.find((d) => d.id === o.deviceId)?.name ?? "WLED"}, LED ${formatLeds(o.leds)}`;
 }
 
 /** Womit der Raum leuchtet. Die Auswahl nennt je Ziel einen Eintrag (`Art:Id`), weitere Arten kommen als eigene Einträge dazu. */
-function Connection({ s, light, count, devices, leds, set }: { s: Scenery; light: Light; count: number; devices: Devices; leds: LedTexts; set: (o: Light["output"], key?: string) => void }) {
+function Connection({ s, light, count, devices, leds, z21, set }: { s: Scenery; light: Light; count: number; devices: Devices; leds: LedTexts; z21: Z21Checks; set: (o: Light["output"], key?: string) => void }) {
   const o = light.output, list = devices.list ?? [];
   const value = !o ? "" : o.type === "wled" ? `wled:${o.deviceId}` : o.type;
-  const known = !o || (o.type === "wled" && list.some((d) => d.id === o.deviceId));
+  const known = o?.type !== "wled" || list.some((d) => d.id === o.deviceId);
   const choose = (v: string) => {
     leds.set(light.id, undefined);
     if (!v) { set(undefined); return; }
+    if (v === "turnout" || v === "ext") {
+      const address = o && o.type !== "wled" ? o.address : 0;
+      set(v === "ext" ? { type: v, address, on: 1, off: 0 } : { type: v, address });
+      return;
+    }
     const deviceId = v.slice(v.indexOf(":") + 1), from = Math.min(nextLed(s, deviceId), 1200 - count);
     set({ type: "wled", deviceId, leds: [[from, from + count - 1]] });
   };
@@ -200,14 +209,41 @@ function Connection({ s, light, count, devices, leds, set }: { s: Scenery; light
       <label>Anschluss
         <select value={value} onChange={(e) => choose(e.target.value)}>
           <option value="">nicht angeschlossen</option>
-          {!known && <option value={value}>{o!.type === "wled" ? (devices.list ? "Gerät fehlt" : "WLED") : outputText(light)}</option>}
+          {!known && <option value={value}>{devices.list ? "Gerät fehlt" : "WLED"}</option>}
           {list.map((d) => <option key={d.id} value={`wled:${d.id}`}>{d.name}</option>)}
+          <option value="turnout">Z21-Schaltdecoder</option>
+          <option value="ext">Z21 DCCext</option>
         </select>
       </label>
       {o?.type === "wled" && <Leds key={o.deviceId} leds={o.leds} bad={leds.bad[light.id]} setBad={(t) => leds.set(light.id, t)} set={(next) => set({ ...o, leds: next }, "leds")} />}
       {o?.type === "wled" && known && <LedFinder key={`find ${o.deviceId}`} deviceId={o.deviceId} canTake={leds.bad[light.id] === undefined} take={(n) => set({ ...o, leds: [...o.leds, [n, n]] }, "leds")} />}
-      {devices.error ? <p className="hint warn">Lichtgeräte konnten nicht geladen werden: {devices.error}</p>
+      {o && o.type !== "wled" ? <Z21Output o={o} light={light} z21={z21} set={set} />
+        : devices.error ? <p className="hint warn">Lichtgeräte konnten nicht geladen werden: {devices.error}</p>
         : devices.list?.length === 0 && <p className="hint">Es ist noch kein Lichtgerät eingerichtet. Der Raum lässt sich trotzdem anlegen und später anschließen.</p>}
+    </>
+  );
+}
+
+/** Lampe an der Zentrale. Jede neue oder geänderte Adresse braucht den Haken, sonst stünde hier leicht die einer Weiche. */
+function Z21Output({ o, light, z21, set }: { o: Exclude<Output, { type: "wled" }>; light: Light; z21: Z21Checks; set: (o: Output, key?: string) => void }) {
+  const problem = addressProblem(o);
+  return (
+    <>
+      <label>Adresse
+        <input inputMode="numeric" autoComplete="off" value={o.address || ""} placeholder={`1 bis ${maxAddress(o.type)}`} className={problem ? "invalid" : ""}
+          onChange={(e) => set({ ...o, address: Number(e.target.value.replace(/\D/g, "").slice(0, 5)) }, "address")} />
+        {problem && o.address > 0 && <span className="warn" role="alert">{problem}</span>}
+      </label>
+      {o.type === "ext" ? (
+        <div className="form pair">
+          <Num label="Wert für an" value={o.on} min={0} max={255} set={(on) => set({ ...o, on }, "on")} />
+          <Num label="Wert für aus" value={o.off} min={0} max={255} set={(off) => set({ ...o, off }, "off")} />
+        </div>
+      ) : <label className="check"><input type="checkbox" checked={!!o.invert} onChange={(e) => set({ type: o.type, address: o.address, ...(e.target.checked ? { invert: true } : {}) })} /> An und aus vertauschen</label>}
+      {needsConfirm(light, z21.saved) && (
+        <label className="check"><input type="checkbox" disabled={!!problem} checked={z21.confirmed.has(confirmKey(light))} onChange={(e) => z21.confirm(confirmKey(light), e.target.checked)} /> An dieser Adresse hängt nur diese Lampe, keine Weiche und kein Signal</label>
+      )}
+      <p className="hint">Der Decoder muss den Zustand nach dem kurzen Impuls selbst halten. Die Lampe kennt nur an und aus.</p>
     </>
   );
 }

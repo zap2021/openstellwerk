@@ -149,6 +149,45 @@ it("schaltet Licht ohne verbundene Zentrale", async () => {
   await until(async () => (await call("GET", "/api/state")).json.connected);
 }, 40_000);
 
+it("stellt eine Fahrstraße vor 20 wartenden Lampen und schützt deren Adressen", async () => {
+  const fb = (input: number) => ({ bus: "rbus", module: 1, input });
+  expect((await call("PUT", "/api/layout", {
+    cols: 10, rows: 5,
+    tiles: [
+      { id: "w1", x: 0, y: 0, kind: "turnoutRight", rot: 0, address: 11 }, { id: "w2", x: 1, y: 0, kind: "turnoutLeft", rot: 0, address: 12 },
+      { id: "s1", x: 2, y: 0, kind: "signal", rot: 0, address: 13 },
+      { id: "g1", x: 3, y: 0, kind: "straight", rot: 0, feedback: fb(1) }, { id: "g2", x: 4, y: 0, kind: "straight", rot: 0, feedback: fb(2) },
+    ],
+    blocks: [{ id: "b1", name: "Gleis 1", tileIds: ["g1"] }, { id: "b2", name: "Gleis 2", tileIds: ["g2"] }],
+    routes: [{ id: "r1", name: "1 nach 2", from: "b1", to: "b2", signal: "s1", steps: [{ tileId: "w1", state: 1 }, { tileId: "w2", state: 1 }, { tileId: "s1", state: 1 }] }],
+  })).status).toBe(200);
+  await until(async () => { const st = (await call("GET", "/api/state")).json; return st.power === "on" && st.rmbus.some((m: { module: number }) => m.module === 1) && st.turnouts[12] !== undefined; });
+  const order: number[] = [], set = sim.turnouts.set.bind(sim.turnouts);
+  sim.turnouts.set = (a, v) => { order.push(a); return set(a, v); };
+
+  const scenery = (await call("GET", "/api/scenery")).json;
+  const lamps = Array.from({ length: 20 }, (_, n) => ({ id: `z${n}`, objectId: "h1", name: `Lampe ${n + 1}`, output: { type: "turnout", address: 41 + n } }));
+  const taken = await call("PUT", "/api/scenery", { ...scenery, lights: [...scenery.lights, { ...lamps[0], output: { type: "turnout", address: 12 } }] });
+  expect(taken).toMatchObject({ status: 400, json: { message: expect.stringContaining("„Haus: Lampe 1“") } });
+  expect((await call("PUT", "/api/scenery", { ...scenery, lights: [...scenery.lights, ...lamps] })).status).toBe(200);
+  await until(() => order.length >= 1);
+  expect((await call("POST", "/api/interlocking/r1/request")).status).toBe(200);
+  const waited = order.length; // mehr Lampen dürfen der Fahrstraße nicht vorgehen
+  await until(() => order.includes(13), 10_000);
+  expect(waited).toBeLessThan(4);
+  expect(order.indexOf(11)).toBeLessThanOrEqual(waited);
+  expect(order[order.indexOf(11) + 1]).toBe(12);
+  await until(() => order.length === 23, 15_000);
+  expect(order.filter((a) => a > 40)).toEqual(lamps.map((l) => l.output.address));
+  expect((await call("GET", "/api/lighting")).json.lights.z19).toMatchObject({ on: false, status: "ok" });
+
+  const direct = await call("POST", "/api/turnout/41", { output: 1 });
+  expect(direct).toMatchObject({ status: 409, json: { message: expect.stringMatching(/Haus: Lampe 1.*Licht/) } });
+  expect((await call("POST", "/api/turnout/99", { output: 1 })).status).toBe(200);
+  expect((await call("POST", "/api/accessory/41", { value: 1 })).status).toBe(200);
+  expect((await call("POST", "/api/interlocking/r1/release", { force: true })).status).toBe(200);
+}, 60_000);
+
 it("hält beim Beenden alle selbst gefahrenen Loks an und speichert, was noch wartet", async () => {
   await call("POST", "/api/loco/9/drive", { speed: 70, forward: true });
   await until(async () => (await real(9)) === 70);
