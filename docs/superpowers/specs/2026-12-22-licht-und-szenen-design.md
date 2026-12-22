@@ -120,7 +120,7 @@ Gelöschte Lichter verschwinden aus Szenen. Regeln mit fehlender Szene, fehlende
 - **WLED von außen bedient:** OpenStellwerk übernimmt das nicht und stellt seinen Stand beim nächsten Schalten, spätestens beim Prüfen alle 10 s, wieder her [F].
 
 ## Schnittstelle
-Der Plan reist nicht im Live-Zustand mit, sondern nur seine Nummer `rev`; der Browser lädt ihn bei Änderung neu. Im Live-Zustand stehen Lichtzustände, Erreichbarkeit, aktive Szene, Automatik an/aus.
+Der Plan reist nicht im Live-Zustand mit, sondern nur seine Nummer `rev`; der Browser lädt ihn bei Änderung neu. Ebenso `lightRev` für Lichtzustände, Erreichbarkeit, aktive Szene und Automatik: Der Browser holt sie über `GET /api/lighting`, sobald sich die Nummer ändert. So bleibt der Live-Zustand, der bei jeder Lokbewegung verschickt wird, klein.
 - Benutzer: `GET /api/scenery`, `GET /api/lighting`, `POST /api/lights/:id`, `POST /api/scenery/objects/:id/lights`, `POST /api/lighting/off`, `POST /api/scenes/:id/start`, `POST /api/lighting/automation`.
 - Administrator: `PUT /api/scenery`, `PUT /api/scenes`, `PUT /api/light-rules`, Geräte anlegen, prüfen, löschen, `POST /api/light-devices/:id/identify`.
 
