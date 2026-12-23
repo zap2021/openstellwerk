@@ -293,8 +293,8 @@ describe("Lampen an der Z21", () => {
   it("nennt Haus und Raum bei fehlender oder unmöglicher Adresse", () => {
     expect(problem(two({}, turnout(0)))).toEqual({ message: "„Raum 1“ (Bäckerei): Die Z21-Adresse fehlt.", objectId: "i", lightId: "b" });
     expect(problem(two({}, turnout(16385)))?.message).toBe("„Raum 1“ (Bäckerei): Die Z21-Adresse muss von 1 bis 16384 gehen.");
-    expect(problem(two({}, ext(2045)))?.message).toBe("„Raum 1“ (Bäckerei): Die Z21-Adresse muss von 1 bis 2044 gehen.");
-    expect([addressProblem(turnout(16384).output), addressProblem(ext(2044).output), addressProblem({ type: "wled", deviceId: "d", leds: [[0, 0]] })]).toEqual([undefined, undefined, undefined]);
+    expect(problem(two({}, ext(2044)))?.message).toBe("„Raum 1“ (Bäckerei): Die Z21-Adresse muss von 1 bis 2043 gehen.");
+    expect([addressProblem(turnout(16384).output), addressProblem(ext(2043).output), addressProblem({ type: "wled", deviceId: "d", leds: [[0, 0]] })]).toEqual([undefined, undefined, undefined]);
   });
   it("nennt bei doppelter Adresse beide Räume mit Haus, Schaltdecoder und DCCext zählen getrennt", () => {
     const s = two(turnout(41), turnout(41));

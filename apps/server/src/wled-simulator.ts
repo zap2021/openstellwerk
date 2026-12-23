@@ -32,6 +32,8 @@ export class WledSimulator {
   maxParallel = 0;
   /** true: nimmt an, antwortet nie. */
   hang = false;
+  /** So lange braucht jede Antwort. */
+  delayMs = 0;
   private lit = true;
   private transition = 7;
   private segments: Segment[] = [];
@@ -96,8 +98,9 @@ export class WledSimulator {
     let done = false;
     const finish = () => { if (!done) { done = true; this.open--; } };
     res.on("close", finish);
-    const reply = (status: number, body: unknown) => {
+    const reply = (status: number, body: unknown, waited = false) => {
       if (this.hang) return;
+      if (this.delayMs && !waited) { setTimeout(() => reply(status, body, true), this.delayMs); return; }
       finish(); // vor dem Senden: der Client darf sofort weiterfragen
       res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     };

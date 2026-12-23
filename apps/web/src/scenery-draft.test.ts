@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EMPTY_SCENERY, type Light, type Point, type Scenery } from "@openstellwerk/scenery";
-import { onNewer, packDraft, refusal, restoreDraft } from "./scenery-draft";
+import { onNewer, packDraft, refusal, restoreDraft, keptDraft } from "./scenery-draft";
 
 const plan = (rev: number, w = 300, lights: Partial<Light>[] = []): Scenery => ({
   ...structuredClone(EMPTY_SCENERY), rev, board: { w, d: 150 },
@@ -73,4 +73,14 @@ describe("Entwurf aufheben und wiederherstellen", () => {
   it("meldet nichts, wenn der Entwurf schon gespeichert ist", () => {
     expect(restoreDraft(packDraft("u1", 4, plan(4, 320)), "u1", plan(5, 320))).toBeUndefined();
   });
+});
+
+it("hebt je Konto einen eigenen Entwurf auf", () => {
+  const kept = new Map<string, string>();
+  vi.stubGlobal("sessionStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) });
+  keptDraft.write("a", "von A");
+  keptDraft.write("b", "von B");
+  keptDraft.drop("b");
+  expect([keptDraft.read("a"), keptDraft.read("b")]).toEqual(["von A", null]);
+  vi.unstubAllGlobals();
 });

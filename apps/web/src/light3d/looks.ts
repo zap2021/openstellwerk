@@ -50,7 +50,7 @@ export function paneLight(views: LightView[]): PaneLight {
   return views.some(isLost) ? "lost" : "off";
 }
 
-export const isLost = (v: LightView) => v.status !== "ok" && v.status !== "none";
+export const isLost = (v: LightView) => v.status !== "ok" && v.status !== "none" && v.status !== "pending";
 
 const lamp = new Color();
 export function paneColor(target: Color, look: Look, dark: number, light: PaneLight): Color {

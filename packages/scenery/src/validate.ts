@@ -1,6 +1,8 @@
 import { LIGHT_KINDS, LIMITS, OBJECT_KINDS, type Light, type Level, type Output, type Point, type Scenery, type SceneryObject, type Terrain, type Track } from "./types.js";
 import { outputKey, repeatedLed } from "./rooms.js";
 
+/** Steht als Teil der Adresse in Anfragen, deshalb keine Punkte und Schrägstriche. */
+const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const COLOR = /^#[0-9a-fA-F]{6}$/;
 const MAX_POINTS = 200;
 const MAX_LEVELS = 16;
@@ -46,7 +48,7 @@ function color(v: unknown, where: string): string | undefined {
 }
 
 function ident(v: unknown, kind: string, seen: Set<string>): string {
-  if (typeof v !== "string" || !v || v.length > 80) return fail(`${kind}: ungültige Id`);
+  if (typeof v !== "string" || !ID.test(v)) return fail(`${kind}: ungültige Id`);
   if (seen.has(v)) return fail(`${kind} ${v}: Id doppelt vergeben`);
   seen.add(v);
   return v;
@@ -132,7 +134,7 @@ function output(v: unknown, where: string): Output {
     return o;
   }
   if (r.type === "ext") {
-    return { type: "ext", address: int(r.address, 1, 2044, where, "Adresse"), on: int(r.on, 0, 255, where, "Wert für an"), off: int(r.off, 0, 255, where, "Wert für aus") };
+    return { type: "ext", address: int(r.address, 1, LIMITS.extAddress, where, "Adresse"), on: int(r.on, 0, 255, where, "Wert für an"), off: int(r.off, 0, 255, where, "Wert für aus") };
   }
   return fail(`${where}: unbekannte Ausgangsart`);
 }

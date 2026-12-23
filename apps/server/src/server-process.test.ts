@@ -115,20 +115,20 @@ it("schickt Rohdaten nur an Seiten, die sie ansehen", async () => {
 const room = async () => (await call("GET", "/api/lighting")).json.lights.l1 as { on: boolean; status: string; message?: string };
 it("fährt bei hängendem ESP so schnell wie ohne", async () => {
   const device = (await call("POST", "/api/light-devices", { name: "Stadt", host: `127.0.0.1:${await esp.listen()}` })).json;
+  const { rev } = (await call("GET", "/api/scenery")).json; // nach der beschädigten Datei nicht 0
   expect((await call("PUT", "/api/scenery", {
-    ...EMPTY_SCENERY,
+    ...EMPTY_SCENERY, rev,
     objects: [{ id: "h1", levelId: "oben", kind: "house", x: 50, y: 40, z: 0, rot: 0, w: 20, d: 13 }],
     lights: [{ id: "l1", objectId: "h1", name: "Saal", color: "#ff0000", output: { type: "wled", deviceId: device.id, leds: [[1, 2]] } }],
   })).status).toBe(200);
   const before = (await call("GET", "/api/state")).json;
-  expect(before.sceneryRev).toBe(1);
+  expect(before.sceneryRev).toBe(rev + 1);
   expect((await call("POST", "/api/lights/l1", { on: true, bri: 100 })).json).toEqual({ ok: true });
   await until(() => esp.leds.join() === "000000,ff0000,ff0000,000000,000000");
   await until(async () => (await room()).status === "ok");
   const { lightRev } = (await call("GET", "/api/state")).json;
   expect(lightRev).toBeGreaterThan(before.lightRev);
 
-  esp.hang = true;
   let driving = true;
   const slowest = { light: 0, drive: 0 };
   const timed = async (kind: keyof typeof slowest, url: string, body: unknown) => {
@@ -136,13 +136,30 @@ it("fährt bei hängendem ESP so schnell wie ohne", async () => {
     expect((await call("POST", url, body)).status).toBe(200);
     slowest[kind] = Math.max(slowest[kind], performance.now() - start);
   };
+  const drive = async () => { for (let n = 1; n <= 20; n++) await timed("drive", "/api/loco/8/drive", { speed: n, forward: true }); };
+  await drive();
+  const healthy = slowest.drive;
+  slowest.drive = 0;
+
+  esp.hang = true;
+  const asked = esp.requests;
+  await call("POST", "/api/lights/l1", { bri: 50 });
+  await until(() => esp.requests > asked); // ab jetzt hängt wirklich eine Anfrage am ESP
   const switching = (async () => { for (let n = 1; driving; n++) await timed("light", "/api/lights/l1", { bri: (n % 100) + 1 }); })();
-  try { for (let n = 1; n <= 20; n++) await timed("drive", "/api/loco/8/drive", { speed: n, forward: true }); } finally { driving = false; }
+  try {
+    await drive();
+    await until(async () => (await real(8)) === 20);
+    const start = performance.now();
+    expect((await call("POST", "/api/estop")).status).toBe(200);
+    await until(() => other.snapshot().power === "emergencyStop");
+    expect(performance.now() - start).toBeLessThan(500);
+  } finally { driving = false; }
   await switching;
-  // Wer auf das Gerät wartete, bräuchte dessen Zeitgrenze von 2 s; darunter bleibt Luft für einen ausgelasteten Rechner.
-  expect(slowest.drive).toBeLessThan(1000);
+  await call("POST", "/api/power", { on: true });
+  await until(() => other.snapshot().power === "on");
+  // Vereinbart sind 200 ms; auf einem ausgelasteten Rechner zählt der Vergleich mit dem gesunden ESP.
+  expect(slowest.drive).toBeLessThan(Math.max(200, 3 * healthy));
   expect(slowest.light).toBeLessThan(1000);
-  await until(async () => (await real(8)) === 20);
   await until(async () => (await room()).status === "offline");
   expect(await room()).toMatchObject({ on: true, message: "nicht erreichbar" });
   await until(async () => (await call("GET", "/api/state")).json.lightRev > lightRev);

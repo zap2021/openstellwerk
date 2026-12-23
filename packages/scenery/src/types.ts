@@ -46,4 +46,4 @@ export const EMPTY_SCENERY: Scenery = {
 
 export const LIGHT_KINDS: readonly ObjectKind[] = ["house", "church", "hall", "lampGroup"];
 export const OBJECT_KINDS: readonly ObjectKind[] = ["house", "church", "hall", "lampGroup", "tree", "platform", "street"];
-export const LIMITS = { objects: 500, lights: 1000, devices: 16, board: 2000, /** je Raum */ ledRanges: 64 } as const;
+export const LIMITS = { objects: 500, lights: 1000, devices: 16, board: 2000, /** je Raum */ ledRanges: 64, /** DCCext; 2044 mit dem Wert 0 wäre der Nothalt für alle Zubehördecoder (RCN-213) */ extAddress: 2043 } as const;

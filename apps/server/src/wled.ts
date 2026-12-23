@@ -1,3 +1,5 @@
+import { lookup } from "node:dns/promises";
+import { BlockList, isIP } from "node:net";
 import type { Output } from "@openstellwerk/scenery";
 
 /*
@@ -6,7 +8,8 @@ import type { Output } from "@openstellwerk/scenery";
  * an, ohne dass sich Anfragen stauen. Das Gerät bleibt an, „aus“ heißt Schwarz: Ausschalten beendet in WLED die Einzelsteuerung.
  */
 
-export type LightStatus = "none" | "ok" | "offline" | "conflict" | "error";
+/** `pending`: Das Gerät ist erreichbar, hat diesen Schaltzustand aber noch nicht bestätigt. */
+export type LightStatus = "none" | "ok" | "pending" | "offline" | "conflict" | "error";
 /** `rgb` enthält die Helligkeit schon, aus = 0,0,0. */
 export interface LightTarget { lightId: string; output: Output; on: boolean; rgb: [number, number, number] }
 export interface LightDriver {
@@ -36,6 +39,22 @@ const hex = (rgb: number[]) => rgb.map((v) => Math.max(0, Math.min(255, Math.rou
 /** Es hat etwas geantwortet, aber nicht wie erwartet. */
 class BadReply extends Error {}
 
+/** Heimnetz, dieser Rechner (Simulator), Tailscale: Nur dort fragt der Server an, sonst ließe er sich als Bote ins Internet benutzen. */
+const LOCAL = new BlockList();
+for (const [net, bits] of [["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16], ["169.254.0.0", 16], ["100.64.0.0", 10], ["127.0.0.0", 8]] as const) LOCAL.addSubnet(net, bits, "ipv4");
+for (const [net, bits] of [["fc00::", 7], ["fe80::", 10], ["::1", 128]] as const) LOCAL.addSubnet(net, bits, "ipv6");
+const OUTSIDE = "Diese Adresse liegt nicht im Heimnetz";
+export const isLocal = (ip: string) => { const v = isIP(ip); return v !== 0 && LOCAL.check(ip, v === 6 ? "ipv6" : "ipv4"); };
+
+/** Löst den Namen selbst auf und fragt genau die geprüfte Adresse an: Ein zweites Auflösen könnte anders ausgehen. */
+async function localAddress(host: string): Promise<string> {
+  const [, name, port] = /^(.*?)(:\d+)?$/.exec(host)!;
+  const found = isIP(name!) ? [name!] : (await lookup(name!, { all: true })).sort((a, b) => a.family - b.family).map((a) => a.address);
+  const ip = found.find(isLocal);
+  if (!ip) throw new BadReply(OUTSIDE);
+  return `${isIP(ip) === 6 ? `[${ip}]` : ip}${port ?? ""}`;
+}
+
 /** Name oder IPv4, optional `:Port`. Kein Pfad, keine Zugangsdaten: der Wert landet ungeprüft in der Adresse. */
 export function parseHost(v: unknown): string {
   const bad = () => httpError(400, "Adresse ungültig: Name oder IP-Adresse des ESP, z. B. 192.168.1.50");
@@ -48,6 +67,7 @@ export function parseHost(v: unknown): string {
   if (m[2] === undefined) return m[1]!;
   const port = Number(m[2]);
   if (port < 1 || port > 65535) throw bad();
+  if (port === 80) return m[1]!; // die Vorgabe: mit und ohne ist es dasselbe Gerät
   return `${m[1]}:${port}`;
 }
 
@@ -59,7 +79,7 @@ function parseInfo(v: unknown): Info {
 }
 
 /** Anfrage mit Zeitgrenze (auch für das Lesen der Antwort), ohne Weiterleitungen, Antwort höchstens 64 kB. */
-async function request(url: string, timeoutMs: number, stop: AbortSignal, body?: unknown): Promise<unknown> {
+async function request(host: string, path: string, timeoutMs: number, stop: AbortSignal, body?: unknown): Promise<unknown> {
   const ctl = new AbortController();
   const abort = () => ctl.abort();
   const timer = setTimeout(abort, timeoutMs);
@@ -67,7 +87,10 @@ async function request(url: string, timeoutMs: number, stop: AbortSignal, body?:
   stop.addEventListener("abort", abort);
   if (stop.aborted) abort();
   try {
-    const res = await fetch(url, {
+    const cut = new Promise<never>((_, fail) => { if (ctl.signal.aborted) fail(ctl.signal.reason); else ctl.signal.addEventListener("abort", () => fail(ctl.signal.reason)); });
+    cut.catch(() => {});
+    const address = await Promise.race([localAddress(host), cut]); // die Namensauflösung kennt keine Zeitgrenze
+    const res = await fetch(`http://${address}${path}`, {
       redirect: "manual", signal: ctl.signal,
       ...(body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
     });
@@ -97,10 +120,14 @@ interface Link {
   key: string;
   /** Zuletzt gesendete Farbe je LED; undefined: von uns gesetzt, aber unsicher, was dort leuchtet. */
   sent: Map<number, string | undefined>;
+  /** Vom Gerät zuletzt bestätigte Farbe je LED. */
+  confirmed: Map<number, string>;
   identify?: { led: number };
   running?: Promise<void>;
   again: boolean;
   full: boolean;
+  /** Wann zuletzt alles verglichen wurde. */
+  fullAt: number;
   timer?: NodeJS.Timeout;
   failures: number;
   online: boolean;
@@ -123,7 +150,7 @@ export class WledDriver implements LightDriver {
     this.pollMs = o.pollMs ?? 10_000;
     this.timeoutMs = o.timeoutMs ?? 2000;
     this.sync();
-    this.shown = JSON.stringify(this.views());
+    this.shown = this.summary();
   }
 
   apply(targets: LightTarget[]): void {
@@ -131,6 +158,7 @@ export class WledDriver implements LightDriver {
     this.targets = targets;
     const byDevice = this.areasByDevice();
     for (const link of this.links.values()) if (this.take(link, byDevice)) void this.run(link);
+    this.notify();
   }
 
   status(t: LightTarget): { status: LightStatus; message?: string } {
@@ -141,7 +169,20 @@ export class WledDriver implements LightDriver {
     if (!link?.online) return { status: "offline", ...(link?.message ? { message: link.message } : {}) };
     const count = link.info!.ledCount;
     if (leds.some(([, to]) => to >= count)) return { status: "error", message: `Das Gerät hat nur ${count} LEDs` };
-    return { status: "ok" };
+    return { status: this.waits(link, leds) ? "pending" : "ok" };
+  }
+
+  /** Soll hier etwas leuchten, was noch dunkel ist, oder umgekehrt? Andere Helligkeit zählt nicht, sonst flackerte die Anzeige beim Dimmen. */
+  private waits(link: Link, leds: [number, number][]): boolean {
+    const want = colors(link.areas, link.identify, link.info!.ledCount);
+    return leds.some(([from, to]) => {
+      for (let n = from; n <= to; n++) if (((want.get(n) ?? BLACK) === BLACK) !== ((link.confirmed.get(n) ?? BLACK) === BLACK)) return true;
+      return false;
+    });
+  }
+
+  private summary(): string {
+    return JSON.stringify([this.views(), this.targets.map((t) => this.status(t).status)]);
   }
 
   views(): DeviceView[] {
@@ -165,7 +206,7 @@ export class WledDriver implements LightDriver {
   async probe(host: string): Promise<Info> {
     const h = parseHost(host);
     try { return parseInfo(await this.send(h, "info", this.stop.signal)); } catch (e) {
-      throw httpError(400, e instanceof BadReply ? NOT_WLED : `${h} ${UNREACHABLE}`);
+      throw httpError(400, e instanceof BadReply ? (e.message === OUTSIDE ? OUTSIDE : NOT_WLED) : `${h} ${UNREACHABLE}`);
     }
   }
 
@@ -177,6 +218,8 @@ export class WledDriver implements LightDriver {
     const mark = link.identify = { led };
     const end = () => { if (link.identify === mark) { link.identify = undefined; if (!link.stop.signal.aborted) void this.run(link); } };
     await this.run(link);
+    // Eine spätere Suche hat diese abgelöst: Geleuchtet hat nur deren LED.
+    if (link.identify !== mark && !link.stop.signal.aborted) throw httpError(409, "Auf diesem Gerät wird gerade eine andere LED gesucht. Bitte noch einmal versuchen.");
     const count = link.info?.ledCount;
     if (link.failures || link.stop.signal.aborted || count === undefined) { end(); throw httpError(503, `ESP „${link.device.name}“ ${UNREACHABLE}`); }
     if (led >= count) { end(); throw httpError(400, `Das Gerät hat nur ${count} LEDs`); }
@@ -198,7 +241,7 @@ export class WledDriver implements LightDriver {
     }
     for (const device of devices) {
       if (this.links.has(device.id)) continue;
-      const link: Link = { device, stop: new AbortController(), areas: [], key: "", sent: new Map(), again: false, full: true, failures: 0, online: false, down: false };
+      const link: Link = { device, stop: new AbortController(), areas: [], key: "", sent: new Map(), confirmed: new Map(), again: false, full: true, fullAt: 0, failures: 0, online: false, down: false };
       this.links.set(device.id, link);
       this.take(link, byDevice);
       this.poll(link);
@@ -249,8 +292,10 @@ export class WledDriver implements LightDriver {
   private async loop(link: Link): Promise<void> {
     do {
       link.again = false;
-      const full = link.full;
+      // Wer lange dimmt, hält die Schleife am Laufen: Der volle Vergleich ist trotzdem alle `pollMs` dran.
+      const full = link.full || performance.now() - link.fullAt >= this.pollMs;
       link.full = false;
+      if (full) link.fullAt = performance.now();
       try {
         await this.update(link, full);
         if (link.stop.signal.aborted) break;
@@ -288,7 +333,8 @@ export class WledDriver implements LightDriver {
     const state = (await this.ask(link, "state") ?? {}) as WledState;
     if (!ready(state, count)) {
       const rest = (state.seg ?? []).flatMap((s) => (s.id ? [{ id: s.id, stop: 0 }] : []));
-      await this.ask(link, "state", { on: true, bri: 255, transition: 0, seg: [{ id: 0, start: 0, stop: count, on: true, bri: 255, fx: 0, col: [[0, 0, 0]], frz: false }, ...rest] });
+      link.confirmed.clear();
+      await this.tell(link, { on: true, bri: 255, transition: 0, seg: [{ id: 0, start: 0, stop: count, on: true, bri: 255, fx: 0, col: [[0, 0, 0]], frz: false }, ...rest] });
       // Nicht vergessen, nur als unsicher merken: LEDs ohne Raum gehen so ausdrücklich auf Schwarz.
       for (const led of link.sent.keys()) link.sent.set(led, undefined);
       full = true;
@@ -299,12 +345,12 @@ export class WledDriver implements LightDriver {
     for (let n = 0; n < runs.length; n += MAX_COLORS) {
       const part = runs.slice(n, n + MAX_COLORS);
       for (const [from, end] of part) for (let led = from; led < end; led++) link.sent.set(led, undefined);
-      await this.ask(link, "state", { seg: { id: 0, i: part.flat() } });
-      for (const [from, end, color] of part) for (let led = from; led < end; led++) link.sent.set(led, color);
+      await this.tell(link, { seg: { id: 0, i: part.flat() } });
+      for (const [from, end, color] of part) for (let led = from; led < end; led++) { link.sent.set(led, color); link.confirmed.set(led, color); }
     }
     // LEDs ohne Raum sind jetzt schwarz und gehören uns nicht mehr.
     const owned = colors(areas, identify, count);
-    for (const led of link.sent.keys()) if (!owned.has(led)) link.sent.delete(led);
+    for (const led of link.sent.keys()) if (!owned.has(led)) { link.sent.delete(led); link.confirmed.delete(led); }
   }
 
   /** Zu sendende Bereiche [von, bisAusschließlich, Farbe]; `full`: auch, was schon stimmen müsste. */
@@ -321,10 +367,16 @@ export class WledDriver implements LightDriver {
     return runs;
   }
 
+  /** WLED antwortet mit {"success":true}; {"error":…} oder ein Nein kommt ebenfalls mit HTTP 200. */
+  private async tell(link: Link, body: unknown): Promise<void> {
+    const r = await this.ask(link, "state", body) as { success?: unknown; error?: unknown } | null;
+    if (!r || typeof r !== "object" || r.success !== true || (r.error !== undefined && r.error !== 0)) throw new BadReply("Das Gerät hat den Befehl abgelehnt");
+  }
+
   private ask(link: Link, what: "info" | "state", body?: unknown): Promise<unknown> { return this.send(link.device.host, what, link.stop.signal, body); }
 
   private send(host: string, what: "info" | "state", stop: AbortSignal, body?: unknown): Promise<unknown> {
-    const go = () => request(`http://${host}/json/${what}`, this.timeoutMs, stop, body);
+    const go = () => request(host, `/json/${what}`, this.timeoutMs, stop, body);
     const mine = (this.lanes.get(host) ?? Promise.resolve()).then(go, go);
     this.lanes.set(host, mine);
     const leave = () => { if (this.lanes.get(host) === mine) this.lanes.delete(host); };
@@ -333,7 +385,7 @@ export class WledDriver implements LightDriver {
   }
 
   private notify(): void {
-    const now = JSON.stringify(this.views());
+    const now = this.summary();
     if (now === this.shown) return;
     this.shown = now;
     try { this.o.changed(); } catch (e) { console.error("Licht: Zuhörer fehlgeschlagen:", (e as Error).message); }

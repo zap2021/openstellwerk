@@ -40,7 +40,8 @@ export class Demo {
   async start(example: DemoExample | false = "bahnhof", replace = false) {
     if (this.sim) return;
     if (this.station.client.connected) throw httpError(409, "Es besteht eine Verbindung zu einer Zentrale. Zuerst trennen.");
-    if (example && (replace || this.box.get().tiles.length === 0)) {
+    // Leer, weil die Datei beschädigt ist: ungefragt wird sie nicht durch ein Beispiel ersetzt.
+    if (example && (replace || (this.box.get().tiles.length === 0 && !this.box.addressesUnknown))) {
       try { this.box.save(JSON.parse(readFileSync(DEMO_EXAMPLES[example], "utf8"))); } catch (e) { console.error("Demo: Beispiel-Gleisbild nicht geladen:", (e as Error).message); }
     }
     const sim = new Z21Simulator();

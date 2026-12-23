@@ -355,7 +355,7 @@ Grenzen: 500 Objekte, 1000 Lichter, 64 LED-Bereiche je Raum.
 | Anschluss | Wofür | Adresse |
 |---|---|---|
 | **Z21-Schaltdecoder** | Schaltdecoder, wie er auch Weichen stellt. „An und aus vertauschen“ dreht die Lage um. | 1 bis 16384 |
-| **Z21 DCCext** | Decoder für erweiterte Zubehörbefehle; je ein Wert von 0 bis 255 für an und aus | 1 bis 2044 |
+| **Z21 DCCext** | Decoder für erweiterte Zubehörbefehle; je ein Wert von 0 bis 255 für an und aus | 1 bis 2043 |
 
 - Der Decoder muss den Zustand nach dem kurzen Impuls selbst halten. Nicht geeignet sind reine Magnetartikeldecoder wie der Märklin k83: Dort leuchtet die Lampe nur während des Impulses. Dimmen geht nicht.
 - Adressen aus dem Gleisbild gehören Weichen und Signalen, das Licht lehnt sie ab. Kommt eine Adresse später ins Gleisbild, zeigt der Raum „Adresse belegt“ und schaltet nicht mehr. Bei jeder neuen Adresse bestätigst du, dass dort nur diese Lampe hängt.

@@ -43,7 +43,7 @@ function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: 
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const history = useRef<History<Scenery>>();
   /** Entwurf, den eine beendete Anmeldung unterbrochen hat. */
-  const [restored] = useState(() => restoreDraft(keptDraft.read(), user, latest));
+  const [restored] = useState(() => restoreDraft(keptDraft.read(user), user, latest));
   if (!history.current) {
     history.current = new History(latest);
     if (restored?.rev === latest.rev && restored.plan !== latest) history.current.push(restored.plan);
@@ -74,11 +74,11 @@ function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: 
   const drawing = drawn.length > 0;
   const waiting = useRef<() => void>(), kept = useRef(!!restored);
   const keepNow = () => { const write = waiting.current; waiting.current = undefined; write?.(); };
-  const forget = () => { waiting.current = undefined; if (kept.current) keptDraft.drop(); kept.current = false; };
+  const forget = () => { waiting.current = undefined; if (kept.current) keptDraft.drop(user); kept.current = false; };
   useUnsaved(dirty || drawing, forget);
   useEffect(() => {
     if (!dirty && !drawing) { forget(); return; }
-    waiting.current = () => { kept.current = true; keptDraft.write(packDraft(user, base.rev, draft, isDrawing(tool) && drawing ? { tool, levelId, points: drawn } : undefined)); };
+    waiting.current = () => { kept.current = true; keptDraft.write(user, packDraft(user, base.rev, draft, isDrawing(tool) && drawing ? { tool, levelId, points: drawn } : undefined)); };
     const h = setTimeout(keepNow, KEEP_MS); // Tippen und Farbwähler ändern schnell hintereinander
     return () => clearTimeout(h);
   }, [draft, base, drawn, tool, levelId, user]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -105,6 +105,17 @@ function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: 
     return id;
   };
   const adopt = (s: Scenery) => { history.current = new History(s); lastKey.current = undefined; setBase({ rev: s.rev, plan: s }); setConflict(false); setNotice(undefined); setDrawn([]); setBadLeds({}); setConfirmed(new Set()); redraw(); };
+
+  /** „Neuen Stand laden“: Wer inzwischen weitergearbeitet hat, behält seine Arbeit. */
+  const now = useRef<unknown[]>([]);
+  now.current = [history.current.value, drawn];
+  const reload = async () => {
+    const before = now.current;
+    const s = await api<Scenery>("GET", "/api/scenery");
+    if (now.current.some((v, i) => v !== before[i])) { setNotice("Du hast inzwischen weitergearbeitet, der neue Stand wurde deshalb nicht geladen."); return; }
+    adopt(s);
+    pick(undefined);
+  };
 
   /* ---- Speichern ---- */
   const save = () => {
@@ -246,7 +257,7 @@ function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: 
       {conflict && (
         <div className="error scenery-conflict" role="alert">
           <span>Der Plan wurde inzwischen auf einem anderen Gerät geändert. Dein Entwurf ist noch da, lässt sich aber nicht mehr speichern. Mit dem neuen Stand geht er verloren.</span>
-          <button type="button" onClick={() => run(api<Scenery>("GET", "/api/scenery").then((s) => { adopt(s); pick(undefined); }))}>Neuen Stand laden</button>
+          <button type="button" onClick={() => run(reload())}>Neuen Stand laden</button>
           <button type="button" onClick={() => setConflict(false)}>Weiter bearbeiten</button>
         </div>
       )}

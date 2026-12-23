@@ -1,8 +1,11 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { Z21Simulator } from "@openstellwerk/simulator";
-import type { Layout } from "@openstellwerk/protocol";
-import { EMPTY_SCENERY, type Light, type Output, type Scenery } from "@openstellwerk/scenery";
+import { cmd, type Layout } from "@openstellwerk/protocol";
+import { EMPTY_SCENERY, validateScenery, type Light, type Output, type Scenery } from "@openstellwerk/scenery";
 import { SignalBox } from "./layout.js";
 import { LightEngine } from "./lighting.js";
 import { SceneryStore } from "./scenery.js";
@@ -29,11 +32,11 @@ const plan = (lights: Light[] = [halle, buero], rev = 0): Scenery => ({
 const diagram = (address?: number): Layout => ({ cols: 10, rows: 5, routes: [], tiles: address === undefined ? [] : [{ id: "w1", x: 0, y: 0, kind: "turnoutLeft", rot: 0, address }] });
 
 /** Zentrale, Stellwerk und Licht wie im Server. `sent` sammelt „Adresse=Wert“. */
-async function setup(lights?: Light[]) {
+async function setup(lights?: Light[], layoutFile?: string) {
   const sim = new Z21Simulator(), station = new Station();
   await sim.listen(0, "127.0.0.1");
   const { port } = sim.socket.address() as AddressInfo;
-  const box = new SignalBox(station, undefined, 5);
+  const box = new SignalBox(station, layoutFile, 5);
   const scenery = new SceneryStore();
   scenery.check = (next, before) => checkLampAddresses(next, before, box.addresses());
   scenery.save(plan(lights));
@@ -231,5 +234,42 @@ describe("Adressen", () => {
 
   it("lässt Direktbefehle zu, wenn das Gleisbild dieselbe Adresse benutzt", () => {
     expect(failure(() => assertNotLamp(plan(), new Set(["turnout:41"]), "turnout", 41))).toBeUndefined();
+  });
+});
+
+describe("Schutz fremder Adressen", () => {
+  it("keine zulässige Lampe erzeugt das Telegramm für den Nothalt aller Zubehördecoder", () => {
+    const lights = (address: number) => plan([{ ...buero, output: { type: "ext", address, on: 1, off: 0 } }]);
+    expect(cmd.setExtAccessory(2044, 0)).toEqual(cmd.extAccessoryEStop());
+    expect(() => validateScenery(lights(2044))).toThrow(/2043/);
+    expect(validateScenery(lights(2043)).lights).toHaveLength(1);
+    expect(cmd.setExtAccessory(2043, 0)).not.toEqual(cmd.extAccessoryEStop());
+  });
+
+  it("schaltet beim Wiederherstellen nichts, was nur zwischen altem und neuem Stand frei scheint", async () => {
+    const { box, scenery, driver, engine, settled, status, connect } = await setup([halle]);
+    box.save(diagram(41));
+    engine.set(["halle"], { on: true });
+    await connect();
+    expect(status("halle").status).toBe("conflict");
+    await settled();
+    driver.hold(() => { box.save(diagram()); scenery.replaceAll(plan([{ ...halle, output: turnout(55) }])); });
+    expect(await settled()).toEqual(["turnout:55=1"]);
+  });
+
+  it("schaltet bei beschädigtem Gleisbild keine Lampe, bis wieder eines gespeichert ist", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "lampen-")), file = path.join(dir, "layout.json");
+    writeFileSync(file, '{"cols":10,"tiles":[{"id":"w1"');
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const { engine, box, settled, status, connect } = await setup([halle], file);
+    engine.set(["halle"], { on: true });
+    await connect();
+    expect(await settled()).toEqual([]);
+    expect(status("halle")).toMatchObject({ status: "offline", message: expect.stringMatching(/Gleisbild beschädigt/) });
+    box.queueLamp({ type: "turnout", address: 41, output: 1 });
+    expect(await settled()).toEqual([]);
+    box.save(diagram(12));
+    expect(await settled()).toEqual(["turnout:41=1"]);
+    expect(status("halle").message).toBe("Gleisspannung aus"); // gesperrt ist sie nicht mehr
   });
 });

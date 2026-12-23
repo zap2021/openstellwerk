@@ -62,10 +62,15 @@ const RETRY_MS = 3000;
 /** Eine Anfrage, die im Funkloch hängt, darf das Nachladen nicht minutenlang aufhalten. */
 const LOAD_TIMEOUT_MS = 8000;
 
-function loadInTime<T>(url: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>;
-  const late = new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new Error("Der Server antwortet nicht.")), LOAD_TIMEOUT_MS); });
-  return Promise.race([api<T>("GET", url), late]).finally(() => clearTimeout(timer));
+/** Bricht die Anfrage wirklich ab: Liegengebliebene würden die wenigen Verbindungen zum Server belegen, die auch der Nothalt braucht. */
+export function loadInTime<T>(url: string, leave?: AbortSignal, timeoutMs = LOAD_TIMEOUT_MS): Promise<T> {
+  const ctl = new AbortController(), stop = () => ctl.abort();
+  const timer = setTimeout(stop, timeoutMs);
+  leave?.addEventListener("abort", stop);
+  if (leave?.aborted) stop();
+  return api<T>("GET", url, undefined, ctl.signal)
+    .catch((e: Error) => { throw ctl.signal.aborted ? new Error("Der Server antwortet nicht.") : e; })
+    .finally(() => { clearTimeout(timer); leave?.removeEventListener("abort", stop); });
 }
 
 /** Lädt `url`, sobald sich `rev` ändert; nach einem Fehler von selbst wieder. */
@@ -74,8 +79,13 @@ export function useNewest<T>(url: string, rev: number | undefined): { value?: T;
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const newest = useRef<Newest<T>>();
+  const page = useRef<AbortController>();
+  useEffect(() => {
+    const ctl = page.current = new AbortController();
+    return () => ctl.abort(); // Seite verlassen
+  }, []);
   newest.current ??= new Newest<T>(
-    () => loadInTime<T>(url).catch((e: Error) => { setError(e.message); throw e; }),
+    () => loadInTime<T>(url, page.current?.signal).catch((e: Error) => { setError(e.message); throw e; }),
     (v) => { setError(undefined); setValue(v); },
   );
   useEffect(() => { newest.current!.want(rev); }, [rev, attempt]);
@@ -101,7 +111,7 @@ export { kindName, placeName };
 /** Warum ein Licht nicht sicher leuchtet; undefined, wenn alles stimmt. */
 export function statusText(v: LightView): string | undefined {
   switch (v.status) {
-    case "ok": return undefined;
+    case "ok": case "pending": return undefined;
     case "none": return "nicht angeschlossen";
     case "offline": return v.message ?? "nicht erreichbar";
     case "conflict": return "Adresse belegt";
@@ -111,7 +121,7 @@ export function statusText(v: LightView): string | undefined {
 
 /** Leuchtet sicher: gewünscht und vom Gerät bestätigt. */
 export const isLit = (v: LightView) => v.on && v.status === "ok";
-export const lightLabel = (v: LightView) => (isLit(v) ? "an" : v.on ? "soll an" : "aus");
+export const lightLabel = (v: LightView) => (isLit(v) ? "an" : v.on ? "soll an" : v.status === "pending" ? "soll aus" : "aus");
 export const countText = (p: Place) => `${p.lit} von ${p.lights.length} an${p.on > p.lit ? `, ${p.on - p.lit} soll an` : ""}`;
 
 /** Nur Objekte mit Lichtern, nach Name. Plan und Lichter laden getrennt: ein Licht ohne Zustand kommt erst mit dem nächsten Stand. */
@@ -126,7 +136,7 @@ export function places(s: Scenery, l: LightingView): Place[] {
   return s.objects.flatMap((object) => {
     const lights = byObject.get(object.id);
     if (!lights) return [];
-    const bad = lights.find(({ view }) => view.status !== "ok" && view.status !== "none");
+    const bad = lights.find(({ view }) => view.status !== "ok" && view.status !== "none" && view.status !== "pending");
     return [{ object, lights, on: lights.filter(({ view }) => view.on).length, lit: lights.filter(({ view }) => isLit(view)).length, problem: bad && statusText(bad.view) }];
   }).sort((a, b) => placeName(a.object).localeCompare(placeName(b.object), "de", { numeric: true }));
 }

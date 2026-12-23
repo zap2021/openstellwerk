@@ -161,6 +161,14 @@ export class Interlocking {
     return a ? a.switches.flatMap((s) => tileCommands(this.tiles.get(s.tileId)!, s.state)) : [];
   }
 
+  /** The signals an active route holds. */
+  signalTiles(routeId: string): Tile[] { return (this.active.get(routeId)?.signals ?? []).map((s) => this.tiles.get(s.tileId)!); }
+
+  /** Signals that an active route has cleared and that must stay that way. */
+  clearedSignals(): Set<string> {
+    return new Set([...this.active.values()].flatMap((a) => (a.signalCleared ? a.signals.map((s) => s.tileId) : [])));
+  }
+
   /** Do not trust reported positions of this route before `until`: a command for one of its turnouts may still take effect. */
   distrustUntil(routeId: string, until: number) { const a = this.active.get(routeId); if (a) a.notBefore = until; }
 

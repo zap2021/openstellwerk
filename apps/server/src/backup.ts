@@ -64,7 +64,7 @@ export interface Backup {
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 
 export class BackupService {
-  constructor(private garage: Garage, private box: SignalBox, private cameras: CameraStore, private trains: TrainStore, private timetable: TimetableRunner, private images: LocoImageStore, private changed: () => void = () => {}, private extras: { automations?: AutomationStore; achievements?: AchievementStore; users?: UserStore; layoutRules?: LayoutRuleStore; calibration?: CalibrationStore; scenery?: SceneryStore; lighting?: DeviceStore } = {}) {}
+  constructor(private garage: Garage, private box: SignalBox, private cameras: CameraStore, private trains: TrainStore, private timetable: TimetableRunner, private images: LocoImageStore, private changed: () => void = () => {}, private extras: { automations?: AutomationStore; achievements?: AchievementStore; users?: UserStore; layoutRules?: LayoutRuleStore; calibration?: CalibrationStore; scenery?: SceneryStore; lighting?: DeviceStore; holdLamps?: <T>(f: () => T) => T } = {}) {}
 
   create(opts: { passwords?: boolean; images?: boolean } = {}): Backup {
     const locoImages: Record<string, string> = {};
@@ -95,6 +95,11 @@ export class BackupService {
    * @returns what was restored, for the confirmation message
    */
   restore(input: unknown, parts: readonly BackupPart[] = BACKUP_PARTS): { restored: Record<string, number> } {
+    // Gleisbild und Lichtplan werden nacheinander ersetzt; dazwischen darf keine Lampe schalten, deren Adresse gerade erst frei scheint.
+    return this.extras.holdLamps ? this.extras.holdLamps(() => this.replace(input, parts)) : this.replace(input, parts);
+  }
+
+  private replace(input: unknown, parts: readonly BackupPart[]): { restored: Record<string, number> } {
     const b = (input ?? {}) as Record<string, unknown>;
     if (b.format !== BACKUP_FORMAT && b.format !== LEGACY_BACKUP_FORMAT) throw httpError(400, "Das ist keine Sicherungsdatei dieser Anwendung");
     if (b.version !== 1) throw httpError(400, `Sicherungsversion ${String(b.version)} wird nicht unterstützt`);

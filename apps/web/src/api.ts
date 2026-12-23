@@ -141,7 +141,8 @@ export async function request(url: string, init?: RequestInit): Promise<Response
   }
 }
 
-export async function api<T = unknown>(method: string, url: string, body?: unknown): Promise<T> {
+/** `signal` bricht eine lesende Anfrage ab; Bedienbefehle haben ihre eigene Zeitgrenze. */
+export async function api<T = unknown>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const command = isCommand(method, url);
   const order = command ? stamp() : undefined;
   const abort = command ? new AbortController() : undefined;
@@ -153,9 +154,13 @@ export async function api<T = unknown>(method: string, url: string, body?: unkno
       method,
       headers: { ...(body ? { "content-type": "application/json" } : {}), ...(order ? { "x-command": order } : {}) },
       body: body ? JSON.stringify(body) : undefined,
-      ...(abort ? { signal: abort.signal } : {}),
+      ...(abort ? { signal: abort.signal } : signal ? { signal } : {}),
     });
-    json = await res.json().catch(() => ({}));
+    json = await res.json().catch((e: Error) => {
+      if (signal?.aborted) throw e;
+      if (res.ok && method === "GET") throw new Error("Die Antwort des Servers kam nicht vollständig an."); // ein leerer Plan wäre falsch
+      return {};
+    });
   } catch (e) {
     throw abort?.signal.aborted ? new Error(NO_ANSWER) : e;
   } finally { clearTimeout(timer); }
@@ -260,7 +265,7 @@ export interface Camera {
 }
 
 /** Lichter und ihre Geräte (Spiegel von apps/server/src/lighting.ts und wled.ts). `on` ist der Wunsch; ob es leuchtet, sagt nur `status` "ok". */
-export type LightStatus = "none" | "ok" | "offline" | "conflict" | "error";
+export type LightStatus = "none" | "ok" | "pending" | "offline" | "conflict" | "error";
 export interface LightState { on: boolean; bri: number; color?: string }
 export interface LightView extends LightState { status: LightStatus; message?: string }
 export interface DeviceView { id: string; name: string; online: boolean; message?: string; ledCount?: number; version?: string }

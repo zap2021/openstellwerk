@@ -316,7 +316,7 @@ export const nextLed = (s: Scenery, deviceId: string) => Math.max(-1, ...s.light
 
 /* ---- Lampen an der Z21 ---- */
 
-export const maxAddress = (type: "turnout" | "ext") => (type === "ext" ? 2044 : 16384);
+export const maxAddress = (type: "turnout" | "ext") => (type === "ext" ? LIMITS.extAddress : 16384);
 
 /** Ein Entwurf darf jede Zahl enthalten, 0 heißt: noch keine Adresse eingetragen. */
 export function addressProblem(o: Output | undefined): string | undefined {

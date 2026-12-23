@@ -28,6 +28,7 @@ export function LightDevicesPage({ state, run }: { state?: StationState; run: Ru
   const [form, setForm] = useState(EMPTY);
   const [found, setFound] = useState<{ host: string; info?: Found; problem?: string }>();
   const [checking, setChecking] = useState(false);
+  const [saving, setSaving] = useState(false);
   const token = useRef(0);
   const fresh = useRef<string>(); // eben angelegt, die Liste kennt es noch nicht
   const [gone, setGone] = useState<string>();
@@ -48,7 +49,9 @@ export function LightDevicesPage({ state, run }: { state?: StationState; run: Ru
     catch (e) { if (mine === token.current) setFound({ host, problem: (e as Error).message }); return false; }
     finally { if (mine === token.current) setChecking(false); }
   };
-  const save = async () => {
+  /** Bis zum Ende gesperrt: Sonst träfe die Antwort auf ein inzwischen gewähltes anderes Gerät. */
+  const save = async () => { setSaving(true); try { await store(); } finally { setSaving(false); } };
+  const store = async () => {
     if (!form.host.trim()) { setFound({ host: "", problem: "Bitte eine Adresse eintragen." }); return; }
     const ok = found?.host === form.host.trim() && found.info ? true : await probe();
     if (!ok && !await sure("Dort antwortet kein WLED. Das Gerät trotzdem speichern?")) return;
@@ -72,7 +75,7 @@ export function LightDevicesPage({ state, run }: { state?: StationState; run: Ru
             const v = live(d.id);
             return (
               <li key={d.id}>
-                <button className={`loco-item ${selected === d.id ? "active" : ""}`} onClick={() => edit(d)}>
+                <button className={`loco-item ${selected === d.id ? "active" : ""}`} disabled={saving} onClick={() => edit(d)}>
                   <span className={`dot ${v?.online ? "ok" : "bad"}`} aria-hidden="true" />
                   <span className="meta">
                     <strong>{d.name}</strong>
@@ -83,10 +86,10 @@ export function LightDevicesPage({ state, run }: { state?: StationState; run: Ru
             );
           })}
         </ul>
-        <button onClick={() => edit()}>+ Neues Gerät</button>
+        <button disabled={saving} onClick={() => edit()}>+ Neues Gerät</button>
       </aside>
 
-      <div className="controls">
+      <fieldset className="controls" disabled={saving}>
         <div className="panel">
           <h2>{selected ? "Gerät bearbeiten" : "Neues Gerät"}</h2>
           <div className="form">
@@ -95,7 +98,7 @@ export function LightDevicesPage({ state, run }: { state?: StationState; run: Ru
           </div>
           <div className="row">
             <button disabled={checking || !form.host.trim()} onClick={() => void probe()}>{checking ? "Prüft …" : "Prüfen"}</button>
-            <button className="active" disabled={checking} onClick={() => void save()}>Speichern</button>
+            <button className="active" disabled={checking} onClick={() => void save()}>{saving ? "Speichert …" : "Speichern"}</button>
             {current && <button className="danger" disabled={!scenery && !error} title={!scenery && !error ? "Der Plan wird noch geladen" : undefined} onClick={() => void remove()}>Löschen</button>}
           </div>
           {gone && <p className="hint warn" role="alert">„{gone}“ wurde inzwischen gelöscht. Speichern legt ein neues Gerät an.</p>}
@@ -109,7 +112,7 @@ export function LightDevicesPage({ state, run }: { state?: StationState; run: Ru
           {current && <p className="hint">Wird die Adresse geändert, bleibt das Gerät dasselbe: Die verbundenen Räume ({scenery ? roomsOf(scenery, current.id) : "…"}) bleiben angeschlossen.</p>}
           <p className="hint">Ein ESP mit WLED. Räume werden im Plan mit einem Gerät und LED-Nummern verbunden („Plan bearbeiten“).</p>
         </div>
-      </div>
+      </fieldset>
     </section>
   );
 }

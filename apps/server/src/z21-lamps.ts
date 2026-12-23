@@ -30,6 +30,7 @@ export class Z21LampDriver implements LightDriver {
   private power?: TrackPower;
   private shown: string;
   private closed = false;
+  private held = false;
 
   constructor(private box: SignalBox, station: Station, private changed: () => void = () => {}) {
     this.online = station.client.connected;
@@ -59,11 +60,18 @@ export class Z21LampDriver implements LightDriver {
     return message ? { status: "offline", message } : { status: "ok" };
   }
 
+  /** Solange `f` Gleisbild und Lichtplan nacheinander ersetzt, passt beides nicht zusammen: erst danach wird geschaltet. */
+  hold<T>(f: () => T): T {
+    this.held = true;
+    try { return f(); } finally { this.held = false; this.sync(); }
+  }
+
   /** Die Lampen bleiben, wie sie sind. */
   close(): void { this.closed = true; }
 
   /** Warum gerade keine Lampe sicher leuchtet; eine noch nicht gemeldete Gleisspannung zählt nicht. */
   private outage(): string | undefined {
+    if (this.box.addressesUnknown) return "Gleisbild beschädigt: gesperrt, bis eines gespeichert oder wiederhergestellt ist";
     return this.online ? this.power && NO_POWER[this.power] : "Keine Verbindung zur Zentrale";
   }
 
@@ -73,8 +81,8 @@ export class Z21LampDriver implements LightDriver {
   }
 
   private sync(): void {
-    if (this.closed) return;
-    if (this.online) this.queueChanges();
+    if (this.closed || this.held) return;
+    if (this.online && !this.box.addressesUnknown) this.queueChanges();
     const now = this.summary();
     if (now === this.shown) return;
     this.shown = now;

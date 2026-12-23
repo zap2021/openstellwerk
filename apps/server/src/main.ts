@@ -388,7 +388,7 @@ syncGarageImages(station.garage, locoImages, true);
 registerLocoImageRoutes(app, station.garage, locoImages, () => station.notify());
 
 /* ---------- backup: everything the user maintains that the Z21 does not store ---------- */
-registerBackupRoutes(app, new BackupService(station.garage, box, cameraStore, trains, runner, locoImages, () => station.notify(), { automations: automationStore, achievements, users, layoutRules: ruleStore, calibration: calibrationStore, scenery: sceneryStore, lighting: lightDevices }));
+registerBackupRoutes(app, new BackupService(station.garage, box, cameraStore, trains, runner, locoImages, () => station.notify(), { automations: automationStore, achievements, users, layoutRules: ruleStore, calibration: calibrationStore, scenery: sceneryStore, lighting: lightDevices, holdLamps: (f) => lamps.hold(f) }));
 
 // Erst hier haben alle Speicher ihre Datei gelesen.
 for (const f of JsonFile.damagedFiles) history.add("system", `${f} war beschädigt und wurde nicht geladen; das Original bleibt als Kopie im Datenordner`, false);

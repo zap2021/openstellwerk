@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Light, Scenery, SceneryObject } from "@openstellwerk/scenery";
 import type { LightingView, LightView } from "./api";
-import { LatestPatch, Newest, countText, lightLabel, places, statusText } from "./light-data";
+import { api } from "./api";
+import { LatestPatch, Newest, countText, lightLabel, loadInTime, places, statusText } from "./light-data";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -196,4 +197,41 @@ describe("Texte am Licht", () => {
     expect(statusText(v({ status: "offline" }))).toBe("nicht erreichbar");
     expect(statusText(v({ status: "error" }))).toBe("gestört");
   });
+});
+
+describe("Laden vom Server", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  /** Antwortet nie; endet nur durch Abbrechen. */
+  const hanging = () => {
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal("fetch", (_: string, init: RequestInit) => new Promise((_ok, fail) => {
+      signals.push(init.signal!);
+      init.signal!.addEventListener("abort", () => fail(new DOMException("weg", "AbortError")));
+    }));
+    return signals;
+  };
+
+  it("bricht eine hängende Anfrage nach der Zeitgrenze wirklich ab", async () => {
+    const signals = hanging();
+    await expect(loadInTime("/api/scenery", undefined, 20)).rejects.toThrow("Der Server antwortet nicht.");
+    expect(signals.map((s) => s.aborted)).toEqual([true]);
+  });
+
+  it("bricht beim Verlassen der Seite ab", async () => {
+    const signals = hanging(), page = new AbortController();
+    const load = loadInTime("/api/scenery", page.signal, 60_000);
+    page.abort();
+    await expect(load).rejects.toThrow();
+    expect(signals[0]!.aborted).toBe(true);
+  });
+
+  it("nimmt eine abgeschnittene Antwort nicht als leeren Plan", async () => {
+    vi.stubGlobal("fetch", async () => new Response('{"rev":3,"lig', { status: 200 }));
+    await expect(api("GET", "/api/scenery")).rejects.toThrow(/nicht vollständig/);
+  });
+});
+
+it("sagt, was noch nicht bestätigt ist", () => {
+  const view = (on: boolean): LightView => ({ on, bri: 80, status: "pending" });
+  expect([lightLabel(view(true)), lightLabel(view(false)), statusText(view(true))]).toEqual(["soll an", "soll aus", undefined]);
 });

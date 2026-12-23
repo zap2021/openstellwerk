@@ -7,14 +7,15 @@ import { Interlocking, type EndedRoute, type RouteState } from "@openstellwerk/i
 import { JsonFile } from "./json-file.js";
 import type { RouteRun, Station } from "./station.js";
 
-interface Job { total: number; sent: number; resolve: () => void; reject: (e: Error) => void; onStep?: (done: number) => void }
+/** `session`: die Verbindung, für die der Auftrag gegeben wurde; an eine andere Zentrale geht er nicht. */
+interface Job { session: unknown; total: number; sent: number; resolve: () => void; reject: (e: Error) => void; onStep?: (done: number) => void }
 
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 const commandKey = (c: LayoutCommand) => `${c.type}:${c.address}`;
 
 /** Jede Adresse, die ein Feld in irgendeiner Stellung schaltet, auch die zweite von Dreiwegweichen und Doppelkreuzungen. */
-const usedAddresses = (layout: Layout) =>
-  new Set(layout.tiles.flatMap((t) => Array.from({ length: stateCount(t) }, (_, state) => tileCommands(t, state)).flat().map(commandKey)));
+const allCommands = (tiles: Layout["tiles"]) => tiles.flatMap((t) => Array.from({ length: stateCount(t) }, (_, state) => tileCommands(t, state)).flat());
+const usedAddresses = (layout: Layout) => new Set(allCommands(layout.tiles).map(commandKey));
 
 /**
  * Signal box: keeps the track diagram and turns clicks and routes into commands for the station.
@@ -31,6 +32,8 @@ export class SignalBox {
   /** Lampen warten getrennt, je Adresse nur der neueste Befehl. Sie gehören zu keinem Job und fahren nur, wenn `pending` leer ist. */
   private lamps = new Map<string, LayoutCommand>();
   private used: Set<string>;
+  /** Das gespeicherte Gleisbild war nicht lesbar: Welche Adressen Weichen und Signalen gehören, ist unbekannt, bis eins gespeichert wird. */
+  private unknown = false;
   private savedListeners: (() => void)[] = [];
   private routeRun?: RouteRun;
   private il: Interlocking;
@@ -46,13 +49,14 @@ export class SignalBox {
     if (stored) {
       try { this.layout = validateLayout(stored); } catch (e) { console.error("layout.json ignoriert:", (e as Error).message); this.file.markDamaged(); }
     } else if (stored !== undefined) this.file.markDamaged();
+    this.unknown = this.file.damaged;
     this.used = usedAddresses(this.layout);
     this.il = new Interlocking(this.layout, { releaseHold: this.releaseHoldMs });
     station.addExtra(() => ({ layout: this.layout, routeRun: this.routeRun, interlocking: this.il.states() }));
     station.on("connected", () => {
       this.sync();
       // every connect, not only the first: it may be another station (demo, then real) or the last Halt may not have arrived
-      if (!this.il.states().length) this.haltRouteSignals();
+      this.haltRouteSignals();
     });
     station.on("resync", () => this.sync()); // the station was restarted: its reports of the meantime are missing
     station.on("state", () => this.evaluate());
@@ -64,6 +68,9 @@ export class SignalBox {
 
   /** „turnout:5“, „ext:7“: alle Adressen, die das Gleisbild schaltet. */
   addresses(): ReadonlySet<string> { return this.used; }
+
+  /** Ohne lesbares Gleisbild schützt nichts die Weichen und Signale vor einer Lampe mit derselben Adresse. */
+  get addressesUnknown(): boolean { return this.unknown; }
 
   /** Nach jedem neuen Gleisbild, egal ob gespeichert, wiederhergestellt oder aus der Demo. */
   onSaved(listener: () => void) { this.savedListeners.push(listener); }
@@ -81,6 +88,7 @@ export class SignalBox {
     this.collectEnded(); // a route that just completed must not get lost with the old interlocking
     this.il = new Interlocking(this.layout, { releaseHold: this.releaseHoldMs });
     this.used = usedAddresses(this.layout);
+    this.unknown = false;
     for (const key of this.used) this.lamps.delete(key);
     this.file.write(() => this.layout);
     this.pin();
@@ -127,7 +135,7 @@ export class SignalBox {
   private enqueue(commands: LayoutCommand[], onStep?: (done: number) => void, urgent = false): Promise<void> {
     if (!commands.length) return Promise.resolve();
     return new Promise<void>((resolve, reject) => {
-      const job: Job = { total: commands.length, sent: 0, resolve, reject, onStep };
+      const job: Job = { session: this.station.client.session, total: commands.length, sent: 0, resolve, reject, onStep };
       const items = commands.map((c) => ({ c, job }));
       if (urgent) { this.supersede(commands); this.pending.unshift(...items); } else this.pending.push(...items);
       void this.drain();
@@ -160,11 +168,13 @@ export class SignalBox {
         const next = this.pending.shift();
         if (!next) { await this.sendLamp(); continue; }
         const { c, job } = next;
-        if (!this.station.client.connected) {
-          const jobs = new Set([job, ...this.pending.map((i) => i.job)]);
-          this.pending = [];
-          for (const j of jobs) j.reject(httpError(409, "Keine Verbindung zur Zentrale"));
-          break;
+        const { connected, session } = this.station.client;
+        if (!connected || job.session !== session) {
+          const lost = (j: Job) => !connected || j.session !== session;
+          const jobs = new Set([job, ...this.pending.map((i) => i.job)].filter(lost));
+          this.pending = this.pending.filter((i) => !lost(i.job));
+          for (const j of jobs) j.reject(httpError(409, "Die Verbindung zur Zentrale ist inzwischen getrennt, der Befehl wurde nicht gesendet"));
+          continue;
         }
         this.send(c);
         job.sent++; // not inside the optional call: `onStep?.(++sent)` skips its argument when there is no onStep
@@ -179,7 +189,7 @@ export class SignalBox {
 
   /** Eine Lampe an einem Schaltdecoder, nachrangig zu allem anderen. Adressen des Gleisbilds und Befehle ohne Verbindung verfallen. */
   queueLamp(c: LayoutCommand): void {
-    if (!this.station.client.connected || this.used.has(commandKey(c))) return;
+    if (!this.station.client.connected || this.unknown || this.used.has(commandKey(c))) return;
     this.lamps.set(commandKey(c), c);
     void this.drain();
   }
@@ -247,17 +257,21 @@ export class SignalBox {
   /**
    * Turnouts of a granted route that were just switched by hand or still have a command waiting: that command is dropped, the
    * wanted position is sent in any case, and the signal waits until reports of the old position have died down.
+   * The same for its signals: a Fahrt given by hand must not go out while the turnouts still move. What was dropped may have
+   * been a Halt, so the signal goes to Halt first.
    */
   private settle(id: string, commands: LayoutCommand[]): LayoutCommand[] {
     const all = this.il.switchCommands(id);
     const doubtful = new Set(this.supersede(all).map(commandKey));
+    const signals = this.il.signalTiles(id);
+    const halts = this.supersede(allCommands(signals)).length ? signals.flatMap((t) => tileCommands(t, 0)) : [];
     const now = Date.now();
     for (const c of all) if (now - (this.lastSent.get(commandKey(c)) ?? -Infinity) < RECENT_MS) doubtful.add(commandKey(c));
-    if (!doubtful.size) return commands;
+    if (!doubtful.size && !halts.length) return commands;
     const planned = new Set(commands.map(commandKey));
     const extra = all.filter((c) => doubtful.has(commandKey(c)) && !planned.has(commandKey(c)));
-    this.il.distrustUntil(id, now + (commands.length + extra.length) * this.gapMs + 1000);
-    return [...commands, ...extra];
+    this.il.distrustUntil(id, now + (halts.length + commands.length + extra.length) * this.gapMs + 1000);
+    return [...halts, ...commands, ...extra];
   }
 
   /** Request a route for HTTP callers: refusal becomes a 409. */
@@ -288,7 +302,8 @@ export class SignalBox {
   }
 
   /**
-   * After a connect without active routes: signals of routes between blocks go to Halt, whatever the last session left.
+   * After a connect: signals of routes between blocks go to Halt, whatever the last session left, except those an active route
+   * has cleared. A Halt that was still waiting when the connection broke is caught up on this way, too.
    * Halt is the safe direction and idempotent; a failure is logged and must not escape the event handler.
    */
   private haltRouteSignals() {
@@ -302,7 +317,9 @@ export class SignalBox {
       if (r.signal) ids.add(r.signal);
       for (const st of [...r.steps, ...(r.flank ?? [])]) ids.add(st.tileId);
     }
-    return this.layout.tiles.filter((t) => t.kind === "signal" && ids.has(t.id)).flatMap((t) => tileCommands(t, 0));
+    const halts = (keep: (id: string) => boolean) => this.layout.tiles.filter((t) => t.kind === "signal" && keep(t.id)).flatMap((t) => tileCommands(t, 0));
+    const cleared = this.il.clearedSignals(), held = new Set(halts((id) => cleared.has(id)).map(commandKey)); // two tiles may show the same signal
+    return halts((id) => ids.has(id)).filter((c) => !held.has(commandKey(c)));
   }
 
   /** Cancel a route; with force (Notauflösung) also while a train is inside. */

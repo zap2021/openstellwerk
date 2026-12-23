@@ -84,7 +84,10 @@ describe("SceneryStore", () => {
     writeFileSync(f, '{"rev": 4, "board": {"w": 1');
     const s = new SceneryStore(f);
     expect(JsonFile.damagedFiles.has("scenery.json")).toBe(true);
-    expect(s.get()).toEqual(EMPTY_SCENERY);
+    expect(s.get()).toEqual({ ...EMPTY_SCENERY, rev: expect.any(Number) });
+    // Ein Entwurf von früher passt auch nach der Wiederherstellung zu keinem Stand
+    s.replaceAll(structuredClone(EMPTY_SCENERY));
+    for (let rev = 0; rev < 6; rev++) expect(() => s.save({ ...EMPTY_SCENERY, rev })).toThrow(/inzwischen geändert/);
     log.mockRestore();
   });
 
@@ -92,7 +95,7 @@ describe("SceneryStore", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const dir = tmp(); const f = path.join(dir, "scenery.json");
     writeFileSync(f, JSON.stringify({ rev: 2, board: { w: -1, d: 5 } }));
-    expect(new SceneryStore(f).get()).toEqual(EMPTY_SCENERY);
+    expect(new SceneryStore(f).get()).toEqual({ ...EMPTY_SCENERY, rev: expect.any(Number) });
     log.mockRestore();
   });
 });

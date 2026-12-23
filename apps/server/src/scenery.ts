@@ -26,6 +26,8 @@ export class SceneryStore {
     if (raw !== undefined) {
       try { this.scenery = validateScenery(raw); } catch (e) { console.error("scenery.json ignoriert:", (e as Error).message); this.store.markDamaged(); }
     }
+    // Nicht wieder bei 0 zählen: Sonst passte ein alter Entwurf im Browser zufällig zum Stand nach der Wiederherstellung.
+    if (this.store.damaged) this.scenery.rev = Date.now();
   }
 
   get(): Scenery { return this.scenery; }

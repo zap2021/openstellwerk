@@ -2,7 +2,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import net from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseHost, WledDriver, type Device, type LightTarget } from "./wled.js";
+import { isLocal, parseHost, WledDriver, type Device, type LightTarget } from "./wled.js";
 import { WledSimulator } from "./wled-simulator.js";
 
 const cleanup: (() => unknown)[] = [];
@@ -211,16 +211,17 @@ describe("WledDriver", () => {
     expect(d.status(t).status).toBe("offline"); // noch kein Kontakt
     await until(() => d.status(t).status === "ok");
     expect(log).not.toHaveBeenCalled();
-    expect(changed).toHaveBeenCalledTimes(1);
     await sleep(200);
-    expect(changed).toHaveBeenCalledTimes(1);
+    const calls = changed.mock.calls.length;
+    await sleep(200);
+    expect(changed).toHaveBeenCalledTimes(calls); // Prüfen allein ist keine Neuigkeit
 
     await sim.close();
     await until(() => d.status(t).status === "offline");
     await sleep(200);
     expect(log.mock.calls).toEqual([["ESP „Stadt“ nicht erreichbar", false]]);
     expect(d.views()[0]).toMatchObject({ id: "d1", name: "Stadt", online: false, message: "nicht erreichbar" });
-    expect(changed).toHaveBeenCalledTimes(2);
+    expect(changed).toHaveBeenCalledTimes(calls + 1);
 
     d.apply([target([[1, 3]], [0, 255, 0])]); // vorgemerkt
     sim.restart();
@@ -228,7 +229,7 @@ describe("WledDriver", () => {
     await until(() => d.status(t).status === "ok");
     expect(sim.leds).toEqual([BLACK, "00ff00", "00ff00", "00ff00", BLACK]);
     expect(log.mock.calls.slice(1)).toEqual([["ESP „Stadt“ wieder erreichbar", true]]);
-    expect(changed).toHaveBeenCalledTimes(3);
+    expect(changed).toHaveBeenCalledTimes(calls + 2);
   });
 
   it("bleibt nach einem einzelnen Fehler online und sendet bald noch einmal", async () => {
@@ -355,7 +356,9 @@ describe("WledDriver", () => {
     const { d } = driver(host);
     d.apply([target([[1, 3]])]);
     await until(() => sim.leds[1] === "ff0000");
-    await Promise.all([d.identify("d1", 0), d.identify("d1", 2), d.identify("d1", 4)]);
+    const results = await Promise.allSettled([d.identify("d1", 0), d.identify("d1", 2), d.identify("d1", 4)]);
+    expect(results.map((r) => r.status)).toEqual(["rejected", "rejected", "fulfilled"]); // nur LED 4 hat geleuchtet
+    expect((results[0] as PromiseRejectedResult).reason).toMatchObject({ statusCode: 409 });
     expect(sim.leds[4]).toBe("ffffff");
     await until(() => sim.leds.join() === [BLACK, "ff0000", "ff0000", "ff0000", BLACK].join(), 6000);
     await sleep(500);
@@ -417,6 +420,79 @@ describe("WledDriver", () => {
   });
 });
 
+describe("Bestätigung durch das Gerät", () => {
+  it("gilt erst als an, wenn der ESP den Befehl angenommen hat", async () => {
+    const { sim, host } = await simulator();
+    const { d, changed } = driver(host, { timeoutMs: 300, pollMs: 60_000 });
+    const off = target([[1, 2]], [0, 0, 0]), on = target([[1, 2]]);
+    d.apply([off]);
+    await until(() => d.status(off).status === "ok");
+    sim.hang = true;
+    d.apply([on]);
+    expect(d.status(on).status).toBe("pending");
+    await sleep(100);
+    expect(d.status(on).status).toBe("pending");
+    sim.hang = false;
+    changed.mockClear();
+    await until(() => d.status(on).status === "ok");
+    expect(sim.leds[1]).toBe("ff0000");
+    expect(changed).toHaveBeenCalled(); // die Browser erfahren davon
+    d.apply([target([[1, 2]], [90, 0, 0])]);
+    expect(d.status(target([[1, 2]], [90, 0, 0])).status).toBe("ok"); // Dimmen lässt die Anzeige nicht flackern
+  });
+
+  it.each([{ success: false }, { error: 3 }, {}, null])("nimmt %j auf einen Farbbefehl nicht als Erfolg", async (answer) => {
+    let ready = false;
+    const host = await rawServer((q, r) => {
+      const send = (v: unknown) => r.setHeader("content-type", "application/json").end(JSON.stringify(v));
+      if (q.url === "/json/info") return send({ ver: "0.15.0", name: "X", mac: "", leds: { count: 5 } });
+      if (q.method === "GET") return send({ on: true, bri: 255, seg: [{ id: 0, start: 0, stop: 5, on: true, bri: 255, frz: true }] });
+      ready = true;
+      send(answer);
+    });
+    const { d } = driver(host);
+    const t = target([[0, 1]]);
+    d.apply([t]);
+    await until(() => ready && d.status(t).status === "offline" && !!d.status(t).message);
+    expect(d.status(t).message).toMatch(/abgelehnt/);
+  });
+
+  it("vergleicht auch bei dauerndem Dimmen regelmäßig alles", async () => {
+    const { sim, host } = await simulator();
+    const { d } = driver(host, { pollMs: 150 });
+    const both = (g: number) => [target([[0, 0]]), target([[4, 4]], [0, g, 0], "d1", "l2")];
+    d.apply(both(1));
+    await until(() => sim.leds[0] === "ff0000" && sim.leds[4] === "000100");
+    sim.delayMs = 10; // ein echter ESP: Bis er fertig ist, steht der nächste Wert schon an
+    let g = 1;
+    const dim = setInterval(() => d.apply(both((g = (g % 250) + 1))), 1);
+    cleanup.push(() => clearInterval(dim));
+    await sleep(400); // die erste geplante Prüfung ist durch, die nächste käme erst nach dem Dimmen
+    await post(host, { seg: { id: 0, i: [0, 1, "0000FF"] } }); // jemand ändert die Farbe an OpenStellwerk vorbei
+    await until(() => sim.leds[0] === "ff0000", 1500);
+  });
+});
+
+describe("nur im Heimnetz", () => {
+  it.each(["192.168.1.7", "10.0.0.1", "172.31.0.1", "127.0.0.1", "169.254.3.4", "100.100.1.1", "::1", "fe80::1", "fd12::1"])("%s ist erlaubt", (ip) => { expect(isLocal(ip)).toBe(true); });
+  it.each(["8.8.8.8", "172.32.0.1", "100.128.0.1", "192.169.0.1", "0.0.0.0", "2001:db8::1", "::", "::ffff:8.8.8.8", "wled.local", ""])("%s nicht", (ip) => { expect(isLocal(ip)).toBe(false); });
+
+  it("fragt eine Adresse im Internet nicht an und sagt, warum", async () => {
+    const fetching = vi.spyOn(globalThis, "fetch");
+    cleanup.push(() => fetching.mockRestore());
+    const { d } = driver("203.0.113.9");
+    await expect(d.probe("203.0.113.9")).rejects.toMatchObject({ statusCode: 400, message: "Diese Adresse liegt nicht im Heimnetz" });
+    await until(() => d.views()[0]!.message !== undefined);
+    expect(d.views()[0]!.message).toBe("Diese Adresse liegt nicht im Heimnetz");
+    expect(fetching).not.toHaveBeenCalled();
+  });
+
+  it("löst Namen selbst auf", async () => {
+    const { port } = await simulator();
+    expect(await driver([]).d.probe(`localhost:${port}`)).toMatchObject({ ledCount: 5 });
+  });
+});
+
 describe("parseHost", () => {
   it.each(["http://x", "a/b", "a b", "", "x:0", "x:70000", "user@x", "x:", "300.1.1.1", "1.2.3", "0x7f.1", "-x", "a..b", "[::1]", "x?y", "x#y"])("lehnt %s ab", (v) => {
     let e: unknown;
@@ -424,7 +500,7 @@ describe("parseHost", () => {
     expect(e).toMatchObject({ statusCode: 400 });
   });
   it("lehnt ab, was kein Text ist", () => { expect(() => parseHost(5)).toThrow(); expect(() => parseHost(undefined)).toThrow(); });
-  it.each([["wled-stadt.local", "wled-stadt.local"], ["192.168.1.7", "192.168.1.7"], [" WLED:8090 ", "wled:8090"], ["10.0.0.1:80", "10.0.0.1:80"]])("nimmt %s", (v, out) => {
+  it.each([["wled-stadt.local", "wled-stadt.local"], ["192.168.1.7", "192.168.1.7"], [" WLED:8090 ", "wled:8090"], ["10.0.0.1:80", "10.0.0.1"]])("nimmt %s", (v, out) => {
     expect(parseHost(v)).toBe(out);
   });
 });

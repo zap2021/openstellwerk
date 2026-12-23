@@ -4,11 +4,14 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import Fastify from "fastify";
+import websocket from "@fastify/websocket";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_SCENERY, type Light, type Output, type Scenery } from "@openstellwerk/scenery";
 import { JsonFile } from "./json-file.js";
 import { DeviceStore, LightEngine, mixRgb, registerLightingRoutes } from "./lighting.js";
+import { registerAuth } from "./auth.js";
 import { requiredRole } from "./roles.js";
+import { UserStore } from "./users.js";
 import { SceneryStore } from "./scenery.js";
 import { WledSimulator } from "./wled-simulator.js";
 import { WledDriver, type LightDriver, type LightTarget } from "./wled.js";
@@ -290,7 +293,7 @@ describe("Routen", () => {
       const res = await app.inject({ method, url, ...(payload ? { payload } : {}) });
       return { status: res.statusCode, json: res.json(), text: res.body };
     };
-    return { sim, host, engine, devices, call };
+    return { sim, host, engine, devices, call, wled: driver };
   }
 
   it("schalten Räume, Häuser und alles aus", async () => {
@@ -365,5 +368,27 @@ describe("Routen", () => {
     expect(view.text).not.toContain("127.0.0.1");
     for (const [m, u] of [["GET", "/api/lighting"], ["POST", "/api/lights/saal"], ["POST", "/api/scenery/objects/h1/lights"], ["POST", "/api/lighting/off"]] as const) expect(requiredRole(m, u), u).toBe("user");
     for (const [m, u] of [["GET", "/api/light-devices"], ["POST", "/api/light-devices"], ["PUT", "/api/light-devices/d1"], ["DELETE", "/api/light-devices/d1"], ["POST", "/api/light-devices/test"], ["POST", "/api/light-devices/d1/identify"]] as const) expect(requiredRole(m, u), u).toBe("admin");
+  });
+
+  it("weist angemeldete Benutzer bei der Geräteverwaltung ab, Licht schalten dürfen sie", async () => {
+    const { engine, devices, wled: driver } = await server();
+    devices.save({ name: "Stadt", host: "127.0.0.1:1" });
+    const before = structuredClone(devices.list()), id = before[0]!.id;
+    const users = new UserStore();
+    users.create({ name: "chef", password: "chef-geheim", role: "admin" });
+    users.create({ name: "gast", password: "gast-geheim", role: "user" });
+    const app = Fastify();
+    await app.register(websocket);
+    registerAuth(app, { users });
+    registerLightingRoutes(app, engine, devices, driver);
+    cleanup.push(() => app.close());
+    const session = async (name: string) => String((await app.inject({ method: "POST", url: "/api/login", payload: { name, password: `${name}-geheim` } })).headers["set-cookie"]).split(";")[0]!;
+    const gast = await session("gast"), chef = await session("chef");
+    const ask = async (cookie: string, method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object) => (await app.inject({ method, url, headers: { cookie }, ...(payload ? { payload } : {}) })).statusCode;
+    const admin = [["GET", "/api/light-devices"], ["POST", "/api/light-devices", { name: "X", host: "10.0.0.8" }], ["PUT", `/api/light-devices/${id}`, { host: "10.0.0.8" }], ["DELETE", `/api/light-devices/${id}`], ["POST", "/api/light-devices/test", { host: "10.0.0.8" }], ["POST", `/api/light-devices/${id}/identify`, { led: 0 }]] as const;
+    for (const [m, u, body] of admin) expect(await ask(gast, m, u, body), `${m} ${u}`).toBe(403);
+    expect(devices.list()).toEqual(before);
+    expect(await ask(gast, "POST", "/api/lights/saal", { on: true })).toBe(200);
+    expect(await ask(chef, "GET", "/api/light-devices")).toBe(200);
   });
 });

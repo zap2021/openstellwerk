@@ -31,8 +31,6 @@ export function mixRgb(color: string, bri: number): [number, number, number] {
 /* ---------- Geräte ---------- */
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
-/** Port 80 ist die Vorgabe: mit und ohne ist es dasselbe Gerät. */
-const sameHost = (a: string, b: string) => a.replace(/:80$/, "") === b.replace(/:80$/, "");
 
 function parseDevice(id: string, o: { name?: unknown; kind?: unknown; host?: unknown }): Device {
   const name = typeof o.name === "string" ? o.name.trim() : "";
@@ -43,7 +41,7 @@ function parseDevice(id: string, o: { name?: unknown; kind?: unknown; host?: unk
 }
 
 function assertHostFree(host: string, others: Device[]): void {
-  const other = others.find((d) => sameHost(d.host, host));
+  const other = others.find((d) => d.host === host);
   if (other) throw httpError(400, `Diese Adresse hat schon „${other.name}“`);
 }
 

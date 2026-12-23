@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Scenery } from "@openstellwerk/scenery";
 import type { LightingView, StationState } from "../api";
 import { useModelTime } from "../timetable";
@@ -32,7 +32,9 @@ export default function PlanView({ scenery, lighting, timetable, selected, picka
   const [plan, setPlan] = useState<PlanScene>();
   const [look, setLook] = useState<Look>(() => stored(LOOK, ["mini", "pult"]) ?? "mini");
   const [mode, setMode] = useState<Mode>(() => stored(MODE, ["3d", "top"]) ?? (window.innerWidth < 620 ? "top" : "3d"));
-  const [hidden, setHidden] = useState<string[]>([]);
+  const [off, setHidden] = useState<string[]>([]);
+  // Eine einzige Ebene hat keine Taste zum Einblenden, sie ist immer zu sehen
+  const hidden = useMemo(() => (scenery.levels.length > 1 ? off.filter((id) => scenery.levels.some((l) => l.id === id)) : []), [scenery, off]);
   const now = useRef({ pickable, select, failed });
   now.current = { pickable, select, failed };
 

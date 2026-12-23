@@ -59,9 +59,10 @@ export function restoreDraft(kept: string | null, user: string, latest: Scenery)
   return { rev: v.rev!, plan: v.plan, ...drawing };
 }
 
-const KEY = "openstellwerk.sceneryDraft";
+/** Je Konto: Wer sich im selben Tab danach anmeldet, überschreibt den Entwurf des anderen nicht. */
+const key = (user: string) => `openstellwerk.sceneryDraft${user && `.${user}`}`;
 export const keptDraft = { // ohne Speicher (privates Fenster, voll) geht es nur ohne Netz weiter
-  read(): string | null { try { return sessionStorage.getItem(KEY); } catch { return null; } },
-  write(v: string): void { try { sessionStorage.setItem(KEY, v); } catch { /* siehe oben */ } },
-  drop(): void { try { sessionStorage.removeItem(KEY); } catch { /* siehe oben */ } },
+  read(user: string): string | null { try { return sessionStorage.getItem(key(user)); } catch { return null; } },
+  write(user: string, v: string): void { try { sessionStorage.setItem(key(user), v); } catch { /* siehe oben */ } },
+  drop(user: string): void { try { sessionStorage.removeItem(key(user)); } catch { /* siehe oben */ } },
 };
