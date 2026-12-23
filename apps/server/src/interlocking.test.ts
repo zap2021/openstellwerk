@@ -212,7 +212,7 @@ it("puts the route signals to Halt on every connect while no route is active", a
 
     st.setPower(true);
     await until(() => st.powered);
-    // with an active route a reconnect sends no blanket Halt: the route owns its signal (its own fault handling decides)
+    // with a cleared route a reconnect finds no detector reports yet: the route goes to fault and its signal to Halt
     await until(() => st.snapshot().rmbus.some((m) => m.module === 1));
     expect(box2.tryRequestRoute("r1")).toEqual({ ok: true });
     await until(() => sim2.extras.extAccessories.get(5) === 16);
@@ -221,7 +221,9 @@ it("puts the route signals to Halt on every connect while no route is active", a
     st.client.disconnect();
     await st.connect("127.0.0.1", 21573);
     await new Promise((r) => setTimeout(r, 100));
-    expect(halts).not.toHaveBeenCalled();
+    expect(box2.routeStates()[0]?.status).toBe("fault");
+    expect(sim2.extras.extAccessories.get(5)).toBe(0);
+    halts.mockClear();
     box2.releaseRoute("r1", true);
     st.client.disconnect();
     await st.connect("127.0.0.1", 21573); // and without a route again

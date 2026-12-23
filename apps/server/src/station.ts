@@ -750,7 +750,8 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   setTurnout(addr: number, output: 0 | 1) {
     // Activate, then release shortly after so the magnet coil is not held (standard Z21 practice).
     this.client.send(cmd.setTurnout(addr, output, true));
-    setTimeout(() => { try { this.client.send(cmd.setTurnout(addr, output, false)); } catch { /* disconnected */ } }, 150);
+    const { session } = this.client;
+    setTimeout(() => { if (this.client.session !== session) return; try { this.client.send(cmd.setTurnout(addr, output, false)); } catch { /* disconnected */ } }, 150);
   }
 
   async readCv(cv: number) {
