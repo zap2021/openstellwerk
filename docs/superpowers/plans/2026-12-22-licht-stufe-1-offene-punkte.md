@@ -6,8 +6,10 @@ Keiner dieser Punkte ist kritisch oder als wichtig eingestuft. Behobenes und Ent
 - WLED am echten ESP: Meldet er nach dem Einrichten stabil ein eingefrorenes Segment? Sonst richtet der Server alle 10 s neu ein und das Licht wird kurz dunkel. Außerdem Helligkeit und Gamma bei einzelnen LEDs, Verhalten nach Stromausfall; eigener Test für `frz:false`.
 - Lampen an echter Z21 mit echtem Decoder. Meldet die Zentrale Nothalt und „Spannung aus“ gleichzeitig? Dann gälten Lampen fälschlich als sicher an.
 - 3D-Plan auf echtem Tablet: Bildrate, Safari/iPad, Rückkehr aus dem Hintergrund.
+- Antwortet jede WLED-Version auf Farbbefehle mit `{"success":true}`? Alles andere gilt als abgelehnt.
 
 ## Licht und Lampen
+- Direkt gegebene Zubehörbefehle und Signale im Gleisbild dürfen weiterhin Adresse 2044 benutzen; mit dem Wert 0 ist das der Nothalt aller erweiterten Zubehördecoder.
 - Wechsel von „Spannung aus“ direkt zu Nothalt sendet Lampen nicht neu; beim nächsten Einschalten stimmt es wieder.
 - Eine noch wartende Z21-Lampe gilt schon als an (bei sehr vielen Lampen spürbar).
 - „Alles aus“ und der Hausschalter können in langsamem Netz von einem wartenden Raumbefehl überholt werden.
@@ -28,8 +30,8 @@ Keiner dieser Punkte ist kritisch oder als wichtig eingestuft. Behobenes und Ent
 - Bahnsteiglampen verlieren beim Verschieben ihre Höhe.
 - Nach „Weiter bearbeiten“ und Rückgängig wird der neue Stand nicht geladen; veraltet und ungültig zugleich meldet zuerst den Fehler.
 - Unlesbare LED-Eingabe allein zählt nicht als ungespeichert.
-- Entwurf eines anderen Kontos bleibt unsichtbar bis zum Schließen des Tabs im Browser; nach bestätigtem Verlassen kommt der eigene Entwurf beim Neuladen wieder.
-- Ids mit Leerzeichen am Rand (nur von Hand bearbeitete Dateien) werden abgelehnt.
+- Nach bestätigtem Verlassen kommt der eigene Entwurf beim Neuladen wieder.
+- Ids dürfen nur Buchstaben, Ziffern, `_` und `-` enthalten; Pläne mit anderen (nur von Hand bearbeitete Dateien) werden abgelehnt.
 
 ## Tests
 - Keine automatischen Tests für 3D-Steuerung, Geräteseite, Standardseite und Wiederverbinden; Lücken bei `board.d`, `scenery.rev` in der Sicherung; schwaches try/catch in `scenery.test.ts`; 50-ms-Messung in `wled.test.ts`.

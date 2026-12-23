@@ -18,6 +18,9 @@ function setLight(id: string, patch: Partial<LightState>, run: Run) {
   sender.push(patch, (p) => run(post(`/api/lights/${encodeURIComponent(id)}`, p)));
 }
 
+/** Das ganze Haus an, oder aus, sobald dort irgendetwas an ist. */
+export const switchPlace = ({ object, on }: Place) => post(`/api/scenery/objects/${encodeURIComponent(object.id)}/lights`, { on: !on });
+
 /** Raumtafel: am Rechner rechts neben dem Plan, auf dem Handy von unten. */
 export function LightPanel({ place, run, close }: { place: Place; run: Run; close: () => void }) {
   const { object, lights, on } = place;
@@ -34,7 +37,7 @@ export function LightPanel({ place, run, close }: { place: Place; run: Run; clos
         <button type="button" className="icon-button" aria-label="Schließen" title="Schließen" onClick={close}><UiIcon name="close" /></button>
       </div>
       <button type="button" className={`light-all${on ? " active" : ""}`}
-        onClick={() => void run(post(`/api/scenery/objects/${encodeURIComponent(object.id)}/lights`, { on: !on }))}>{on ? "Alles ausschalten" : "Alles einschalten"}</button>
+        onClick={() => void run(switchPlace(place))}>{on ? "Alles ausschalten" : "Alles einschalten"}</button>
       <ul className="light-rooms">
         {lights.map(({ light, view }) => <Room key={light.id} light={light} view={view} run={run} />)}
       </ul>
@@ -52,12 +55,12 @@ function Room({ light, view, run }: { light: Light; view: LightView; run: Run })
         <span>{light.name}{problem && <small className={view.status === "none" ? "" : "warn"}>{problem}</small>}</span>
         <em>{lightLabel(view)}</em>
       </button>
-      {dimmable && <Brightness name={light.name} bri={view.bri} send={(bri) => setLight(light.id, { bri }, run)} />}
+      {dimmable && <Brightness name={light.name} bri={view.bri} send={(bri) => setLight(light.id, { bri, on: true }, run)} />}
     </li>
   );
 }
 
-/** Zeigt beim Ziehen sofort den Wert unter dem Finger; ändert nur die Helligkeit, ein dunkler Raum bleibt aus. */
+/** Zeigt beim Ziehen sofort den Wert unter dem Finger; wer im dunklen Raum die Helligkeit stellt, will Licht sehen: Er geht dabei an. */
 function Brightness({ name, bri, send }: { name: string; bri: number; send: (bri: number) => void }) {
   const [own, setOwn] = useState<number>();
   useEffect(() => {
@@ -67,14 +70,17 @@ function Brightness({ name, bri, send }: { name: string; bri: number; send: (bri
   }, [own]);
   const value = own ?? bri;
   return (
-    <input className="slider" type="range" min={1} max={100} value={value} aria-label={`Helligkeit ${name}`} aria-valuetext={`${value} %`}
+    <div className="light-dim">
+      <input className="slider" type="range" min={1} max={100} value={value} aria-label={`Helligkeit ${name}`} aria-valuetext={`${value} %`}
       style={{ "--lo": (value - 1) / 99 } as CSSProperties}
       onChange={(e) => { const v = Number(e.target.value); setOwn(v); send(v); }} />
+      <span aria-hidden="true">{value} %</span>
+    </div>
   );
 }
 
 /** Alle Häuser und Laternen mit Licht; auch ohne 3D-Ansicht vollständig bedienbar. */
-export function LightList({ places, select, selected }: { places: Place[]; select: (objectId: string) => void; selected?: string }) {
+export function LightList({ places, select, toggle, selected }: { places: Place[]; select: (objectId: string) => void; toggle: (objectId: string) => void; selected?: string }) {
   return (
     <ul className="light-list">
       {places.map((p) => (
@@ -84,6 +90,7 @@ export function LightList({ places, select, selected }: { places: Place[]; selec
             <span>{placeName(p.object)}{p.problem && <small className="warn">{p.problem}</small>}</span>
             <em>{countText(p)}</em>
           </button>
+          <button type="button" className={`light-switch${p.on ? " active" : ""}`} role="switch" aria-checked={p.on > 0} aria-label={`${placeName(p.object)}: alles Licht`} title={p.on ? "Alles ausschalten" : "Alles einschalten"} onClick={() => toggle(p.object.id)}><UiIcon name="light" /></button>
         </li>
       ))}
     </ul>

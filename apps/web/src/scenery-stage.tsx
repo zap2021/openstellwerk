@@ -6,12 +6,14 @@ import { landing, moveObject, type GroundAt } from "./scenery-edit";
 export const groundUnder = (scene: PlanScene, e: { clientX: number; clientY: number }, levelId: string): GroundAt => (h) => scene.groundAt(e.clientX, e.clientY, levelId, h);
 
 /** Der Plan zum Anfassen. Beim Ziehen rückt nur das Objekt im Bild; in den Entwurf kommt es, wenn der Finger loslässt. */
-export function Stage({ draft, levelId, mode, object, sketch, glow, aim, tap, moved, dragging, children }: {
+export function Stage({ draft, levelId, mode, object, sketch, glow, aim, ghost, tap, moved, dragging, children }: {
   draft: Scenery; levelId: string; mode: "3d" | "top"; object?: SceneryObject; sketch?: Parameters<PlanScene["setSketch"]>[0];
   /** Raum, dessen Fenster leuchten. */
   glow?: string;
   /** Ein Werkzeug ist gewählt: Antippen setzt, Ziehen verschiebt kein Objekt. */
   aim: boolean;
+  /** Umriss dessen, was ein Klick hier setzen würde; nur mit der Maus, ein Finger schwebt nicht. */
+  ghost?: (groundAt: GroundAt) => Parameters<PlanScene["setSketch"]>[0];
   tap: (scene: PlanScene, hit: string | undefined, e: { clientX: number; clientY: number }) => void;
   moved: (id: string, to: Point) => void;
   dragging: { current: boolean }; children?: ReactNode;
@@ -21,8 +23,8 @@ export function Stage({ draft, levelId, mode, object, sketch, glow, aim, tap, mo
   const [gone, setGone] = useState<"none" | "lost">();
   const [attempt, setAttempt] = useState(0);
   const onLevel = (id: string) => draft.objects.some((o) => o.id === id && o.levelId === levelId);
-  const now = useRef({ draft, levelId, object, aim, tap, moved, onLevel });
-  now.current = { draft, levelId, object, aim, tap, moved, onLevel };
+  const now = useRef({ draft, levelId, object, aim, ghost, sketch, tap, moved, onLevel });
+  now.current = { draft, levelId, object, aim, ghost, sketch, tap, moved, onLevel };
 
   useEffect(() => {
     let made: PlanScene;
@@ -41,7 +43,9 @@ export function Stage({ draft, levelId, mode, object, sketch, glow, aim, tap, mo
     for (const l of draft.levels) scene?.setLevelVisible(l.id, l.id === levelId || l.z < top);
   }, [scene, draft.levels, levelId]);
   useEffect(() => { scene?.select(object?.id); }, [scene, draft, object?.id]);
-  useEffect(() => { scene?.setSketch(sketch); });
+  /** Wo die Maus zuletzt über dem Plan stand: Neu gezeichnet wird auch, wenn sie stillsteht. */
+  const hovered = useRef<{ clientX: number; clientY: number }>();
+  useEffect(() => { scene?.setSketch(ghost && hovered.current ? ghost(groundUnder(scene, hovered.current, levelId)) : sketch); });
   useEffect(() => { scene?.setLights({ rev: 0, devices: [], lights: glow ? { [glow]: { on: true, bri: 100, status: "none" } } : {} }); }, [scene, glow]);
 
   useEffect(() => {
@@ -81,10 +85,14 @@ export function Stage({ draft, levelId, mode, object, sketch, glow, aim, tap, mo
       if (o) scene.shiftObject(o.id, o.x, o.y, o.z);
     };
     const up = (e: PointerEvent) => { if (e.pointerId === drag?.pointer) end(true); };
+    const hover = (e: PointerEvent) => { if (e.pointerType !== "mouse") return; const { ghost: f } = now.current; hovered.current = e; if (f && !e.buttons) scene.setSketch(f(under(e))); };
+    const leave = () => { hovered.current = undefined; if (now.current.ghost) scene.setSketch(now.current.sketch); };
     const cancel = (e: PointerEvent) => { if (e.pointerId === drag?.pointer) end(false); };
     const key = (e: KeyboardEvent) => { if (e.key === "Escape" && drag) { end(false); e.stopImmediatePropagation(); } }; // sonst hebt es auch die Auswahl auf
     el.addEventListener("pointerdown", down, true);
     el.addEventListener("pointermove", move);
+    el.addEventListener("pointermove", hover);
+    el.addEventListener("pointerleave", leave);
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", key);
@@ -92,6 +100,8 @@ export function Stage({ draft, levelId, mode, object, sketch, glow, aim, tap, mo
       end(false);
       el.removeEventListener("pointerdown", down, true);
       el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointermove", hover);
+      el.removeEventListener("pointerleave", leave);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", key);

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { EMPTY_SCENERY, LIMITS, roomSlots, validateScenery, type Light, type Point, type Scenery, type SceneryObject, type Terrain } from "@openstellwerk/scenery";
 import {
   addLevel, addObject, addPost, addressClash, addressProblem, addTerrain, addTrack, boardProblem, copyObject, dropPost, firstProblem, formatLeds, History, landing, ledClash, moveObject, needsConfirm, nextLed, parseLeds, patchLevel,
-  patchObject, patchTerrain, pushOver, removeLevel, removeObject, removePath, rotateObject, setBoard, setRooms, surfaceAt, terrainAt, trackAt,
+  patchObject, patchTerrain, preview, pushOver, removeLevel, removeObject, removePath, rotateObject, setBoard, setRooms, surfaceAt, terrainAt, trackAt,
 } from "./scenery-edit";
 
 const square = (x: number, y: number, size: number): Point[] => [[x, y], [x + size, y], [x + size, y + size], [x, y + size]];
@@ -369,6 +369,21 @@ describe("docs/beispiel-licht.json", () => {
       const moved = get(moveObject(s, o.id, [o.x, o.y]), o.id);
       expect([o.id, Math.abs(moved.x - o.x) < 1, Math.abs(moved.y - o.y) < 1]).toEqual([o.id, true, true]);
       if (o.name !== "Bahnsteiglicht") expect([o.id, o.z]).toEqual([o.id, surfaceAt(s, o.levelId, [o.x, o.y])]);
+    }
+  });
+});
+
+describe("Größe vor dem Setzen", () => {
+  const s = structuredClone(EMPTY_SCENERY), level = s.levels[0]!.id;
+  it("setzt in der gewählten Größe, sonst in der üblichen", () => {
+    expect(addObject(s, "house", [100, 50], level, { w: 20, floors: 3, rot: 30 }).scenery.objects[0]).toMatchObject({ w: 20, d: 10, floors: 3, rot: 30 });
+    expect(addObject(s, "house", [100, 50], level).scenery.objects[0]).toMatchObject({ w: 12, d: 10, floors: 2, rot: 0 });
+  });
+  it("zeigt den Umriss dort, wo das Haus dann steht, auch am Rand", () => {
+    for (const at of [[100, 50], [1, 1]] as [number, number][]) {
+      const o = addObject(s, "house", at, level, { w: 20 }).scenery.objects[0]!, { points, height } = preview(s, "house", at, level, { w: 20 });
+      expect(points).toEqual([[o.x - 10, o.y - 5], [o.x + 10, o.y - 5], [o.x + 10, o.y + 5], [o.x - 10, o.y + 5]]);
+      expect(height).toBe(o.z);
     }
   });
 });

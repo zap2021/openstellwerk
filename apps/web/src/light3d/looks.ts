@@ -56,15 +56,16 @@ const lamp = new Color();
 export function paneColor(target: Color, look: Look, dark: number, light: PaneLight): Color {
   if (light === "lost") return target.set(COLORS[look].lost).multiplyScalar(1 - dark * 0.6);
   target.set(COLORS[look].glass).multiplyScalar(1 - dark * 0.75);
-  return light === "off" ? target : target.lerp(lamp.set(light.color), 0.35 + (0.65 * light.bri) / 100);
+  // Am Tag satter und dunkler als die Lampe: Helles Gelb ginge auf heller Wand unter
+  return light === "off" ? target : target.lerp(lamp.set(light.color).offsetHSL(0, 0, look === "pult" ? 0 : -0.16 * (1 - dark)), 0.35 + (0.65 * light.bri) / 100);
 }
 
-/** Lichtschein um Fenster und Laternen: am Tag schwach, damit er die Farben nicht überstrahlt. */
-export const glowOpacity = (look: Look, dark: number, bri: number) => (bri / 100) * (look === "pult" ? 0.9 : 0.12 + 0.88 * dark);
+/** Lichtschein um Fenster und Laternen: am Tag schwächer, damit er die Farben nicht überstrahlt. */
+export const glowOpacity = (look: Look, dark: number, bri: number) => (bri / 100) * (look === "pult" ? 0.9 : 0.3 + 0.7 * dark);
 
 /** Himmel und Sonne. `flat`: von oben oder mit ausgeblendeter Ebene bleibt es heller, sonst ist nichts zu erkennen. */
 export function atmosphere(look: Look, dark: number, flat: boolean) {
-  const d = look === "pult" ? 0.35 : Math.min(dark, flat ? 0.6 : 0.9);
+  const d = look === "pult" ? 0.35 : Math.min(dark, flat ? 0.6 : 0.72); // auch nachts muss man das dunkle Haus finden, das man einschalten will
   const mix = (a: string, b: string, t: number) => new Color(a).lerp(new Color(b), t);
   return {
     background: look === "pult" ? new Color("#0d151c") : mix("#c9d9e4", "#101c2e", Math.min(1, d * 1.35)),

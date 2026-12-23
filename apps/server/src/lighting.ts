@@ -237,6 +237,12 @@ export class LightEngine {
 export function registerLightingRoutes(app: FastifyInstance, engine: LightEngine, devices: DeviceStore, wled: Pick<WledDriver, "probe" | "identify">): void {
   app.get("/api/lighting", async () => engine.view());
   app.post<{ Params: { id: string }; Body: Partial<LightState> }>("/api/lights/:id", async (req) => { engine.set([req.params.id], req.body); return { ok: true }; });
+  app.post<{ Body?: Partial<LightState> & { ids?: unknown } }>("/api/lights", async (req) => {
+    const { ids, ...patch } = req.body ?? {};
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) throw httpError(400, "Lichter: Liste von Ids erwartet");
+    engine.set(ids, patch);
+    return { ok: true };
+  });
   app.post<{ Params: { id: string }; Body?: { on: boolean } }>("/api/scenery/objects/:id/lights", async (req) => { engine.setObject(req.params.id, req.body?.on as boolean); return { ok: true }; });
   app.post("/api/lighting/off", async () => { engine.allOff(); return { ok: true }; });
 

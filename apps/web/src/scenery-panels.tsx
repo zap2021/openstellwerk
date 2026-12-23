@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { LIGHT_KINDS, LIMITS, roomSlots, type Light, type Output, type Scenery, type SceneryObject, type Terrain, type Track } from "@openstellwerk/scenery";
+import { LIGHT_KINDS, LIMITS, roomSlots, type Light, type ObjectKind, type Output, type Scenery, type SceneryObject, type Terrain, type Track } from "@openstellwerk/scenery";
 import { api, type LightingView } from "./api";
 import { kindName, LatestPatch } from "./light-data";
 import { ROOFS } from "./light3d/build";
 import { COLORS, WARM } from "./light3d/looks";
 import {
-  addLevel, addressClash, addressProblem, confirmKey, dropPost, formatLeds, ledClash, ledProblem, levelEmpty, lightPlace, maxAddress, needsConfirm, newId, nextLed, parseLeds, patchLevel, patchObject, patchTerrain, patchTrack, removeLevel, rotateObject, setBoard, setRooms, type Confirmed,
+  addLevel, addressClash, addressProblem, confirmKey, dropPost, formatLeds, ledClash, ledProblem, levelEmpty, lightPlace, maxAddress, needsConfirm, newId, nextLed, parseLeds, patchLevel, patchObject, patchTerrain, patchTrack, removeLevel, rotateObject, setBoard, setRooms, usualSize, type Confirmed, type Size,
 } from "./scenery-edit";
 import { UiIcon } from "./ui-icon";
 
@@ -45,19 +45,61 @@ function ColorField({ label, value, standard, set }: { label: string; value?: st
   );
 }
 
-export function ObjectPanel({ s, o, change, devices, leds, z21, duplicate, remove, posting, post, openRoom, setOpenRoom, toLevel }: {
+/** Vor dem Setzen: Was als Nächstes hingestellt wird und wie groß. Die Maße gelten, bis man sie ändert. */
+export function NewPanel({ kind, size, set }: { kind: ObjectKind; size: Size; set: (s: Size) => void }) {
+  const now = { ...usualSize(kind), rot: 0, ...size }, walls = kind === "house" || kind === "hall" || kind === "church", tree = kind === "tree";
+  const turn = (by: number) => set({ ...size, rot: (now.rot + by + 360) % 360 });
+  return (
+    <div className="panel">
+      <h2>{kindName({ kind } as SceneryObject)} setzen</h2>
+      {kind === "lampGroup" ? <p className="hint">Die erste Leuchte steht, wo du tippst. Weitere kommen danach mit „Leuchte hinzufügen“ dazu.</p> : (
+        <div className="form pair">
+          <Num label={tree ? "Breite (cm)" : "Länge (cm)"} value={now.w} min={0.5} max={500} step={0.5} set={(w) => set({ ...size, w, ...(tree ? { d: w } : {}) })} />
+          {!tree && <Num label={walls ? "Tiefe (cm)" : "Breite (cm)"} value={now.d} min={0.5} max={500} step={0.5} set={(d) => set({ ...size, d })} />}
+          {now.floors !== undefined && <Num label="Etagen" value={now.floors} min={1} max={8} set={(floors) => set({ ...size, floors })} />}
+          {!tree && (
+            <label>Drehung {now.rot}°
+              <span className="turn-keys">
+                <button type="button" aria-label="15° nach links drehen" onClick={() => turn(-15)}>↺</button>
+                <button type="button" aria-label="15° nach rechts drehen" onClick={() => turn(15)}>↻</button>
+              </span>
+            </label>
+          )}
+        </div>
+      )}
+      {Object.keys(size).length > 0 && <button type="button" className="wide-key" onClick={() => set({})}>Übliche Größe</button>}
+    </div>
+  );
+}
+
+export type SideTab = "rooms" | "looks";
+
+export function ObjectPanel({ s, o, change, devices, leds, z21, duplicate, remove, posting, post, openRoom, setOpenRoom, toLevel, tab, setTab }: {
   s: Scenery; o: SceneryObject; change: Change; devices: Devices; leds: LedTexts; z21: Z21Checks; duplicate: () => void; remove: () => void; posting: boolean; post: (on: boolean) => void;
-  openRoom?: string; setOpenRoom: (id?: string) => void; toLevel: (id: string) => void;
+  openRoom?: string; setOpenRoom: (id?: string) => void; toLevel: (id: string) => void; tab: SideTab; setTab: (t: SideTab) => void;
 }) {
   const patch = (p: Partial<SceneryObject>, key?: string) => change((d) => patchObject(d, o.id, p), key);
   const building = o.kind === "house" || o.kind === "hall", walls = building || o.kind === "church", lamps = o.kind === "lampGroup", posts = o.points?.length || 1;
   const wall = COLORS.mini[o.kind === "hall" ? "wall3" : walls ? "wall" : "street"];
+  const lit = LIGHT_KINDS.includes(o.kind), looks = !lit || tab === "looks";
   return (
     <>
       <div className="panel">
         <h2>{kindName(o)}</h2>
+        {lit && <div className="form"><label>Name <input value={o.name ?? ""} maxLength={60} placeholder={kindName(o)} onChange={(e) => patch({ name: e.target.value || undefined }, "name")} /></label></div>}
+        <div className="row tight">
+          <button type="button" onClick={duplicate}>Kopieren</button>
+          <button type="button" className="danger" onClick={remove}>Löschen</button>
+        </div>
+      </div>
+      {lit && (
+        <div className="side-tabs" role="group" aria-label="Eigenschaften">
+          {([["rooms", lamps ? "Licht" : "Räume"], ["looks", lamps ? "Leuchten" : "Aussehen"]] as const).map(([id, text]) => <button key={id} type="button" className={tab === id ? "active" : ""} aria-pressed={tab === id} onClick={() => setTab(id)}>{text}</button>)}
+        </div>
+      )}
+      {looks ? <div className="panel">
+        <h2>{lamps ? "Leuchten" : lit ? "Aussehen" : "Maße"}</h2>
         <div className="form pair">
-          {LIGHT_KINDS.includes(o.kind) && <label className="wide">Name <input value={o.name ?? ""} maxLength={60} placeholder={kindName(o)} onChange={(e) => patch({ name: e.target.value || undefined }, "name")} /></label>}
           {!lamps && <Num label={o.kind === "tree" ? "Breite (cm)" : "Länge (cm)"} value={o.w} min={0.5} max={500} step={0.5} set={(w) => patch(o.kind === "tree" ? { w, d: w } : { w }, "w")} />}
           {!lamps && o.kind !== "tree" && <Num label={walls ? "Tiefe (cm)" : "Breite (cm)"} value={o.d} min={0.5} max={500} step={0.5} set={(d) => patch({ d }, "d")} />}
           {building && <Num label="Etagen" value={o.floors ?? (o.kind === "hall" ? 1 : 2)} min={1} max={8} set={(floors) => patch({ floors }, "floors")} />}
@@ -89,12 +131,7 @@ export function ObjectPanel({ s, o, change, devices, leds, z21, duplicate, remov
             <p className="hint">{posts === 1 ? "1 Leuchte" : `${posts} Leuchten, sie schalten gemeinsam.`}{posts > 1 && <> <button type="button" className="linkish" onClick={() => change((d) => dropPost(d, o.id))}>Letzte wegnehmen</button></>}</p>
           </>
         )}
-        <div className="row tight">
-          <button type="button" onClick={duplicate}>Kopieren</button>
-          <button type="button" className="danger" onClick={remove}>Löschen</button>
-        </div>
-      </div>
-      {LIGHT_KINDS.includes(o.kind) && <RoomsPanel s={s} o={o} change={change} devices={devices} leds={leds} z21={z21} open={openRoom} setOpen={setOpenRoom} />}
+      </div> : <RoomsPanel s={s} o={o} change={change} devices={devices} leds={leds} z21={z21} open={openRoom} setOpen={setOpenRoom} />}
     </>
   );
 }

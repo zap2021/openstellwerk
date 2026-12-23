@@ -15,7 +15,7 @@ const USER_ROUTES: [method: string, pattern: RegExp][] = [
   ["POST", /^\/api\/timetable\/instances\/[^/]+\/cancel$/],
   ["POST", /^\/api\/journeys(\/[^/]+\/cancel)?$/],
   ["POST", /^\/api\/layout-rules\/[^/]+\/run$/],
-  ["POST", /^\/api\/(lights\/[^/]+|scenery\/objects\/[^/]+\/lights|lighting\/off)$/],
+  ["POST", /^\/api\/(lights(\/[^/]+)?|scenery\/objects\/[^/]+\/lights|lighting\/off)$/],
   ["PUT", /^\/api\/garage\/\d+\/image$/],
   ["DELETE", /^\/api\/garage\/\d+\/image$/],
   ["PUT", /^\/api\/me$/],

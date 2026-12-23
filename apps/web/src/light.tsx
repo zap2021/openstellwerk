@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { api, type StationState } from "./api";
 import { places, useLighting } from "./light-data";
-import { LightList, LightPanel } from "./light-panel";
+import { LightList, LightPanel, switchPlace } from "./light-panel";
 import type { PlanViewProps } from "./light3d/plan-view";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
@@ -24,6 +24,10 @@ const PlanView = lazy(() => import("./light3d/plan-view").catch(() => ({
 const VIEW = "openstellwerk.lightView";
 const storedList = () => { try { return localStorage.getItem(VIEW) === "list"; } catch { return false; } };
 
+/** Hier kommt die Raumtafel von unten; dieselbe Bedingung steht in styles.css. */
+const SHEET = "(max-width: 600px), (max-width: 900px) and (orientation: portrait)";
+const UNDO_MS = 8000;
+
 /** Register „Licht“: Plan oder Liste der Häuser und Laternen, rechts (am Handy unten) die Räume des gewählten. */
 export function LightTab({ state, run, toAdmin }: { state?: StationState; run: Run; toAdmin?: (page: string) => void }) {
   const { scenery, lighting, error } = useLighting(state);
@@ -36,8 +40,15 @@ export function LightTab({ state, run, toAdmin }: { state?: StationState; run: R
   // Am Handy steht der Plan weit unten: beim Öffnen der Tafel nach oben holen, sonst liegt sie genau darüber
   const open = !!place;
   useEffect(() => {
-    if (open && planShown && window.matchMedia("(max-width: 600px)").matches) document.getElementById("light-plan")?.parentElement?.scrollIntoView({ block: "start" });
+    if (open && planShown && window.matchMedia(SHEET).matches) document.getElementById("light-plan")?.parentElement?.scrollIntoView({ block: "start" });
   }, [open, planShown]);
+  /** Was „Alles aus“ ausgeschaltet hat, solange es sich zurücknehmen lässt. */
+  const [undo, setUndo] = useState<string[]>();
+  useEffect(() => {
+    if (!undo) return;
+    const h = setTimeout(() => setUndo(undefined), UNDO_MS);
+    return () => clearTimeout(h);
+  }, [undo]);
   const show = (what: "plan" | "list") => {
     setNoPlan(undefined);
     setList(what === "list");
@@ -56,6 +67,16 @@ export function LightTab({ state, run, toAdmin }: { state?: StationState; run: R
       </div>
     );
   }
+  const allOff = () => {
+    const lit = all.flatMap((p) => p.lights.filter(({ view }) => view.on).map(({ light }) => light.id));
+    void run(api("POST", "/api/lighting/off").then(() => { if (lit.length) setUndo(lit); }));
+  };
+  const allBack = () => {
+    const ids = undo!.filter((id) => lighting.lights[id]); // inzwischen kann ein Raum aus dem Plan sein
+    setUndo(undefined);
+    if (ids.length) void run(api("POST", "/api/lights", { ids, on: true }));
+  };
+  const toggle = (id: string) => { const p = all.find((x) => x.object.id === id); if (p) void run(switchPlace(p)); };
   const close = () => {
     setSelected(undefined);
     if (place) (document.getElementById(`light-${place.object.id}`) ?? document.getElementById("light-plan"))?.focus({ preventScroll: true });
@@ -70,20 +91,21 @@ export function LightTab({ state, run, toAdmin }: { state?: StationState; run: R
             <button type="button" className={planShown ? "active" : ""} aria-pressed={planShown} onClick={() => show("plan")}>Plan</button>
             <button type="button" className={planShown ? "" : "active"} aria-pressed={!planShown} onClick={() => show("list")}>Liste</button>
           </div>
-          <button type="button" onClick={() => void run(api("POST", "/api/lighting/off"))}>Alles aus</button>
+          <button type="button" onClick={allOff}>Alles aus</button>
         </div>
         {failed}
         {planShown ? (
           <Suspense fallback={<p className="hint plan-stage" role="status">Plan wird geladen …</p>}>
             <PlanView scenery={scenery} lighting={lighting} timetable={state?.timetable} selected={place?.object.id} pickable={(id) => all.some((p) => p.object.id === id)}
-              select={setSelected} failed={setNoPlan}>{panel}</PlanView>
+              select={setSelected} places={all} toggle={toggle} failed={setNoPlan}>{panel}</PlanView>
           </Suspense>
         ) : <>
           {noPlan && <p className="hint warn" role="status">{NO_PLAN[noPlan]}</p>}
-          <LightList places={all} select={setSelected} selected={place?.object.id} />
+          <LightList places={all} select={setSelected} toggle={toggle} selected={place?.object.id} />
         </>}
       </div>
       {!planShown && panel}
+      {undo && <div className="light-undo" role="status"><span>Alles ausgeschaltet.</span><button type="button" onClick={allBack}>Rückgängig</button></div>}
     </section>
   );
 }

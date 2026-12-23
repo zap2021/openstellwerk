@@ -304,6 +304,11 @@ describe("Routen", () => {
     expect(engine.view().lights.halle!.on).toBe(true);
     expect(await call("POST", "/api/lighting/off")).toMatchObject({ status: 200, json: { ok: true } });
     expect(Object.values(engine.view().lights).some((l) => l.on)).toBe(false);
+    expect(await call("POST", "/api/lights", { ids: ["saal", "halle"], on: true })).toMatchObject({ status: 200, json: { ok: true } }); // „Rückgängig“
+    expect(Object.entries(engine.view().lights).filter(([, l]) => l.on).map(([id]) => id)).toEqual(["saal", "halle"]);
+    expect((await call("POST", "/api/lights", { ids: ["saal", "nix"], on: false })).status).toBe(404);
+    expect(engine.view().lights.saal!.on).toBe(true);
+    expect((await call("POST", "/api/lights", { on: true })).status).toBe(400);
     expect((await call("POST", "/api/lights/nix", { on: true })).status).toBe(404);
     expect((await call("POST", "/api/lights/saal")).status).toBe(400);
     expect((await call("POST", "/api/scenery/objects/h1/lights")).status).toBe(400);
@@ -366,7 +371,7 @@ describe("Routen", () => {
     const view = await call("GET", "/api/lighting");
     expect(view.json.devices).toEqual([{ id: expect.any(String), name: "Stadt", online: true, ledCount: 5, version: "0.15.0" }]);
     expect(view.text).not.toContain("127.0.0.1");
-    for (const [m, u] of [["GET", "/api/lighting"], ["POST", "/api/lights/saal"], ["POST", "/api/scenery/objects/h1/lights"], ["POST", "/api/lighting/off"]] as const) expect(requiredRole(m, u), u).toBe("user");
+    for (const [m, u] of [["GET", "/api/lighting"], ["POST", "/api/lights/saal"], ["POST", "/api/lights"], ["POST", "/api/scenery/objects/h1/lights"], ["POST", "/api/lighting/off"]] as const) expect(requiredRole(m, u), u).toBe("user");
     for (const [m, u] of [["GET", "/api/light-devices"], ["POST", "/api/light-devices"], ["PUT", "/api/light-devices/d1"], ["DELETE", "/api/light-devices/d1"], ["POST", "/api/light-devices/test"], ["POST", "/api/light-devices/d1/identify"]] as const) expect(requiredRole(m, u), u).toBe("admin");
   });
 

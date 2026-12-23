@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shiftInto, topTurn } from "./view";
+import { fitLabels, shiftInto, topTurn } from "./view";
 
 describe("topTurn", () => {
   const phones = [[375, 667, 311, 377, 276], [360, 640, 296, 350, 262], [390, 745, 326, 455, 318]] as const;
@@ -32,4 +32,14 @@ it("shiftInto schiebt nur so weit wie nötig, zu Großes nur, bis es das Bild f�
   expect(shiftInto(100, 500, 300)).toBe(-92);
   expect(shiftInto(-300, 100, 300)).toBe(192);
   expect(shiftInto(-100, 400, 300)).toBe(0);
+});
+
+describe("Schilder", () => {
+  const at = (x0: number, y0: number, w = 60) => ({ x0, y0, x1: x0 + w, y1: y0 + 20 });
+  it("lässt weg, was ein früheres Schild verdeckt oder aus dem Bild ragt", () => {
+    expect(fitLabels([at(10, 10), at(40, 15), at(100, 10), at(370, 10), undefined, at(10, -2)], { w: 400, h: 300 })).toEqual([true, false, true, false, false, false]);
+  });
+  it("ein weggelassenes Schild hält keinen Platz frei", () => {
+    expect(fitLabels([at(0, 0), at(50, 0), at(90, 0)], { w: 400, h: 300 })).toEqual([true, false, true]);
+  });
 });

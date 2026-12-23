@@ -6,9 +6,9 @@ import { placeName, useNewest } from "./light-data";
 import type { PlanScene } from "./light3d/view";
 import { keptDraft, onNewer, packDraft, refusal, restoreDraft, type Drawing as Sketched } from "./scenery-draft";
 import {
-  addObject, addPost, addTerrain, addTrack, copyObject, firstProblem, History, landing, moveObject, patchObject, pushOver, removeObject, removePath, rotateObject, terrainAt, trackAt, type Confirmed, type GroundAt,
+  addObject, addPost, addTerrain, addTrack, copyObject, firstProblem, History, landing, moveObject, patchObject, preview, pushOver, removeObject, removePath, rotateObject, terrainAt, trackAt, type Confirmed, type GroundAt, type Size,
 } from "./scenery-edit";
-import { BoardPanel, ObjectPanel, TerrainPanel, TrackPanel, useDevices, type Change } from "./scenery-panels";
+import { BoardPanel, NewPanel, ObjectPanel, TerrainPanel, TrackPanel, useDevices, type Change, type SideTab } from "./scenery-panels";
 import { groundUnder, Stage } from "./scenery-stage";
 import { useUnsaved } from "./unsaved";
 
@@ -32,7 +32,10 @@ export default function SceneryEditorPage({ state, user, run, fresh, toLight }: 
   const { value: latest, error } = useNewest<Scenery>("/api/scenery", state.sceneryRev);
   return (
     <section className="scenery-page">
-      <p className="hint scenery-narrow">Zum Bearbeiten bitte Tablet quer oder Rechner benutzen.</p>
+      <div className="scenery-narrow">
+        <p className="hint">Zum Bearbeiten braucht der Plan mehr Platz: Drehe das Tablet quer oder nimm einen Rechner. Schalten kannst du das Licht auch hier.</p>
+        <button type="button" className="active" onClick={toLight}>Zum Licht</button>
+      </div>
       {latest ? <Editor latest={latest} user={user} run={run} fresh={fresh} toLight={toLight} />
         : <p className={`hint${error ? " warn" : ""}`} role="status">{error ? `Der Plan konnte nicht geladen werden: ${error} Es wird weiter versucht.` : "Plan wird geladen …"}</p>}
     </section>
@@ -63,6 +66,9 @@ function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: 
   const [level, setLevel] = useState(() => restored?.drawing?.levelId ?? mainLevel(latest));
   const [mode, setMode] = useState<"3d" | "top">(restored?.drawing ? "top" : "3d");
   const [openRoom, setOpenRoom] = useState<string>();
+  const [tab, setTab] = useState<SideTab>("rooms");
+  /** Gewählte Maße je Art für das nächste neue Objekt. */
+  const [sizes, setSizes] = useState<Partial<Record<ObjectKind, Size>>>({});
   const [badLeds, setBadLeds] = useState<Record<string, string>>({});
   /** Nicht im Plan und nicht im aufgehobenen Entwurf: Nach einer neuen Anmeldung wird noch einmal gefragt. */
   const [confirmed, setConfirmed] = useState<Confirmed>(new Set());
@@ -124,6 +130,7 @@ function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: 
       const at = sent.objects.find((o) => o.id === problem.objectId);
       pick(problem.objectId);
       setOpenRoom(problem.lightId);
+      if (problem.lightId) setTab("rooms");
       if (!isDrawing(tool)) { setTool("select"); if (at) setLevel(at.levelId); } // die Zeichnung gehört zu ihrer Ebene
       setNotice(`Nicht gespeichert: ${problem.message}`);
       return;
@@ -191,7 +198,7 @@ function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: 
     const at = landing(draft, levelId, groundAt);
     if (!at || at[0] < 0 || at[1] < 0 || at[0] > draft.board.w || at[1] > draft.board.d) { setNotice("Das liegt neben der Grundfläche."); return; }
     if (tool === "post") { if (object) change((s) => addPost(s, object.id, at)); return; }
-    if (create((s) => addObject(s, tool, at, levelId)) && tool !== "tree") setTool("select"); // Bäume setzt man in Reihe
+    if (create((s) => addObject(s, tool, at, levelId, sizes[tool])) && tool !== "tree") setTool("select"); // Bäume setzt man in Reihe
   };
 
   /* ---- Aktionen am Gewählten, auch per Taste ---- */
@@ -206,6 +213,12 @@ function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: 
     setTool("select");
   };
   const duplicate = () => object && create((s) => copyObject(s, object.id));
+  const placing = tool === "select" || tool === "post" || isDrawing(tool) ? undefined : tool;
+  const ghost = placing && ((groundAt: GroundAt) => {
+    const at = landing(draft, levelId, groundAt);
+    if (!at || at[0] < 0 || at[1] < 0 || at[0] > draft.board.w || at[1] > draft.board.d) return undefined;
+    return { levelId, closed: true, ...preview(draft, placing, at, levelId, sizes[placing]) };
+  });
   const cancel = () => { if (tool !== "select") start("select"); else pick(undefined); };
 
   const dragging = useRef(false);
@@ -285,7 +298,7 @@ function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: 
               </div>
             )}
           </div>
-          <Stage draft={draft} levelId={levelId} mode={mode} object={object} sketch={shown} glow={openRoom} aim={tool !== "select"} tap={tap} dragging={dragging}
+          <Stage draft={draft} levelId={levelId} mode={mode} object={object} sketch={shown} glow={openRoom} aim={tool !== "select"} ghost={ghost} tap={tap} dragging={dragging}
             moved={(id, to) => change((s) => moveObject(s, id, to))}>
             {empty && tool === "select" && (
               <div className="scenery-empty">
@@ -301,13 +314,15 @@ function Editor({ latest, user, run, fresh, toLight }: { latest: Scenery; user: 
             {tool !== "select" && !(isDrawing(tool) && enough) && <button type="button" onClick={() => start("select")}>{tool === "tree" || tool === "post" ? "Fertig" : "Abbrechen"}</button>}
           </div>
         </div>
-        <div key={selected ?? "board"} className="scenery-side" onBlur={() => { lastKey.current = undefined; }}>
-          {object ? (
+        <div key={placing ?? selected ?? "board"} className="scenery-side" onBlur={() => { lastKey.current = undefined; }}>
+          {placing ? (
+            <NewPanel key={placing} kind={placing} size={sizes[placing] ?? {}} set={(size) => setSizes({ ...sizes, [placing]: size })} />
+          ) : object ? (
             <ObjectPanel key={object.id} s={draft} o={object} change={change} devices={devices}
               leds={{ bad: badLeds, set: (id, text) => setBadLeds(({ [id]: _, ...rest }) => (text === undefined ? rest : { ...rest, [id]: text })) }}
               z21={{ saved: base.plan, confirmed, confirm: (key, on) => setConfirmed((all) => new Set(on ? [...all, key] : [...all].filter((k) => k !== key))) }}
               duplicate={duplicate} remove={remove} posting={tool === "post"} post={(on) => setTool(on ? "post" : "select")}
-              openRoom={openRoom} setOpenRoom={setOpenRoom} toLevel={(id) => { change((s) => patchObject(s, object.id, { levelId: id })); setLevel(id); }} />
+              openRoom={openRoom} setOpenRoom={setOpenRoom} toLevel={(id) => { change((s) => patchObject(s, object.id, { levelId: id })); setLevel(id); }} tab={tab} setTab={setTab} />
           ) : terrain ? (
             <TerrainPanel key={terrain.id} t={terrain} change={change} remove={remove} />
           ) : track ? (

@@ -85,10 +85,23 @@ function freeName(s: Scenery, name: string): string {
   }
 }
 
-export function addObject(s: Scenery, kind: ObjectKind, at: Point, levelId: string): { scenery: Scenery; id: string } {
-  const { size, rooms } = NEW[kind], id = newId();
+/** Maße, die sich schon vor dem Setzen wählen lassen. */
+export type Size = Partial<Pick<SceneryObject, "w" | "d" | "floors" | "rot">>;
+export const usualSize = (kind: ObjectKind) => NEW[kind].size;
+
+const fresh = (kind: ObjectKind, id: string, at: Point, levelId: string, size: Size): SceneryObject =>
+  ({ id, levelId, kind, x: Math.round(at[0]), y: Math.round(at[1]), z: 0, rot: 0, ...structuredClone(NEW[kind].size), ...size });
+
+/** Umriss dessen, was `addObject` hier hinstellen würde, und wie hoch über der Ebene es stünde. */
+export function preview(s: Scenery, kind: ObjectKind, at: Point, levelId: string, size: Size = {}): { points: Point[]; height: number } {
+  const o = placed(s, fresh(kind, "", at, levelId, size)), w = Math.max(o.w, 2) / 2, d = Math.max(o.d, 2) / 2; // eine Laterne wäre sonst nur ein Punkt
+  return { points: ([[-w, -d], [w, -d], [w, d], [-w, d]] as Point[]).map((p) => { const [x, y] = turned(p, o.rot); return [o.x + x, o.y + y]; }), height: o.z };
+}
+
+export function addObject(s: Scenery, kind: ObjectKind, at: Point, levelId: string, size: Size = {}): { scenery: Scenery; id: string } {
+  const { rooms } = NEW[kind], id = newId();
   room(s, rooms.length);
-  const o: SceneryObject = { id, levelId, kind, x: Math.round(at[0]), y: Math.round(at[1]), z: 0, rot: 0, ...structuredClone(size) };
+  const o = fresh(kind, id, at, levelId, size);
   if (LIGHT_KINDS.includes(kind)) o.name = freeName(s, kindName(o));
   const lights = rooms.map((r) => ({ id: newId(), objectId: id, name: "", ...r }));
   return { scenery: { ...s, objects: [...s.objects, placed(s, o)], lights: [...s.lights, ...lights] }, id };

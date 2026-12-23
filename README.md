@@ -341,8 +341,8 @@ Tauschst du einen ESP aus, ändere nur die Adresse. Die Räume bleiben verbunden
 
 **Verwaltung → Licht → Plan bearbeiten** (Admin, Fenster mindestens 900 Pixel breit, also Rechner oder Tablet quer). Ist der Plan leer, bietet er „Beispielplan laden“ an.
 
-- **Setzen:** Links Haus, Kirche, Halle, Laternen, Bäume, Bahnsteig oder Straße wählen und in den Plan tippen. Gelände und Gleise zeichnest du Punkt für Punkt. Gleise sind hier nur Bild, geschaltet wird im Stellwerk.
-- **Ändern:** Antippen wählt aus, danach lässt sich das Objekt ziehen. Rechts stehen Name, Maße, Etagen, Dach, Farbe und Drehung. Ohne Auswahl stehen dort Grundfläche (bis 2000 × 2000 cm) und Ebenen, etwa für einen Schattenbahnhof.
+- **Setzen:** Links Haus, Kirche, Halle, Laternen, Bäume, Bahnsteig oder Straße wählen, rechts bei Bedarf die Größe einstellen und in den Plan tippen. Mit der Maus siehst du vorher den Umriss. Gelände und Gleise zeichnest du Punkt für Punkt. Gleise sind hier nur Bild, geschaltet wird im Stellwerk.
+- **Ändern:** Antippen wählt aus, danach lässt sich das Objekt ziehen. Rechts stehen der Name und zwei Register: „Räume“ und „Aussehen“ mit Maßen, Etagen, Dach, Farbe und Drehung. Ohne Auswahl stehen dort Grundfläche (bis 2000 × 2000 cm) und Ebenen, etwa für einen Schattenbahnhof.
 - **Räume:** Ein neues Haus bringt schon Räume mit, weitere legst du mit „Raum hinzufügen“ an. Welche Fenster dazugehören, verteilt der Plan selbst, oder du legst Etage und Seite fest. Eine Laternengruppe hat ein Licht und schaltet gemeinsam.
 - **Anschluss:** Je Raum ein Lichtgerät mit LED-Nummern (gezählt ab 0, z. B. `0-2, 7`) oder eine Adresse an der Zentrale. Räume ohne Anschluss darfst du schon anlegen und schalten: Zum Ausprobieren leuchten ihre Fenster im Plan, auf der Raumtafel steht „soll an“ und „nicht angeschlossen“, weil in der Anlage nichts leuchtet.
 - **LED suchen:** Mit − und + gehst du die Kette durch, die gewählte LED leuchtet 3 Sekunden weiß. „LED übernehmen“ fügt die Nummer den LEDs des Raums hinzu. Beim Anschließen trägt der Editor die nächste freie Nummer ein; gehört sie nicht zum Raum, lösche sie aus dem Feld.
@@ -355,7 +355,7 @@ Grenzen: 500 Objekte, 1000 Lichter, 64 LED-Bereiche je Raum.
 | Anschluss | Wofür | Adresse |
 |---|---|---|
 | **Z21-Schaltdecoder** | Schaltdecoder, wie er auch Weichen stellt. „An und aus vertauschen“ dreht die Lage um. | 1 bis 16384 |
-| **Z21 DCCext** | Decoder für erweiterte Zubehörbefehle; je ein Wert von 0 bis 255 für an und aus | 1 bis 2043 |
+| **Z21 DCCext** | Decoder für erweiterte Zubehörbefehle; je ein Wert von 0 bis 255 für an und aus | 1 bis 2043 (2044 ist für den Nothalt aller Zubehördecoder reserviert) |
 
 - Der Decoder muss den Zustand nach dem kurzen Impuls selbst halten. Nicht geeignet sind reine Magnetartikeldecoder wie der Märklin k83: Dort leuchtet die Lampe nur während des Impulses. Dimmen geht nicht.
 - Adressen aus dem Gleisbild gehören Weichen und Signalen, das Licht lehnt sie ab. Kommt eine Adresse später ins Gleisbild, zeigt der Raum „Adresse belegt“ und schaltet nicht mehr. Bei jeder neuen Adresse bestätigst du, dass dort nur diese Lampe hängt.
@@ -366,9 +366,14 @@ Grenzen: 500 Objekte, 1000 Lichter, 64 LED-Bereiche je Raum.
 
 ### Schalten
 
-„Plan“ zeigt die Anlage, „Liste“ dieselben Häuser als Liste, auch für Browser ohne WebGL. Den Plan gibt es in 3D und von oben, als Miniatur oder als Stelltisch. Läuft die Fahrplanuhr, folgt die Helligkeit im Plan der Uhrzeit; geschaltet wird dadurch nichts. „Alles aus“ schaltet alle Lichter aus.
+„Plan“ zeigt die Anlage, „Liste“ dieselben Häuser als Liste, auch für Browser ohne WebGL. Den Plan gibt es in 3D und von oben.
 
-Ein Raum an einem ESP gilt nur als „an“, wenn der ESP antwortet, eine Lampe an der Z21 nur bei eingeschalteter Gleisspannung. Sonst steht dort „soll an“ und der Grund:
+- **Einzelne Räume:** Haus oder Schild antippen, dann auf der Tafel schalten oder dimmen. Wer die Helligkeit eines dunklen Raums verstellt, schaltet ihn damit ein.
+- **Ganzes Haus:** im Plan lange drücken, in der Liste die Lampe rechts antippen. Ist dort etwas an, geht alles aus, sonst alles an.
+- **„Alles aus“** schaltet alle Lichter aus. Acht Sekunden lang nimmt „Rückgängig“ es zurück.
+- **„Ansicht“** ändert nur das Bild: Tageslicht (nach der Fahrplanuhr, Tag oder Abend), Miniatur oder Stelltisch, Namen und Ebenen ein- und ausblenden. Namen, für die der Platz fehlt, erscheinen beim Heranzoomen.
+
+Ein Raum an einem ESP gilt erst als „an“, wenn der ESP den Befehl bestätigt hat, eine Lampe an der Z21 nur bei eingeschalteter Gleisspannung. Sonst steht dort „soll an“ und der Grund:
 
 | Meldung | Bedeutung |
 |---|---|
@@ -380,6 +385,8 @@ Ein Raum an einem ESP gilt nur als „an“, wenn der ESP antwortet, eine Lampe 
 | Das Gerät hat nur … LEDs | Die LED-Nummern des Raums gehen über das Ende der Kette hinaus. Die übrigen Räume leuchten. |
 | Gerät fehlt | Das Lichtgerät wurde gelöscht. |
 | Adresse belegt | Das Gleisbild benutzt diese Adresse. |
+| Diese Adresse liegt nicht im Heimnetz | Der Server fragt nur Geräte im eigenen Netz an, keine im Internet. |
+| Gleisbild beschädigt: gesperrt … | Ohne lesbares Gleisbild weiß der Server nicht, welche Adressen Weichen und Signalen gehören. Lampen an der Z21 schalten erst wieder, wenn ein Gleisbild gespeichert oder wiederhergestellt ist. |
 
 Ein hängender ESP hält weder Fahrbefehle noch Stellwerk oder Nothalt auf. Beim Beenden des Servers bleibt das Licht, wie es ist; nach dem Start gilt der letzte Zustand weiter. Lichtszenen sind geplant, es gibt sie noch nicht.
 
@@ -398,6 +405,7 @@ Ein hängender ESP hält weder Fahrbefehle noch Stellwerk oder Nothalt auf. Beim
 | `GET /api/scenery/example` | Beispielplan (`docs/beispiel-licht.json`) | Admin |
 | `GET /api/lighting` | Zustand aller Lichter und Geräte | Benutzer |
 | `POST /api/lights/:id` | `{"on":true,"bri":60,"color":"#ffc46b"}`, jedes Feld für sich möglich, `bri` 1 bis 100 | Benutzer |
+| `POST /api/lights` | mehrere auf einmal: `{"ids":["…"],"on":true}` | Benutzer |
 | `POST /api/scenery/objects/:id/lights` | `{"on":true}` für alle Räume eines Hauses | Benutzer |
 | `POST /api/lighting/off` | alles aus | Benutzer |
 | `GET/POST /api/light-devices`, `PUT/DELETE /api/light-devices/:id` | Lichtgeräte verwalten, `{"name":"Stadt","host":"192.168.1.50"}` | Admin |

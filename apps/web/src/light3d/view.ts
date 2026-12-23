@@ -17,12 +17,30 @@ export interface PlanSceneOptions {
   lost: () => void;
   /** Welche Objekte Antippen trifft; durch die übrigen geht es hindurch. Fehlt es, sind es alle. */
   pickable?: (objectId: string) => boolean;
+  /** Langes Drücken auf ein Objekt; es zählt dann nicht mehr als Antippen. */
+  hold?: (objectId: string) => void;
+}
+
+/** Schild an einem Haus oder einer Laternengruppe. */
+export interface PlanLabel { id: string; text: string; lit: boolean; /** unter das Objekt und nachrangig: Laternen stehen zwischen den Häusern, darüber läse man es als Namen des Hauses dahinter */ below?: boolean }
+interface Rect { x0: number; y0: number; x1: number; y1: number }
+
+/** Welche Schilder Platz haben: Das frühere geht vor, überlappende und angeschnittene fallen weg. Herausgezoomt bleiben so nur wenige. */
+export function fitLabels(rects: (Rect | undefined)[], stage: { w: number; h: number }): boolean[] {
+  const kept: Rect[] = [];
+  return rects.map((r) => {
+    if (!r || r.x0 < 0 || r.y0 < 0 || r.x1 > stage.w || r.y1 > stage.h) return false;
+    if (kept.some((k) => r.x0 < k.x1 + 3 && k.x0 < r.x1 + 3 && r.y0 < k.y1 + 2 && k.y0 < r.y1 + 2)) return false;
+    kept.push(r);
+    return true;
+  });
 }
 
 /** Linie im Plan, die gerade gezeichnet wird oder gewählt ist; `height` über der Ebene. */
 export interface Sketch { levelId: string; points: Point[]; closed: boolean; height: number }
 
 export const TAP_PX = 7;
+export const HOLD_MS = 500;
 const LOST_MS = 3000, SIGN_PX = 26, SIGN_TOP_PX = 18; // von oben kleiner, sonst verdeckt es am Handy das ganze Haus
 
 interface Size { w: number; h: number }
@@ -85,6 +103,9 @@ export class PlanScene {
   private dark = 0;
   private frame = 0;
   private down?: { id: number; x: number; y: number };
+  private holding?: ReturnType<typeof setTimeout>;
+  private labelBox = document.createElement("div");
+  private labels: { id: string; el: HTMLElement; w: number; h: number; below: boolean; at?: Rect }[] = [];
   private contextGone = false;
   private lostTimer?: ReturnType<typeof setTimeout>;
 
@@ -103,6 +124,9 @@ export class PlanScene {
     for (const o of [this.line, this.dots]) { o.visible = false; o.frustumCulled = false; o.renderOrder = 9; }
     this.scene.add(this.hemi, this.sun, this.mark, this.signs, this.line, this.dots);
     host.append(canvas);
+    this.labelBox.className = "plan-labels";
+    this.labelBox.setAttribute("aria-hidden", "true"); // dasselbe steht in der Liste
+    host.append(this.labelBox);
     this.controls = new OrbitControls(this.persp, canvas);
     this.controls.enableDamping = false;
     this.controls.maxPolarAngle = 1.45;
@@ -110,6 +134,7 @@ export class PlanScene {
     this.controls.maxZoom = 15;
     this.controls.addEventListener("change", this.redraw);
     canvas.addEventListener("pointerdown", this.onDown);
+    canvas.addEventListener("pointermove", this.onMove);
     canvas.addEventListener("pointerup", this.onUp);
     canvas.addEventListener("pointercancel", this.onCancel);
     canvas.addEventListener("webglcontextlost", this.onLost);
@@ -139,6 +164,21 @@ export class PlanScene {
   }
 
   setLights(l: LightingView): void { this.lights = l.lights; this.paint(); }
+  setLabels(list: PlanLabel[]): void {
+    const same = list.length === this.labels.length && list.every((l, i) => l.id === this.labels[i]!.id && l.text === this.labels[i]!.el.textContent);
+    if (!same) {
+      this.labels = list.map(({ id, text, below = false }) => {
+        const el = document.createElement("span");
+        el.textContent = text;
+        return { id, el, w: 0, h: 0, below };
+      });
+      this.labelBox.replaceChildren(...this.labels.map((l) => l.el));
+      for (const l of this.labels) { l.w = l.el.offsetWidth; l.h = l.el.offsetHeight; }
+    }
+    list.forEach((l, i) => this.labels[i]!.el.classList.toggle("lit", l.lit));
+    this.redraw();
+  }
+
   setLook(l: Look): void { this.look = l; this.paint(); }
 
   /** Stellt auch den Ausschnitt zurück, falls sich jemand verlaufen hat. */
@@ -261,6 +301,8 @@ export class PlanScene {
   dispose(): void {
     cancelAnimationFrame(this.frame);
     clearTimeout(this.lostTimer);
+    clearTimeout(this.holding);
+    this.labelBox.remove();
     document.removeEventListener("visibilitychange", this.onVisible);
     this.resizes.disconnect();
     this.controls.dispose();
@@ -315,12 +357,32 @@ export class PlanScene {
       this.ortho.zoom = 1;
       this.ortho.updateProjectionMatrix();
     } else {
-      const { aspect } = this.persp, wide = aspect > 1.9, f = k * (aspect < 1 ? 1.9 : aspect < 1.5 ? 1.25 : wide ? 0.88 : 1);
+      const { aspect } = this.persp;
+      if (aspect < 1) { this.fitUpright(); c.update(); this.redraw(); return; }
+      const wide = aspect > 1.9, f = k * (aspect < 1.5 ? 1.25 : wide ? 0.88 : 1);
       c.target.set(6 * k, 0, (wide ? 16 : 6) * k);
       this.persp.position.set(-85 * f, 175 * f, 275 * f);
     }
     c.update();
     this.redraw();
+  }
+
+  /** Hochkant blickt man an der langen Seite entlang, sonst bliebe die Anlage ein schmaler Streifen. Der Abstand ergibt sich aus dem Platz. */
+  private fitUpright() {
+    const { w, d } = this.board, cam = this.persp, { target } = this.controls, from = new Vector3(-250, 235, 105).normalize();
+    const corners = [-1, 1].flatMap((x) => [-1, 1].flatMap((z) => [-6, 12].map((y) => new Vector3((x * w) / 2, y, (z * d) / 2))));
+    let far = 400 * this.scale();
+    target.set(0, 0, 0);
+    for (let i = 0; i < 12; i++) {
+      cam.position.copy(target).addScaledVector(from, far);
+      cam.lookAt(target);
+      cam.updateMatrixWorld();
+      const seen = new Box3().setFromPoints(corners.map((p) => p.clone().project(cam))), { x: sx, y: sy } = seen.getSize(new Vector3()), mid = seen.getCenter(new Vector3());
+      const half = far * Math.tan((cam.fov * Math.PI) / 360);
+      target.add(new Vector3(mid.x * half * cam.aspect, mid.y * half, 0).applyQuaternion(cam.quaternion));
+      far *= Math.max(sx, sy) / 1.86;
+    }
+    cam.position.copy(target).addScaledVector(from, far);
   }
 
   private shiftView(by: Vector3) {
@@ -408,6 +470,34 @@ export class PlanScene {
     cam.updateMatrixWorld();
     for (const s of this.signs.children) s.scale.setScalar(Math.max(0.01, (top ? SIGN_TOP_PX : SIGN_PX) * this.perPixel(s.position)));
     this.renderer.render(this.scene, cam);
+    this.placeLabels(cam);
+  }
+
+  /** Schilder über die Dächer: das gewählte zuerst, dann Häuser von vorn nach hinten, zuletzt Laternen. */
+  private placeLabels(cam: PerspectiveCamera | OrthographicCamera) {
+    if (!this.labels.length) return;
+    const { clientWidth: w, clientHeight: h } = this.host, signs = new Set(this.signs.children.map((s) => s.userData.objectId as string));
+    const list = this.labels.map((l) => {
+      const g = this.built?.objects.get(l.id);
+      if (!g?.parent?.visible) return { l, depth: Infinity, rect: undefined };
+      const box = g.userData.box as Box3, seen = new Box3();
+      for (let c = 0; c < 4; c++) seen.expandByPoint(new Vector3(c & 1 ? box.max.x : box.min.x, l.below ? box.min.y : box.max.y, c & 2 ? box.max.z : box.min.z).applyMatrix4(g.matrixWorld).project(cam));
+      if (seen.min.z > 1 || seen.min.z < -1) return { l, depth: Infinity, rect: undefined };
+      const x = Math.round((((seen.min.x + seen.max.x) / 2 + 1) / 2) * w - l.w / 2);
+      const y = l.below ? Math.round(((1 - (seen.min.y + seen.max.y) / 2) / 2) * h + 8) : Math.round(((1 - seen.max.y) / 2) * h - l.h - (signs.has(l.id) && this.mode === "3d" ? SIGN_PX : 3));
+      return { l, depth: l.id === this.selected ? -Infinity : seen.min.z + (l.below ? 10 : 0), rect: { x0: x, y0: y, x1: x + l.w, y1: y + l.h } };
+    }).sort((a, b) => (a.depth === b.depth ? 0 : a.depth - b.depth));
+    fitLabels(list.map((e) => e.rect), { w, h }).forEach((shown, i) => {
+      const { l, rect } = list[i]!;
+      l.at = shown ? rect : undefined;
+      l.el.style.visibility = shown ? "visible" : "hidden";
+      if (shown) l.el.style.transform = `translate(${rect!.x0}px, ${rect!.y0}px)`;
+    });
+  }
+
+  private labelAt(clientX: number, clientY: number): string | undefined {
+    const b = this.host.getBoundingClientRect(), x = clientX - b.left, y = clientY - b.top;
+    return this.labels.find(({ at }) => at && x >= at.x0 && x <= at.x1 && y >= at.y0 && y <= at.y1)?.id;
   }
 
   private rayAt(clientX: number, clientY: number): Raycaster {
@@ -420,17 +510,32 @@ export class PlanScene {
 
   private hitAt(clientX: number, clientY: number, pickable?: (id: string) => boolean): string | undefined {
     if (!this.built) return undefined;
+    const label = this.labelAt(clientX, clientY);
+    if (label) return label;
     const ray = this.rayAt(clientX, clientY);
     // Das Warnzeichen steht vor allem anderen und meint sein Haus
     const sign = ray.intersectObjects(this.signs.children)[0]?.object.userData.objectId as string | undefined;
     return sign ?? pickObject(this.built, ray, pickable);
   }
 
-  private onDown = (e: PointerEvent) => { this.down = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : undefined; };
-  private onCancel = () => { this.down = undefined; };
+  private onDown = (e: PointerEvent) => {
+    clearTimeout(this.holding);
+    const down = this.down = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : undefined;
+    if (!down || !this.o.hold) return;
+    this.holding = setTimeout(() => {
+      if (this.down !== down) return;
+      const id = this.hitAt(down.x, down.y, this.o.pickable);
+      if (!id) return;
+      this.down = undefined;
+      this.o.hold!(id);
+    }, HOLD_MS);
+  };
+  private onMove = (e: PointerEvent) => { if (this.down?.id === e.pointerId && Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > TAP_PX) clearTimeout(this.holding); };
+  private onCancel = () => { this.down = undefined; clearTimeout(this.holding); };
   private onUp = (e: PointerEvent) => {
     const { down } = this;
     this.down = undefined;
+    clearTimeout(this.holding);
     if (!down || down.id !== e.pointerId || !this.controls.enabled || Math.hypot(e.clientX - down.x, e.clientY - down.y) > TAP_PX) return;
     this.o.pick(this.hitAt(e.clientX, e.clientY, this.o.pickable), e);
   };

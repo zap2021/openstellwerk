@@ -46,9 +46,9 @@ Vorlage ist der bediente und bestätigte Entwurf (`2026-12-22-licht-und-szenen-e
 
 - Neues Register „Licht“ unter „Bedienen“, ohne Zentrale das einzige Register neben dem heutigen Hinweis [F].
 - **Ansicht:** ziehen dreht, zwei Finger zoomen und verschieben. „Von oben“ ist derselbe Plan senkrecht gesehen, verschieben statt drehen; auf hochkanten Bildschirmen um 90° gedreht. Handy startet „Von oben“. Ebenen sind einzeln ausblendbar.
-- **Antippen** wählt ein Objekt; Tafel mit „Alles einschalten/ausschalten“, je Raum an/aus und Helligkeit. Reine Schaltlampen (Z21) haben keinen Helligkeitsregler. Fehlt ein Anschluss, ist der Raum als „nicht angeschlossen“ gekennzeichnet und im Plan trotzdem schaltbar (reine Vorschau) [F].
+- **Antippen** wählt ein Objekt; Tafel mit „Alles einschalten/ausschalten“, je Raum an/aus und Helligkeit; Helligkeit verstellen schaltet ein, langes Drücken schaltet das ganze Haus (Nachtrag 23.12.2026). Reine Schaltlampen (Z21) haben keinen Helligkeitsregler. Fehlt ein Anschluss, ist der Raum als „nicht angeschlossen“ gekennzeichnet und im Plan trotzdem schaltbar (reine Vorschau) [F].
 - **Ohne WebGL** erscheint statt des Plans eine Liste der Objekte mit denselben Schaltern; die Liste ist auch der Weg für Tastatur und Screenreader [F].
-- **Tageslicht im Plan** folgt der laufenden Fahrplanuhr, sonst der Angabe der aktiven Szene (hell, dämmrig, dunkel) [F].
+- **Tageslicht im Plan** folgt der laufenden Fahrplanuhr, sonst der Angabe der aktiven Szene (hell, dämmrig, dunkel) [F]. Von Hand lässt sich das Bild auf Tag oder Abend festlegen (Nachtrag 23.12.2026).
 - **Rollen:** Benutzer schalten und starten Szenen; Administratoren bearbeiten Plan, Geräte, Szenen und Automatik [V].
 
 **Editor** (Administrator, ab Tabletgröße) [F]: Objekte aus einer Palette setzen, ziehen (Raster 1 cm), drehen (15°), Maße, Etagen, Dach und Farbe ändern, kopieren, löschen, rückgängig. Gelände als Flächen mit Höhe, Gleise als Linienzug mit Rundung, beides rein optisch. Laternen lassen sich zu einer Gruppe mit gemeinsamem Licht zusammenfassen. Ungespeichertes ist wie im Gleisbild-Editor geschützt. „Beispielplan laden“ nur bei leerem Plan. Bei gleichzeitiger Bearbeitung wird der ältere Stand mit einer Meldung abgelehnt, nicht überschrieben.

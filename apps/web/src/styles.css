@@ -529,7 +529,9 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
 .light small { display: block; font-size: 13px; font-weight: 400; color: inherit; opacity: .8; }
 .light small.warn { color: var(--warn); opacity: 1; } .light button.active small.warn { color: inherit; }
 .light-list, .light-rooms { list-style: none; margin: 8px 0 0; padding: 0; }
-.light-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 6px; }
+.light-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 6px; }
+.light-list li { display: flex; gap: 4px; }
+.light-list .light-switch { flex: 0 0 52px; justify-content: center; padding: 0; } .light-list .light-switch:not(.active) { color: var(--muted); }
 .light-list button, .light-room > button { width: 100%; height: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; text-align: left; }
 .light-list span, .light-room span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .light em { flex: 0 1 auto; max-width: 50%; text-align: right; font-style: normal; font-size: 13px; color: var(--muted); } .light button.active em { color: inherit; }
@@ -540,8 +542,9 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
 .light-panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .light-panel-head h2 { margin: 0; overflow-wrap: anywhere; } .light-panel-head .hint { margin: 2px 0 10px; }
 .light-all { width: 100%; min-height: 44px; }
-.light-room { margin: 8px 0; }
-.light-room .slider { display: block; margin: 0; touch-action: pan-y; } /* über den Reglern bleibt die Tafel mit dem Finger scrollbar */
+.light-room { margin: 8px 0; } .light-room > button { height: auto; }
+.light-dim { display: flex; align-items: center; gap: 10px; } .light-dim span { flex: 0 0 42px; text-align: right; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.light-room .slider { display: block; flex: 1; min-width: 0; margin: 0; touch-action: pan-y; } /* über den Reglern bleibt die Tafel mit dem Finger scrollbar */
 .light-room:not(.on) .slider { --lit: #8fa1b0; }
 /* Plan: Tafel liegt wie im Entwurf über dem Bild, die Ansicht springt beim Öffnen nicht */
 .light.open.with-plan { grid-template-columns: minmax(0, 1fr); }
@@ -549,21 +552,36 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
 .light-main > .head h2 { margin-right: 0; } .light-main > .head .plan-keys { margin-right: auto; }
 .plan-tools { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0; }
 .plan-stage { position: relative; height: max(320px, calc(100vh - 290px)); height: max(320px, calc(100dvh - 290px)); }
-.plan-canvas { height: 100%; overflow: hidden; border-radius: var(--radius); outline: none; }
+.plan-canvas { position: relative; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; height: 100%; overflow: hidden; border-radius: var(--radius); outline: none; }
 .plan-canvas canvas { display: block; touch-action: none; }
 .plan-stage .light-panel { position: absolute; top: 12px; right: 12px; width: 290px; max-height: calc(100% - 24px); margin: 0; border: 1px solid var(--line); }
 .shell:has(.estop-dock) .plan-stage .light-panel { max-height: calc(100% - 76px); } /* unten rechts liegt der Nothalt */
-@media (min-width: 601px) {
-  /* Alles Bedienbare in einer Zeile, der Rest gehört dem Bild */
-  .with-plan .light-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-  .with-plan .light-main > .head { display: contents; } .with-plan .light-main > .head h2 { margin: 0; } .with-plan .light-main > .head .plan-keys { margin: 0; }
-  .with-plan .light-main > .head > button { order: 1; margin-left: auto; }
-  .with-plan .plan-tools { margin: 0; } .with-plan .plan-stage { order: 2; flex: 0 0 100%; } .with-plan .light-main > .hint { flex: 0 0 100%; }
-}
-@media (max-width: 600px) {
+/* Schilder im Plan; Antippen geht hindurch und trifft trotzdem das Haus (PlanScene.labelAt) */
+.plan-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.plan-labels span { position: absolute; left: 0; top: 0; visibility: hidden; display: flex; align-items: center; gap: 6px; padding: 2px 8px 2px 7px; border-radius: var(--radius); background: rgba(13,21,28,.84); color: #e3eaf0; font: 500 13px/1.35 var(--text); white-space: nowrap; }
+.plan-labels span::before { content: ""; width: 8px; height: 8px; border: 1px solid #8fa1b0; border-radius: 50%; }
+.plan-labels span.lit::before { background: #ffc46b; border-color: #ffc46b; box-shadow: 0 0 6px #ffc46b; }
+.plan-tip { position: absolute; left: 12px; bottom: 12px; display: flex; align-items: center; gap: 8px; max-width: min(440px, calc(100% - 24px)); margin: 0; padding: 4px 4px 4px 12px; background: var(--field); border: 1px solid var(--line); border-radius: var(--radius); font-size: 14px; }
+.shell:has(.estop-dock) .plan-tip { max-width: min(440px, calc(100% - 220px)); }
+.view-menu { position: relative; } .view-menu > button { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+.view-sheet { position: absolute; z-index: 14; top: calc(100% + 6px); left: 0; width: max-content; max-width: calc(100vw - 48px); display: grid; gap: 14px; padding: 12px 14px 14px; background: var(--field); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.view-group { display: grid; gap: 6px; } .view-group > span { color: var(--muted); font-size: 13px; }
+.view-group .eyes { display: flex; flex-wrap: wrap; gap: 4px; } .view-group button { min-height: 44px; } .view-group .eye { display: flex; align-items: center; gap: 10px; text-align: left; } .view-group .eye.off { color: var(--muted); }
+.light-undo { position: fixed; z-index: 16; left: 50%; bottom: calc(88px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 8px 8px 8px 16px; background: var(--slot); color: var(--slot-ink); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0,0,0,.45); white-space: nowrap; }
+.light-undo button { min-height: 44px; background: transparent; border-color: var(--lit); color: var(--lit); font-weight: 600; }
+/* Alles Bedienbare in einer Zeile, der Rest gehört dem Bild */
+.with-plan .light-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.with-plan .light-main > .head { display: contents; } .with-plan .light-main > .head h2 { margin: 0; } .with-plan .light-main > .head .plan-keys { margin: 0; }
+.with-plan .light-main > .head > button { order: 1; margin-left: auto; }
+.with-plan .plan-tools { margin: 0; } .with-plan .plan-stage { order: 2; flex: 0 0 100%; } .with-plan .light-main > .hint { flex: 0 0 100%; }
+@media (max-width: 600px) { .with-plan .light-main > .head h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .with-plan .light-main > .head > button { order: 0; } .with-plan .plan-tools { position: relative; flex: 0 0 100%; justify-content: space-between; } .view-menu { position: static; } .view-sheet { right: 0; width: auto; max-width: none; }
+  .shell:has(.estop-dock) .plan-tip { max-width: calc(100% - 24px); } }
+@media (max-width: 600px), (max-width: 900px) and (orientation: portrait) {
   /* Tafel offen: Der Plan füllt genau den Rest, das gewählte Haus bleibt zu sehen */
   .light.open .plan-stage { height: calc(54vh - 84px); min-height: 200px; scroll-margin-top: 6px; }
   .light.open { grid-template-columns: minmax(0, 1fr); padding-bottom: 46vh; }
+  .light-rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 0 16px; }
   .light-panel, .plan-stage .light-panel { position: fixed; left: 0; right: 0; top: auto; bottom: 0; width: auto; z-index: 15; max-height: 46vh; margin: 0; border-top: 1px solid var(--line); box-shadow: 0 -4px 16px rgba(0,0,0,.35); overscroll-behavior: contain; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
   /* deckender Rand hinter dem Nothalt, sonst scheint dort die Liste durch */
   .shell:has(.estop-dock) .light-panel, .shell:has(.estop-dock) .plan-stage .light-panel { max-height: calc(46vh + 72px); padding-bottom: 14px; border-bottom: calc(72px + env(safe-area-inset-bottom, 0px)) solid var(--bg); }
@@ -593,6 +611,8 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
 .turn-keys button { flex: 1; padding: 0; font-size: 18px; color: var(--fg); }
 .wide-key { width: 100%; margin-top: 8px; }
 .level-row.form { grid-template-columns: minmax(0, 1fr) 76px auto; align-items: end; } .level-row > button { display: grid; place-items: center; width: 38px; padding: 0; min-height: 38px; }
+.side-tabs { display: flex; gap: 4px; margin: 0 0 8px; } .side-tabs button { flex: 1; min-height: 44px; }
+.scenery-narrow p { margin: 0 0 10px; }
 .room-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .room-list li.open { border: 1px solid var(--line); border-radius: var(--radius); padding: 0 8px 8px; background: var(--field-2); }
 .room-key { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 8px; text-align: left; }
