@@ -2,7 +2,7 @@
 
 Keiner dieser Punkte ist kritisch oder als wichtig eingestuft. Behobenes und Entfallenes steht hier nicht.
 
-## Braucht Hardware (Task 11, vor dem Release)
+## Braucht Hardware (Task 11, seit 0.14.0 veröffentlicht, noch nicht geprüft)
 - WLED am echten ESP: Meldet er nach dem Einrichten stabil ein eingefrorenes Segment? Sonst richtet der Server alle 10 s neu ein und das Licht wird kurz dunkel. Außerdem Helligkeit und Gamma bei einzelnen LEDs, Verhalten nach Stromausfall; eigener Test für `frz:false`.
 - Lampen an echter Z21 mit echtem Decoder. Meldet die Zentrale Nothalt und „Spannung aus“ gleichzeitig? Dann gälten Lampen fälschlich als sicher an.
 - 3D-Plan auf echtem Tablet: Bildrate, Safari/iPad, Rückkehr aus dem Hintergrund.
