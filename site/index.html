@@ -8,6 +8,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/IBMPlexSans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="fonts.css">
+<script>document.documentElement.classList.add("js")</script>
 <style>
 /* Layout: Stelltisch. Heller Pultgrund, schwarze Gleislinie, Abfahrtstafel und Gleisbild laufen live im selben Takt. */
 :root {
@@ -50,30 +51,45 @@
 body { background: var(--bg); color: var(--ink); font: 400 18px/1.6 var(--body); }
 .wrap { max-width: 1120px; margin: 0 auto; padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
 a { color: inherit; text-underline-offset: 3px; }
-a:focus-visible, summary:focus-visible, button:focus-visible { outline: 2px solid var(--lit); outline-offset: 3px; }
+a:focus-visible, summary:focus-visible, button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 h1, h2, h3 { font-family: var(--display); font-weight: 600; line-height: 1.04; margin: 0; text-wrap: balance; }
 p { margin: 0; }
 .label { font: 500 13px/1.3 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 
 /* ---------- Kopf ---------- */
-.top { display: flex; align-items: baseline; gap: 16px; padding-block: 22px; }
-.top .brand { display: flex; align-items: center; gap: 10px; align-self: center; }
+.top { display: flex; align-items: center; gap: 16px; padding-block: 14px; }
+.top .brand { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
 .top .brand .mark { flex: none; }
 .top .name { font: 700 28px/1 var(--display); letter-spacing: .03em; text-transform: uppercase; }
-.top nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 16px; }
-.top nav a { text-decoration: none; color: var(--muted); }
+.top nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 0 22px; font-size: 16px; }
+.top nav a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; color: var(--muted); }
 .top nav a:hover { color: var(--ink); text-decoration: underline; }
-.top nav a.dl { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 600; }
-.top nav a.dl svg { flex: none; position: relative; top: 1px; }
+.top nav a.dl { gap: 7px; color: var(--ink); font-weight: 600; }
+.top nav a.dl svg { flex: none; }
+.menubtn { display: none; margin-left: auto; min-height: 44px; font: 600 19px/1 var(--display); letter-spacing: .04em; text-transform: uppercase; padding: 0 16px; border: 2px solid var(--ink); border-radius: 3px; background: transparent; color: var(--ink); cursor: pointer; }
+@media (max-width: 370px) { .top { gap: 8px; } .top .name { font-size: 21px; } .top .brand { gap: 6px; } .menubtn { padding: 0 10px; } }
+@media (max-width: 1080px) {
+  .top { flex-wrap: wrap; }
+  .js .menubtn { display: block; }
+  .top nav { margin-left: 0; width: 100%; }
+  .js .top nav { display: none; }
+  .js .top nav.open { display: block; border-top: 3px solid var(--track); }
+  .js .top nav.open a { display: flex; min-height: 48px; font-size: 18px; color: var(--ink); border-bottom: 1px solid var(--line); }
+}
 
-.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 48px; align-items: end; padding-block: 28px 44px; }
-.hero h1 { font-size: clamp(50px, 7.6vw, 100px); font-weight: 700; letter-spacing: -.01em; text-transform: uppercase; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 48px; align-items: start; padding-block: 20px 44px; }
+.hero h1 { font-size: clamp(46px, 6vw, 80px); margin-top: 10px; font-weight: 700; letter-spacing: -.01em; text-transform: uppercase; }
 .hero h1 em { font-style: normal; display: block; color: var(--muted); font-weight: 500; }
 .hero .lead { margin-top: 22px; max-width: 32em; font-size: 20px; }
 .hero .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
 .btn { display: inline-block; font: 600 21px/1 var(--display); letter-spacing: .04em; text-transform: uppercase; text-decoration: none; padding: 14px 20px 13px; border: 2px solid var(--ink); border-radius: 3px; background: transparent; color: var(--ink); cursor: pointer; }
 .btn.go { background: var(--ink); color: var(--bg); }
 .btn:hover { border-color: var(--lit); }
+
+.stage { min-width: 0; display: grid; gap: 22px; }
+.tablet { margin: 0; }
+.tablet img { display: block; box-sizing: border-box; width: 100%; height: auto; border: 9px solid #11181b; border-radius: 16px; background: #0d151a; box-shadow: 0 0 0 1px var(--line); }
+.tablet figcaption { margin-top: 8px; font-size: 15px; line-height: 1.4; color: var(--muted); }
 
 /* ---------- Abfahrtstafel (live) ---------- */
 .board { position: relative; overflow: hidden; background: var(--board); color: var(--board-ink); border-radius: 6px; padding: 18px 20px 8px; min-width: 0; box-shadow: 0 14px 0 -8px var(--line); }
@@ -86,6 +102,7 @@ p { margin: 0; }
 .board col.c-t { width: 64px; } .board col.c-z { width: 21%; } .board col.c-g { width: 56px; } .board col.c-s { width: 32%; }
 .board td.t { font: 500 17px/1 var(--mono); font-variant-numeric: tabular-nums; }
 .board td.d { font-weight: 500; }
+.board td.d small { display: none; }
 .board td.g { font: 500 17px/1 var(--mono); text-align: right; padding-right: 18px; }
 .board th.g { text-align: right; padding-right: 18px; }
 .board td.s { font: 400 14px/1.2 var(--mono); }
@@ -106,8 +123,7 @@ p { margin: 0; }
 .livehead p { color: var(--muted); font-size: 16px; max-width: 46em; }
 .pause { margin-left: auto; font: 600 17px/1 var(--display); letter-spacing: .05em; text-transform: uppercase; padding: 10px 14px 9px; border: 2px solid var(--ink); border-radius: 3px; background: transparent; color: var(--ink); cursor: pointer; }
 .pause:hover { border-color: var(--lit); }
-.trackwrap { overflow-x: auto; }
-.track { display: block; width: 100%; min-width: 760px; height: auto; }
+.track { display: block; width: 100%; height: auto; }
 .track .rail { stroke: var(--track); stroke-width: 6; fill: none; }
 .track .route { stroke: var(--lit); stroke-width: 6; fill: none; opacity: 0; transition: opacity .35s; }
 .track .route.on { opacity: 1; }
@@ -116,12 +132,12 @@ p { margin: 0; }
 .track .post { fill: var(--track); }
 .track .sg { fill: var(--occ); transition: fill .3s; }
 .track .sg.go { fill: var(--free); }
-.track text { font: 500 12.5px var(--mono); fill: var(--muted); letter-spacing: .08em; }
+.track text { font: 500 14px var(--mono); fill: var(--muted); letter-spacing: .08em; }
 .track text.busy { fill: var(--occ); }
 .track .loco { fill: var(--ink); }
 .track .car { fill: var(--car); }
 .track .car.freight { fill: var(--freight); }
-.track .ln { font: 500 11px var(--mono); fill: var(--bg); letter-spacing: 0; }
+.track .ln { font: 500 12px var(--mono); fill: var(--bg); letter-spacing: 0; }
 .hid { fill: none; stroke: none; }
 
 /* ---------- Abschnitte ---------- */
@@ -131,8 +147,9 @@ section > .wrap > h2 { font-size: clamp(38px, 5vw, 60px); text-transform: upperc
 
 .features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px 40px; margin-top: 38px; }
 .features article { border-top: 3px solid var(--track); padding-top: 14px; min-width: 0; }
-.features h3 { font-size: 29px; display: flex; align-items: center; gap: 10px; }
-.lamp { width: 12px; height: 12px; border-radius: 50%; flex: none; background: var(--free); }
+.features h3 { font-size: 29px; }
+.try { margin-top: 28px; max-width: 46em; padding: 16px 20px; border-left: 7px solid var(--lit); background: var(--surface); }
+.try b { font-weight: 600; }
 .features p { margin-top: 8px; font-size: 17px; color: var(--muted); }
 .morehead { margin-top: 56px; font-size: 29px; }
 .more { list-style: none; padding: 0; margin: 16px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 40px; }
@@ -143,7 +160,7 @@ section > .wrap > h2 { font-size: clamp(38px, 5vw, 60px); text-transform: upperc
 /* ---------- Video ---------- */
 .film { margin-top: 34px; }
 .film video { display: block; width: 100%; max-width: 1120px; aspect-ratio: 16 / 9; background: #111514; border-radius: 8px; border: 2px solid var(--track); box-shadow: 0 14px 0 -8px var(--line); }
-.film .fine { margin-top: 18px; font-size: 14px; color: var(--muted); max-width: 46em; }
+.film .fine { margin-top: 18px; font-size: 15px; color: var(--muted); max-width: 46em; }
 .scenes { display: flex; flex-wrap: wrap; gap: 8px 22px; list-style: none; margin: 18px 0 0; padding: 0; font: 600 18px/1.2 var(--display); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .scenes li::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--lit); margin-right: 8px; }
 
@@ -165,7 +182,9 @@ section > .wrap > h2 { font-size: clamp(38px, 5vw, 60px); text-transform: upperc
 .faq details p { padding: 0 0 18px; color: var(--muted); max-width: 40em; }
 
 footer { border-top: 3px solid var(--track); }
-footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22px 34px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+footer .wrap { padding-block: 14px 34px; font-size: 16px; line-height: 1.5; color: var(--muted); }
+footer ul { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 0 26px; }
+footer li a { display: inline-flex; align-items: center; min-height: 44px; }
 
 @media (max-width: 860px) {
   .hero { grid-template-columns: minmax(0, 1fr); gap: 32px; }
@@ -176,12 +195,15 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
   body { font-size: 17px; }
   .features, .needs { grid-template-columns: minmax(0, 1fr); gap: 22px; }
   .board { padding: 14px 14px 6px; }
-  .board .g, .board col.c-g { display: none; }
-  .board col.c-s { width: 44%; }
-  .top nav a.opt { display: none; }
+  .board th.g, .board td.g, .board td.z, .board th.z, .board col.c-g, .board col.c-d { display: none; }
+  .board col.c-z { width: auto; } .board col.c-s { width: 148px; }
+  .board td { height: 54px; } .board td.s { font-size: 13px; }
+  .board td.d small { display: block; font: 400 15px/1.3 var(--body); color: var(--board-dim); overflow: hidden; text-overflow: ellipsis; }
+  .track text { font-size: 18px; } .track .ln { font-size: 14px; }
   section { padding-block: 40px; }
   .pause { margin-left: 0; }
 }
+@media (max-width: 370px) { .board col.c-s { width: 92px; } .board td.s { white-space: normal; } }
 @media (prefers-reduced-motion: reduce) {
   .board tr.ch td.s { animation: none; }
   .award { transition: none; }
@@ -191,20 +213,22 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
 <body>
 
 <header class="wrap top">
-  <div class="brand"><svg class="mark" viewBox="0 0 100 112" width="36" height="40" aria-hidden="true">
+  <a class="brand" href="./"><svg class="mark" viewBox="0 0 100 112" width="36" height="40" aria-hidden="true">
     <path d="M50 22C60 22 66 30 66 40C66 48 72 52 77 60C82 68 81 80 76 90C70 101 60 106 50 106C40 106 30 101 24 90C19 80 18 68 23 60C28 52 34 48 34 40C34 30 40 22 50 22Z" style="fill:var(--bg);stroke:var(--ink);stroke-width:5;stroke-linejoin:round"/>
     <circle cx="50" cy="78" r="25" style="fill:var(--lit);opacity:.25"/><circle cx="50" cy="78" r="21" style="fill:none;stroke:var(--ink);stroke-width:2.5"/><circle cx="50" cy="78" r="13" style="fill:var(--lit)"/>
     <path d="M38 22C38 4 62 4 62 22" style="fill:none;stroke:var(--ink);stroke-width:4;stroke-linecap:round"/><path d="M35 24Q35 14 50 14Q65 14 65 24Z" style="fill:var(--ink)"/><path d="M42 21.5H58" style="stroke:var(--bg);stroke-width:1.5;fill:none"/>
     <rect x="32" y="24" width="36" height="7" rx="2.5" style="fill:var(--ink)"/><rect x="37" y="103" width="26" height="7" rx="2.5" style="fill:var(--ink)"/><path d="M58 11C62 2 73 2 76 5C74 14 64 17 58 11Z" style="fill:var(--free)"/>
-  </svg><div class="name">OpenStellwerk</div></div>
-  <nav aria-label="Abschnitte">
+  </svg><span class="name">OpenStellwerk</span></a>
+  <button class="menubtn" id="menubtn" type="button" aria-expanded="false" aria-controls="menu">Menü</button>
+  <nav id="menu" aria-label="Hauptmenü">
     <a href="#funktionen">Was es kann</a>
+    <a href="#licht">Licht</a>
     <a href="#film">Im Film</a>
-    <a class="opt" href="#brauchst">Was du brauchst</a>
+    <a href="#brauchst">Was du brauchst</a>
     <a href="#start">So geht es los</a>
-    <a class="opt" href="#fragen">Fragen</a>
+    <a href="#fragen">Fragen</a>
     <a href="hilfe.html">Hilfe</a>
-    <a class="dl" href="https://github.com/zap2021/openstellwerk/blob/main/docs/INSTALLATION-RASPBERRY-PI.md" rel="noopener" title="Download und Installation auf GitHub: Schritt-für-Schritt-Anleitung"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span>Download</span></a>
+    <a class="dl" href="https://github.com/zap2021/openstellwerk/blob/main/docs/INSTALLATION-RASPBERRY-PI.md" rel="noopener" title="Schritt-für-Schritt-Anleitung auf GitHub"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span>Installieren</span></a>
   </nav>
 </header>
 
@@ -214,27 +238,32 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
       <p class="label">Für Anlagen mit Roco/Fleischmann Z21 · Version 0.14.1</p>
       <h1>Deine Anlage. <em>Auf Tablet und Handy.</em></h1>
       <p class="lead">Mit OpenStellwerk fährst du deine Loks, stellst Weichen und Signale und lässt Züge nach Fahrplan abfahren. Alles in einem Fenster, auf jedem Gerät, das einen Browser hat.</p>
-      <p class="lead">Kostenlos und quelloffen (MIT-Lizenz). Ausprobieren kannst du es auch ohne Anlage im Vorführmodus.</p>
+      <p class="lead">Kostenlos und quelloffen (MIT-Lizenz). Ausprobieren kannst du es auch ohne Anlage im Demo-Modus.</p>
       <div class="actions">
         <a class="btn go" href="#start">So geht es los</a>
         <a class="btn" href="#film">Bedienung im Film</a>
       </div>
     </div>
 
+    <div class="stage">
+    <figure class="tablet">
+      <img src="app-tablet.webp" width="1180" height="820" fetchpriority="high" alt="OpenStellwerk auf dem Tablet: links der Fahrregler einer Lok mit Fahrstufe 40, rechts Fahrstraßen und Gleisplan, unten rechts der rote Knopf Nothalt">
+      <figcaption>Fahren und Stellwerk nebeneinander, aufgenommen im Demo-Modus.</figcaption>
+    </figure>
     <div class="board" id="board" aria-label="Abfahrtstafel, wie OpenStellwerk sie für deine Anlage anzeigt. Die Einträge laufen hier als Simulation.">
       <div class="board-head">
         <h2>Abfahrt</h2>
         <span class="clock" id="clock" title="Die Modellzeit läuft hier schneller als die echte">05:59</span>
       </div>
       <table>
-        <colgroup><col class="c-t"><col class="c-z"><col><col class="c-g"><col class="c-s"></colgroup>
-        <thead><tr><th>Zeit</th><th>Zug</th><th>Ziel</th><th class="g">Gleis</th><th>Status</th></tr></thead>
+        <colgroup><col class="c-t"><col class="c-z"><col class="c-d"><col class="c-g"><col class="c-s"></colgroup>
+        <thead><tr><th>Zeit</th><th>Zug</th><th class="z">Ziel</th><th class="g">Gleis</th><th>Status</th></tr></thead>
         <tbody id="rows">
-          <tr><td class="t">06:00</td><td class="d">RE 1</td><td>Bergstadt</td><td class="g">2</td><td class="s">bereit</td></tr>
-          <tr><td class="t">06:04</td><td class="d">IC 101</td><td>Seehafen</td><td class="g">1</td><td class="s">bereit</td></tr>
-          <tr><td class="t">06:05</td><td class="d">Güterzug</td><td>Rangierbahnhof</td><td class="g">3</td><td class="s">bereit</td></tr>
-          <tr><td class="t">06:09</td><td class="d">RE 2</td><td>Talbrück</td><td class="g">1</td><td class="s">geplant</td></tr>
-          <tr><td class="t">06:12</td><td class="d">RE 1</td><td>Bergstadt</td><td class="g">2</td><td class="s">geplant</td></tr>
+          <tr><td class="t">06:00</td><td class="d">RE 1<small>Bergstadt</small></td><td class="z">Bergstadt</td><td class="g">2</td><td class="s">bereit</td></tr>
+          <tr><td class="t">06:04</td><td class="d">IC 101<small>Seehafen</small></td><td class="z">Seehafen</td><td class="g">1</td><td class="s">bereit</td></tr>
+          <tr><td class="t">06:05</td><td class="d">Güterzug<small>Kieswerk</small></td><td class="z">Kieswerk</td><td class="g">3</td><td class="s">bereit</td></tr>
+          <tr><td class="t">06:09</td><td class="d">RE 2<small>Talbrück</small></td><td class="z">Talbrück</td><td class="g">1</td><td class="s">geplant</td></tr>
+          <tr><td class="t">06:12</td><td class="d">RE 1<small>Bergstadt</small></td><td class="z">Bergstadt</td><td class="g">2</td><td class="s">geplant</td></tr>
         </tbody>
       </table>
       <p class="note">Simulation: So eine Tafel zeigt OpenStellwerk auf einem zweiten Bildschirm für deinen eigenen Fahrplan.</p>
@@ -243,15 +272,16 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
         <div><b id="awT">Erfolg</b><span id="awS"></span></div>
       </div>
     </div>
+    </div>
   </div>
 
   <div class="wrap live">
     <div class="livehead">
       <p class="label">Gleisbild live</p>
-      <p>Tafel und Gleisbild laufen im selben Takt: Zug fährt ein, Fahrstraße steht, Signal auf Fahrt, Ausfahrt. Wartet ein Zug auf eine belegte Ausfahrt, zeigt die Tafel es an.</p>
+      <p>Tafel und Gleisbild laufen im selben Takt: Zug fährt ein, Fahrstraße steht, Signal auf Fahrt, Ausfahrt. Ist die Ausfahrt noch belegt, zeigt die Tafel „wartet“ und die Verspätung in Minuten.</p>
       <button class="pause" id="pause" type="button" aria-pressed="false">Pause</button>
     </div>
-    <div class="trackwrap">
+    <div>
       <svg class="track" id="trk" viewBox="0 0 1200 190" role="img" aria-label="Gleisbild mit drei Gleisen. Züge fahren ein und aus, die eingestellte Fahrstraße leuchtet gelb, belegte Gleise sind rot.">
         <rect class="pf" id="pf2" x="556" y="52" width="240" height="6" rx="2"/>
         <rect class="pf" id="pf1" x="556" y="108" width="240" height="6" rx="2"/>
@@ -292,22 +322,21 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
 
   <section id="funktionen">
     <div class="wrap">
-      <p class="label">Was es kann</p>
       <h2>Fahren, stellen, Fahrplan fahren</h2>
       <p class="intro">Du brauchst kein Windows-Programm und keine App aus einem Store. OpenStellwerk öffnest du wie eine Internetseite.</p>
+      <p class="try"><b>Ohne Anlage ausprobieren:</b> Der eingebaute Demo-Modus spielt eine Zentrale mit Beispiel-Anlage, Zügen und Fahrplan. So lernst du alles kennen, bevor ein echter Zug rollt.</p>
       <div class="features">
-        <article><h3><span class="lamp"></span>Loks fahren</h3><p>Fahrregler, Licht, Horn und alle weiteren Funktionen. Dazu kannst du jede Lok benennen und mit einem Foto versehen. Auf Wunsch fahren Loks realistisch träge an und bremsen langsam ab.</p></article>
-        <article><h3><span class="lamp"></span>Dein Gleisplan</h3><p>Du zeichnest deine Anlage aus Gleisstücken nach. Danach stellst du Weichen und Signale mit einem Fingertipp direkt im Plan.</p></article>
-        <article><h3><span class="lamp"></span>Sichere Fahrstraßen</h3><p>Ein Zug bekommt nur freie Fahrt, wenn sein Weg frei ist. Die Weichen auf dem Weg bleiben gesperrt, bis der Zug durch ist. Dafür braucht die Anlage Gleisbesetztmelder.</p></article>
-        <article><h3><span class="lamp"></span>Fahrplan und Abfahrtstafel</h3><p>Du legst Abfahrtszeiten fest. OpenStellwerk stellt zur richtigen Zeit Weichen und Signal. Auf einem zweiten Bildschirm läuft die Abfahrtstafel wie am Bahnhof.</p></article>
-        <article><h3><span class="lamp"></span>Decoder einstellen</h3><p>Adresse, Höchstgeschwindigkeit, Anfahr- und Bremsverhalten: Die Einstellwerte (CVs) deiner Loks liest und änderst du am Programmiergleis.</p></article>
-        <article><h3><span class="lamp"></span>Erst ohne Anlage ausprobieren</h3><p>Ein eingebauter Vorführmodus spielt eine Zentrale mit Beispiel-Anlage, Zügen und Fahrplan. So lernst du alles kennen, bevor ein echter Zug rollt.</p></article>
-        <article><h3><span class="lamp"></span>Nothalt</h3><p>Steht auf jeder Seite oben und stoppt alle Loks, egal wo du gerade bist.</p></article>
-        <article><h3><span class="lamp"></span>Mitfahrer mit eigenem Konto</h3><p>Kinder und Gäste dürfen fahren und schalten. Gleisplan, Fahrplan und Decoder-Einstellungen bleiben beim Admin.</p></article>
-        <article><h3><span class="lamp"></span>Tastenbelegung aus Vorlagen</h3><p>Für ausgewählte Modelle von Piko, Trix und Roco trägst du die Tastenbeschriftung mit einem Klick aus der Herstelleranleitung ein. Eigene Namen bleiben änderbar.</p></article>
+        <article><h3>Loks fahren</h3><p>Fahrregler, Licht, Horn und alle weiteren Funktionen. Dazu kannst du jede Lok benennen und mit einem Foto versehen. Auf Wunsch fahren Loks realistisch träge an und bremsen langsam ab.</p></article>
+        <article><h3>Dein Gleisplan</h3><p>Du zeichnest deine Anlage aus Gleisstücken nach. Danach stellst du Weichen und Signale mit einem Fingertipp direkt im Plan.</p></article>
+        <article><h3>Sichere Fahrstraßen</h3><p>Ein Zug bekommt nur freie Fahrt, wenn sein Weg frei ist. Die Weichen auf dem Weg bleiben gesperrt, bis der Zug durch ist. Dafür braucht die Anlage Gleisbesetztmelder.</p></article>
+        <article><h3>Fahrplan und Abfahrtstafel</h3><p>Du legst Abfahrtszeiten fest. OpenStellwerk stellt zur richtigen Zeit Weichen und Signal. Auf einem zweiten Bildschirm läuft die Abfahrtstafel wie am Bahnhof.</p></article>
+        <article><h3>Decoder einstellen</h3><p>Adresse, Höchstgeschwindigkeit, Anfahr- und Bremsverhalten: Die Einstellwerte (CVs) deiner Loks liest und änderst du am Programmiergleis.</p></article>
+        <article><h3>Nothalt</h3><p>Der rote Knopf bleibt unten auf jeder Seite sichtbar und stoppt alle Loks, egal wo du gerade bist.</p></article>
       </div>
       <h3 class="morehead">Und außerdem</h3>
       <ul class="more">
+        <li><b>Mitfahrer mit eigenem Konto.</b> Kinder und Gäste dürfen fahren und schalten. Gleisplan, Fahrplan und Decoder-Einstellungen bleiben beim Admin.</li>
+        <li><b>Tastenbelegung aus Vorlagen.</b> Für ausgewählte Modelle von Piko, Trix und Roco trägst du die Tastenbeschriftung mit einem Klick aus der Herstelleranleitung ein. Eigene Namen bleiben änderbar.</li>
         <li><b>Automatik für jede Lok.</b> Zum Beispiel Licht an, sobald die Lok anfährt, oder ein Pfiff beim Anhalten.</li>
         <li><b>Erfolge sammeln.</b> Zehnmal angefahren, zehn Fahrplanfahrten geschafft: Dafür gibt es Punkte, und ein neuer Erfolg erscheint mit Feuerwerk und als kleine Meldung am Rand, die nach ein paar Sekunden von selbst verschwindet.</li>
         <li><b>Tag- und Nachtansicht.</b> Hell für den Tag, dunkel für den Abend an der Anlage.</li>
@@ -339,7 +368,6 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
 
   <section id="film">
     <div class="wrap">
-      <p class="label">Bedienung im Film</p>
       <h2>So fühlt sich das an</h2>
       <p class="intro">Eine echte Aufnahme der Oberfläche: anmelden, Anlage einschalten, Lok anlegen und per Vorlage beschriften, losfahren, Fahren und Stellwerk nebeneinander, Kamera zuschalten, Fahrplan, Tag und Nacht, Abfahrtstafel und Nothalt. Gut eine Minute.</p>
       <div class="film">
@@ -355,7 +383,6 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
 
   <section id="brauchst">
     <div class="wrap">
-      <p class="label">Was du brauchst</p>
       <h2>Drei Dinge, zwei hast du schon</h2>
       <div class="needs">
         <div class="need"><h3>Eine Z21</h3><p>Die Digitalzentrale von Roco/Fleischmann, an dein Heimnetz angeschlossen.</p></div>
@@ -367,7 +394,6 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
 
   <section id="start">
     <div class="wrap">
-      <p class="label">So geht es los</p>
       <h2>In drei Halten zur ersten Fahrt</h2>
       <ol class="steps">
         <li><h3>Einrichten</h3><p>OpenStellwerk wird einmal auf dem kleinen Rechner eingerichtet. Für den Raspberry Pi gibt es dafür ein fertiges Einrichtungsprogramm, das auch nach deinem Passwort fragt. Die aktuelle Version lädst du <a href="https://github.com/zap2021/openstellwerk/releases/latest" rel="noopener">auf GitHub unter „Releases“ herunter</a> (Quellcode als ZIP oder tar.gz).</p></li>
@@ -380,7 +406,6 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
 
   <section id="fragen">
     <div class="wrap">
-      <p class="label">Fragen</p>
       <h2>Was Modellbahner zuerst wissen wollen</h2>
       <div class="faq">
         <details open><summary>Ist das schon an echten Anlagen erprobt?</summary><p>Erst zum Teil. OpenStellwerk hält sich an die offizielle Beschreibung der Z21 und ist gegen eine nachgebaute Zentrale im Rechner geprüft, dazu kurz an einer z21 start. Auch das Auslesen und Ändern der Netzwerk-Einstellungen der Zentrale ist dort geprüft. Prüfe bei deiner ersten Fahrt Gleisspannung, Fahren und das Lesen am Programmiergleis in Ruhe mit einer Lok.</p></details>
@@ -391,7 +416,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
         <details><summary>Kann ich die IP-Adresse der Z21 in OpenStellwerk ändern?</summary><p>Ja. In der Verwaltung siehst du IP-Adresse, Maske und Gateway der Zentrale. Das Ändern ist ab Werk ausgeschaltet und muss auf dem Raspberry Pi freigegeben werden. Die neue Adresse gilt erst nach einem Kaltstart der Z21 (Versorgungsspannung kurz trennen). Danach trägst du sie in OpenStellwerk ein.</p></details>
         <details><summary>Kann ich damit die Firmware meiner Z21 oder Decoder aktualisieren?</summary><p>Nein. Das bleibt bewusst dem Programm des Herstellers überlassen, denn ein Fehler dabei kann ein Gerät unbrauchbar machen.</p></details>
         <details><summary>Was passiert mit meinen Daten?</summary><p>Loknamen, Gleisplan und Fahrplan liegen auf deinem kleinen Rechner zu Hause, nicht im Internet. Mit einem Klick lädst du eine Sicherung herunter und spielst sie bei Bedarf wieder ein.</p></details>
-        <details><summary>Geht im Notfall alles sofort aus?</summary><p>Der Nothalt steht auf jeder Seite oben und stoppt alle Loks. Fällt die Verbindung zur Zentrale aus, stellt OpenStellwerk keine Fahrstraßen mehr und löst keine auf.</p></details>
+        <details><summary>Geht im Notfall alles sofort aus?</summary><p>Der Nothalt steht unten auf jeder Seite und stoppt alle Loks. Fällt die Verbindung zur Zentrale aus, stellt OpenStellwerk keine Fahrstraßen mehr und löst keine auf.</p></details>
       </div>
     </div>
   </section>
@@ -399,8 +424,14 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
 
 <footer>
   <div class="wrap">
-    <span>OpenStellwerk, früher „Z21 Web“ · Version 0.14.1 · <a href="https://openstellwerk.de">openstellwerk.de</a> · <a href="https://github.com/zap2021/openstellwerk">Quellcode auf GitHub</a> · <a href="mailto:mail@openstellwerk.de">mail@openstellwerk.de</a> · <a href="hilfe.html">Hilfe</a> · <a href="impressum.html">Impressum</a> · <a href="datenschutz.html">Datenschutz</a></span>
-    <span>Z21 ist eine Marke von Roco. Dieses Projekt ist unabhängig vom Hersteller.</span>
+    <ul>
+      <li><a href="hilfe.html">Hilfe</a></li>
+      <li><a href="https://github.com/zap2021/openstellwerk">Quellcode auf GitHub</a></li>
+      <li><a href="mailto:mail@openstellwerk.de">mail@openstellwerk.de</a></li>
+      <li><a href="impressum.html">Impressum</a></li>
+      <li><a href="datenschutz.html">Datenschutz</a></li>
+    </ul>
+    <p>OpenStellwerk, früher „Z21 Web“ · Version 0.14.1. Z21 ist eine Marke von Roco. Dieses Projekt ist unabhängig vom Hersteller.</p>
   </div>
 </footer>
 
@@ -417,7 +448,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
   var TPL = [
     { o: 0, n: "RE 1", l: "RE 1", d: "Bergstadt", g: 2 },
     { o: 4, n: "IC", l: "IC", d: "Seehafen", g: 1 },
-    { o: 5, n: "Güterzug", l: "Gz", d: "Rangierbahnhof", g: 3 },
+    { o: 5, n: "Güterzug", l: "Gz", d: "Kieswerk", g: 3 },
     { o: 9, n: "RE 2", l: "RE 2", d: "Talbrück", g: 1 }
   ];
   var memo = [];
@@ -513,7 +544,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
     pf: [0, $("pf1"), $("pf2"), $("pf3")], st: [0, $("st1"), $("st2"), $("st3")], lb: [0, $("lb1"), $("lb2"), $("lb3")],
     sg: [0, $("sg1"), $("sg2"), $("sg3")], d: [0, $("d1"), $("d2"), $("d3")], a: [0, $("a1"), $("a2"), $("a3")], sge: $("sge")
   };
-  var STXT = { plan: "geplant", ready: "bereit", "in": "fährt ein", route: "Fahrstraße steht", wait: "wartet, Ausfahrt belegt", out: "Ausfahrt" };
+  var STXT = { plan: "geplant", ready: "bereit", "in": "fährt ein", route: "Fahrt frei", wait: "wartet", out: "Ausfahrt" };
 
   function setOn(el, cls, on) { if (el.classList.contains(cls) !== on) el.classList.toggle(cls, on); }
 
@@ -571,7 +602,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
         if (s2 === "out" || s2 === "route") cls += " go";
         if (late && (s2 === "wait" || s2 === "route" || s2 === "out")) { txt = "+" + Math.ceil(x.dep - x.due) + " · " + txt; if (s2 !== "wait") cls += " late"; }
         var chg = prevState[x.k] && prevState[x.k] !== s2 ? ' class="ch"' : "";
-        html += "<tr" + chg + "><td class=\"t\">" + fmt(x.due) + "</td><td class=\"d\">" + x.name + "</td><td>" + x.d + "</td><td class=\"g\">" + x.g + "</td><td class=\"" + cls + "\">" + txt + "</td></tr>";
+        html += "<tr" + chg + "><td class=\"t\">" + fmt(x.due) + "</td><td class=\"d\">" + x.name + "<small>" + x.d + "</small></td><td class=\"z\">" + x.d + "</td><td class=\"g\">" + x.g + "</td><td class=\"" + cls + "\">" + txt + "</td></tr>";
       }
       rowsEl.innerHTML = html;
       for (var kk in states) prevState[kk] = states[kk];
@@ -610,9 +641,28 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
   }
   try { initPaths(); update(tm); } catch (err) { /* Seite bleibt mit der statischen Tafel lesbar */ }
   if ("IntersectionObserver" in window) {
-    new IntersectionObserver(function (es) { boardVisible = es[0].isIntersecting || false; if (boardVisible) dirty = true; }, { threshold: 0 }).observe($("trk"));
+    var seen = {};
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { seen[e.target.id] = e.isIntersecting; });
+      boardVisible = !!(seen.trk || seen.board); if (boardVisible) dirty = true;
+    }, { threshold: 0 });
+    io.observe($("trk")); io.observe($("board"));
   }
   requestAnimationFrame(frame);
+
+  // Schmaler Bildschirm: nur Bahnsteige und Ausfahrt zeigen, dafür lesbar groß
+  if (window.matchMedia) {
+    var narrow = window.matchMedia("(max-width: 540px)");
+    var crop = function () { $("trk").setAttribute("viewBox", narrow.matches ? "430 0 560 190" : "0 0 1200 190"); };
+    crop(); if (narrow.addEventListener) narrow.addEventListener("change", crop);
+  }
+})();
+(function () {
+  var b = document.getElementById("menubtn"), n = document.getElementById("menu");
+  function set(o) { n.classList.toggle("open", o); b.setAttribute("aria-expanded", o ? "true" : "false"); }
+  b.addEventListener("click", function () { set(!n.classList.contains("open")); });
+  n.addEventListener("click", function (e) { if (e.target.closest("a")) set(false); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && n.classList.contains("open")) { set(false); b.focus(); } });
 })();
 </script>
 

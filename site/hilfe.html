@@ -8,6 +8,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/IBMPlexSans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="fonts.css">
+<script>document.documentElement.classList.add("js")</script>
 <style>
 /* Layout: Stelltisch. Heller Pultgrund, schwarze Gleislinie, Abfahrtstafel und Gleisbild laufen live im selben Takt. */
 :root {
@@ -50,17 +51,31 @@
 body { background: var(--bg); color: var(--ink); font: 400 18px/1.6 var(--body); }
 .wrap { max-width: 1120px; margin: 0 auto; padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
 a { color: inherit; text-underline-offset: 3px; }
-a:focus-visible, summary:focus-visible, button:focus-visible { outline: 2px solid var(--lit); outline-offset: 3px; }
+a:focus-visible, summary:focus-visible, button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 h1, h2, h3 { font-family: var(--display); font-weight: 600; line-height: 1.04; margin: 0; text-wrap: balance; }
 p { margin: 0; }
 .label { font: 500 13px/1.3 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 
 /* ---------- Kopf ---------- */
-.top { display: flex; align-items: baseline; gap: 16px; padding-block: 22px; }
+.top { display: flex; align-items: center; gap: 16px; padding-block: 14px; }
+.top .brand { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
+.top .brand .mark { flex: none; }
 .top .name { font: 700 28px/1 var(--display); letter-spacing: .03em; text-transform: uppercase; }
-.top nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 16px; }
-.top nav a { text-decoration: none; color: var(--muted); }
+.top nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 0 22px; font-size: 16px; }
+.top nav a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; color: var(--muted); }
 .top nav a:hover { color: var(--ink); text-decoration: underline; }
+.top nav a.dl { gap: 7px; color: var(--ink); font-weight: 600; }
+.top nav a.dl svg { flex: none; }
+.menubtn { display: none; margin-left: auto; min-height: 44px; font: 600 19px/1 var(--display); letter-spacing: .04em; text-transform: uppercase; padding: 0 16px; border: 2px solid var(--ink); border-radius: 3px; background: transparent; color: var(--ink); cursor: pointer; }
+@media (max-width: 370px) { .top { gap: 8px; } .top .name { font-size: 21px; } .top .brand { gap: 6px; } .menubtn { padding: 0 10px; } }
+@media (max-width: 1080px) {
+  .top { flex-wrap: wrap; }
+  .js .menubtn { display: block; }
+  .top nav { margin-left: 0; width: 100%; }
+  .js .top nav { display: none; }
+  .js .top nav.open { display: block; border-top: 3px solid var(--track); }
+  .js .top nav.open a { display: flex; min-height: 48px; font-size: 18px; color: var(--ink); border-bottom: 1px solid var(--line); }
+}
 
 .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 48px; align-items: end; padding-block: 28px 44px; }
 .hero h1 { font-size: clamp(50px, 7.6vw, 100px); font-weight: 700; letter-spacing: -.01em; text-transform: uppercase; }
@@ -156,7 +171,9 @@ section > .wrap > h2 { font-size: clamp(38px, 5vw, 60px); text-transform: upperc
 .faq details p { padding: 0 0 18px; color: var(--muted); max-width: 40em; }
 
 footer { border-top: 3px solid var(--track); }
-footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22px 34px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+footer .wrap { padding-block: 14px 34px; font-size: 16px; line-height: 1.5; color: var(--muted); }
+footer ul { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 0 26px; }
+footer li a { display: inline-flex; align-items: center; min-height: 44px; }
 
 @media (max-width: 860px) {
   .hero { grid-template-columns: minmax(0, 1fr); gap: 32px; }
@@ -169,7 +186,6 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
   .board { padding: 14px 14px 6px; }
   .board .g, .board col.c-g { display: none; }
   .board col.c-s { width: 44%; }
-  .top nav a.opt { display: none; }
   section { padding-block: 40px; }
   .pause { margin-left: 0; }
 }
@@ -179,7 +195,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; padding-block: 22p
 }
 </style>
 <style>
-main.page{max-width:1000px;margin:0 auto;padding:40px 20px 72px}
+main.page{max-width:1120px;margin:0 auto;padding:24px 20px 72px}
 main.page h1{font-size:48px;text-transform:uppercase;margin:0 0 8px}
 main.page h2{font-size:30px;margin:0 0 10px}
 main.page h3{font-size:21px;margin:22px 0 6px}
@@ -187,12 +203,25 @@ main.page p,main.page li{font-size:17px;line-height:1.6}
 main.page p+p{margin-top:10px}
 main.page ul,main.page ol{margin:8px 0 8px 1.2em;padding:0}
 main.page li{margin:4px 0}
-.back{display:inline-block;margin-bottom:20px}
 .hlead{color:var(--muted);font-size:19px;max-width:44em;margin-bottom:24px}
-.toc{margin-left:0 !important;display:flex;flex-wrap:wrap;gap:8px 10px;margin:0 0 36px;padding:0;list-style:none}
-.toc a{display:inline-block;padding:7px 14px;border:1px solid var(--line);border-radius:3px;background:var(--surface);text-decoration:none;font:500 15px/1.3 var(--mono)}
-.toc a:hover{border-color:var(--lit)}
+.tocbox{position:sticky;top:0;z-index:5;background:var(--bg);border-block:3px solid var(--track)}
+.tocbox summary{cursor:pointer;padding:0 2px;min-height:48px;line-height:48px;font:600 22px/48px var(--display)}
+main.page .toc{margin:0;padding:0 0 8px;list-style:none;max-height:65vh;overflow-y:auto}
+main.page .toc li{margin:0}
+.toc a{display:flex;align-items:center;min-height:44px;border-top:1px solid var(--line);text-decoration:none;font-size:17px;line-height:1.3}
+.toc a:hover{text-decoration:underline}
+.toc a[aria-current]{font-weight:600;box-shadow:inset 4px 0 0 var(--lit);padding-left:12px}
+@media (min-width:960px){
+  .cols{display:grid;grid-template-columns:250px minmax(0,1fr);gap:48px;align-items:start}
+  .tocbox{top:16px;border-bottom:0}
+  .tocbox summary{list-style:none;pointer-events:none}
+  .tocbox summary::-webkit-details-marker{display:none}
+  main.page .toc{max-height:calc(100vh - 90px)}
+  .toc a{min-height:40px;font-size:16px}
+  .hsec:first-child{border-top:3px solid var(--track);padding-top:18px}
+}
 .hsec{padding:28px 0;border-top:2px solid var(--ink);scroll-margin-top:12px}
+@media (max-width:959px){.hsec{scroll-margin-top:50px}.hsec:first-child{border-top:0}}
 .hsec .tip{border-left:4px solid var(--lit);background:var(--surface);padding:10px 14px;margin:14px 0;font-size:16px}
 .hsec kbd,.hsec .k{font:500 15px var(--mono);background:var(--surface);border:1px solid var(--line);border-radius:3px;padding:1px 6px;white-space:nowrap}
 .vid{margin:16px 0 8px}
@@ -208,11 +237,31 @@ table.ht th{color:var(--muted);font-weight:500}
 </style>
 </head>
 <body>
+<header class="wrap top">
+  <a class="brand" href="./"><svg class="mark" viewBox="0 0 100 112" width="36" height="40" aria-hidden="true">
+    <path d="M50 22C60 22 66 30 66 40C66 48 72 52 77 60C82 68 81 80 76 90C70 101 60 106 50 106C40 106 30 101 24 90C19 80 18 68 23 60C28 52 34 48 34 40C34 30 40 22 50 22Z" style="fill:var(--bg);stroke:var(--ink);stroke-width:5;stroke-linejoin:round"/>
+    <circle cx="50" cy="78" r="25" style="fill:var(--lit);opacity:.25"/><circle cx="50" cy="78" r="21" style="fill:none;stroke:var(--ink);stroke-width:2.5"/><circle cx="50" cy="78" r="13" style="fill:var(--lit)"/>
+    <path d="M38 22C38 4 62 4 62 22" style="fill:none;stroke:var(--ink);stroke-width:4;stroke-linecap:round"/><path d="M35 24Q35 14 50 14Q65 14 65 24Z" style="fill:var(--ink)"/><path d="M42 21.5H58" style="stroke:var(--bg);stroke-width:1.5;fill:none"/>
+    <rect x="32" y="24" width="36" height="7" rx="2.5" style="fill:var(--ink)"/><rect x="37" y="103" width="26" height="7" rx="2.5" style="fill:var(--ink)"/><path d="M58 11C62 2 73 2 76 5C74 14 64 17 58 11Z" style="fill:var(--free)"/>
+  </svg><span class="name">OpenStellwerk</span></a>
+  <button class="menubtn" id="menubtn" type="button" aria-expanded="false" aria-controls="menu">Menü</button>
+  <nav id="menu" aria-label="Hauptmenü">
+    <a href="./#funktionen">Was es kann</a>
+    <a href="./#licht">Licht</a>
+    <a href="./#film">Im Film</a>
+    <a href="./#brauchst">Was du brauchst</a>
+    <a href="./#start">So geht es los</a>
+    <a href="./#fragen">Fragen</a>
+    <a href="hilfe.html" aria-current="page">Hilfe</a>
+    <a class="dl" href="https://github.com/zap2021/openstellwerk/blob/main/docs/INSTALLATION-RASPBERRY-PI.md" rel="noopener" title="Schritt-für-Schritt-Anleitung auf GitHub"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span>Installieren</span></a>
+  </nav>
+</header>
 <main class="page">
-<a class="back" href="./">← Zur Projektseite</a>
 <h1>Hilfe</h1>
 <p class="hlead">So bedienst du OpenStellwerk: von der ersten Fahrt über die Einstellungen einer Lok bis zu Stellwerk, Fahrplan, Licht und Verwaltung. Alles lässt sich im Demo-Modus ohne Zentrale ausprobieren.</p>
-<ul class="toc" aria-label="Inhalt">
+<div class="cols">
+<details class="tocbox" id="tocbox"><summary>Inhalt</summary>
+<ul class="toc">
   <li><a href="#start">Erste Schritte</a></li>
   <li><a href="#fahren">Fahren</a></li>
   <li><a href="#beschleunigung">Realistische Beschleunigung</a></li>
@@ -226,6 +275,9 @@ table.ht th{color:var(--muted);font-weight:500}
   <li><a href="#verwaltung">Verwaltung und Sicherung</a></li>
   <li><a href="#hilfe">Probleme und Fragen</a></li>
 </ul>
+</details>
+<script>if (matchMedia("(min-width: 960px)").matches) document.getElementById("tocbox").open = true;</script>
+<div>
 
 <section class="hsec" id="start">
 <h2>Erste Schritte</h2>
@@ -451,6 +503,50 @@ table.ht th{color:var(--muted);font-weight:500}
   <li><b>Fragen und Wünsche:</b> <a href="https://github.com/zap2021/openstellwerk/issues" rel="noopener">Issues auf GitHub</a> oder <a href="mailto:mail@openstellwerk.de">mail@openstellwerk.de</a>.</li>
 </ul>
 </section>
+</div>
+</div>
 </main>
+
+<footer>
+  <div class="wrap">
+    <ul>
+      <li><a href="hilfe.html">Hilfe</a></li>
+      <li><a href="https://github.com/zap2021/openstellwerk">Quellcode auf GitHub</a></li>
+      <li><a href="mailto:mail@openstellwerk.de">mail@openstellwerk.de</a></li>
+      <li><a href="impressum.html">Impressum</a></li>
+      <li><a href="datenschutz.html">Datenschutz</a></li>
+    </ul>
+    <p>OpenStellwerk, früher „Z21 Web“. Z21 ist eine Marke von Roco. Dieses Projekt ist unabhängig vom Hersteller.</p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var b = document.getElementById("menubtn"), n = document.getElementById("menu");
+  function set(o) { n.classList.toggle("open", o); b.setAttribute("aria-expanded", o ? "true" : "false"); }
+  b.addEventListener("click", function () { set(!n.classList.contains("open")); });
+  n.addEventListener("click", function (e) { if (e.target.closest("a")) set(false); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && n.classList.contains("open")) { set(false); b.focus(); } });
+})();
+(function () {
+  // Inhaltsverzeichnis: am Rechner immer offen, am Handy zum Aufklappen
+  var box = document.getElementById("tocbox"), wide = matchMedia("(min-width: 960px)");
+  if (wide.addEventListener) wide.addEventListener("change", function () { box.open = wide.matches; });
+  box.addEventListener("click", function (e) { if (e.target.closest("a") && !wide.matches) box.open = false; });
+  box.querySelector("summary").addEventListener("click", function (e) { if (wide.matches) e.preventDefault(); });
+  // Aktuellen Abschnitt markieren
+  var secs = [].slice.call(document.querySelectorAll(".hsec")), links = {}, now = null;
+  [].forEach.call(box.querySelectorAll("a"), function (a) { links[a.getAttribute("href").slice(1)] = a; });
+  function mark() {
+    var cur = secs[0];
+    secs.forEach(function (s) { if (s.getBoundingClientRect().top < 120) cur = s; });
+    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) cur = secs[secs.length - 1];
+    if (cur === now) return;
+    if (now) links[now.id].removeAttribute("aria-current");
+    now = cur; links[now.id].setAttribute("aria-current", "true");
+  }
+  addEventListener("scroll", mark, { passive: true }); mark();
+})();
+</script>
 </body>
 </html>
