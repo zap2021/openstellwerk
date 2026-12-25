@@ -182,3 +182,13 @@ describe("UpdateService", () => {
     expect(() => b.service.install()).toThrow(/Entwicklungs-Checkout/);
   });
 });
+
+describe("summary", () => {
+  it("does not ask whether the update is blocked: that question reads the station state, which contains the summary", async () => {
+    // As wired in main.ts: blocked() → station.snapshot() → summary(). With a newer version known this used to recurse until the server crashed.
+    const s = setup({ blocked: () => { const state = { update: s.service.summary() }; return state.update.available ? "Es fährt noch eine Lok" : undefined; } });
+    const v = await s.service.check();
+    expect(v).toMatchObject({ available: true, blocked: "Es fährt noch eine Lok" });
+    expect(s.service.summary()).toEqual({ current: "0.3.0", latest: "0.4.0", available: true });
+  });
+});

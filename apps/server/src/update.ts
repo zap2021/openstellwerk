@@ -163,18 +163,19 @@ export class UpdateService {
     this.timer.unref();
   }
 
+  private get available(): boolean { return !!this.latest && compareVersions(this.latest.version, this.cfg.current) > 0; }
+
   view(): UpdateView {
-    const available = !!this.latest && compareVersions(this.latest.version, this.cfg.current) > 0;
+    const available = this.available;
     return {
       current: this.cfg.current, latest: this.latest?.version, notes: this.latest?.notes, available, checkedAt: this.checkedAt, error: this.error,
       phase: this.phase, log: this.log, blocked: available ? this.blockedReason() : undefined, lastUpdate: this.lastUpdate,
     };
   }
 
-  /** Kurzfassung für alle angemeldeten Browser. */
+  /** Kurzfassung für alle angemeldeten Browser. Teil von station.snapshot(), darf deshalb nicht view() fragen: deps.blocked liest selbst den Snapshot. */
   summary(): { current: string; latest?: string; available: boolean } {
-    const v = this.view();
-    return { current: v.current, latest: v.latest, available: v.available };
+    return { current: this.cfg.current, latest: this.latest?.version, available: this.available };
   }
 
   private get api() { return (this.cfg.apiUrl ?? "https://api.github.com").replace(/\/+$/, ""); }
