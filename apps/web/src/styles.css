@@ -665,3 +665,8 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
 .train-graph .name { pointer-events: none; } .train-graph .hit { stroke: transparent; stroke-width: 24; } .train-graph .pick { cursor: pointer; } .train-graph .pick:is(:hover, :focus-visible) .leg { stroke-width: 6; } .train-graph .pick:focus { outline: none; } .train-graph .pick:focus-visible .hit { stroke: color-mix(in srgb, var(--focus) 35%, transparent); }
 .train-graph .conflict { fill: color-mix(in srgb, var(--lamp-red) 35%, transparent); stroke: var(--danger); stroke-width: 1.5; }
 .graph-warn { margin: 10px 0 4px; color: var(--danger); } .graph-conflicts { margin: 0; padding-left: 20px; font-variant-numeric: tabular-nums; }
+
+/* ---- CV-Werte einer Lok ---- */
+.cv-values tr.differs td { background: color-mix(in srgb, var(--warn) 14%, transparent); } .cv-values tr.differs small { color: var(--warn); }
+.cv-values table.grid td, .cv-values table.grid th { padding: 4px 10px 4px 6px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

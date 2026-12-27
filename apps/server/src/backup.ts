@@ -10,6 +10,7 @@ import type { TimetableRunner } from "./timetable.js";
 import type { TrainStore } from "./trains.js";
 import { AutomationStore, type Automation } from "./automations.js";
 import { CalibrationStore, type Calibration } from "./calibration.js";
+import { CvProfileStore, type CvProfile } from "./cv-profiles.js";
 import { validateRules, type LayoutRule, type LayoutRuleStore } from "./layout-rules.js";
 import { parseAchievements, type AchievementStore } from "./achievements.js";
 import { validateScenery, type Scenery } from "@openstellwerk/scenery";
@@ -29,14 +30,15 @@ import { parseUsers, type User, type UserStore } from "./users.js";
  *  - scenery: plan of the layout (houses, tracks, lights)
  *  - lighting: light devices (ESP); what is switched on is not part of it
  *  - calibration: measured speed tables of the locos
+ *  - cvProfiles: CV values the user has read from a decoder and saved
  *  - achievements: score and counters of the layout and of each user
  *  - users: accounts with roles and password hashes (never plain passwords); a backup needs at least one active admin
- * Loco speeds, turnout positions, CVs, clock and network settings live on the Z21 and are not part of it.
+ * Loco speeds, turnout positions, clock and network settings live on the Z21, the CVs in use in the decoders; they are not part of it.
  */
 export const BACKUP_FORMAT = "openstellwerk-backup";
 /** Sicherungen aus der Zeit, als das Projekt noch „z21-web“ hieß, bleiben lesbar. */
 export const LEGACY_BACKUP_FORMAT = "z21-web-backup";
-export const BACKUP_PARTS = ["garage", "layout", "cameras", "trains", "timetable", "locoImages", "automations", "layoutRules", "calibration", "achievements", "users", "scenery", "lighting"] as const;
+export const BACKUP_PARTS = ["garage", "layout", "cameras", "trains", "timetable", "locoImages", "automations", "layoutRules", "calibration", "cvProfiles", "achievements", "users", "scenery", "lighting"] as const;
 export type BackupPart = (typeof BACKUP_PARTS)[number];
 
 export interface Backup {
@@ -55,6 +57,8 @@ export interface Backup {
   layoutRules?: LayoutRule[];
   /** speed tables per loco address */
   calibration?: Record<string, Calibration>;
+  /** saved CV values per loco address */
+  cvProfiles?: Record<string, CvProfile>;
   achievements?: ReturnType<AchievementStore["export"]>;
   users?: User[];
   scenery?: Scenery;
@@ -64,7 +68,7 @@ export interface Backup {
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 
 export class BackupService {
-  constructor(private garage: Garage, private box: SignalBox, private cameras: CameraStore, private trains: TrainStore, private timetable: TimetableRunner, private images: LocoImageStore, private changed: () => void = () => {}, private extras: { automations?: AutomationStore; achievements?: AchievementStore; users?: UserStore; layoutRules?: LayoutRuleStore; calibration?: CalibrationStore; scenery?: SceneryStore; lighting?: DeviceStore; holdLamps?: <T>(f: () => T) => T } = {}) {}
+  constructor(private garage: Garage, private box: SignalBox, private cameras: CameraStore, private trains: TrainStore, private timetable: TimetableRunner, private images: LocoImageStore, private changed: () => void = () => {}, private extras: { automations?: AutomationStore; achievements?: AchievementStore; users?: UserStore; layoutRules?: LayoutRuleStore; calibration?: CalibrationStore; cvProfiles?: CvProfileStore; scenery?: SceneryStore; lighting?: DeviceStore; holdLamps?: <T>(f: () => T) => T } = {}) {}
 
   create(opts: { passwords?: boolean; images?: boolean } = {}): Backup {
     const locoImages: Record<string, string> = {};
@@ -83,6 +87,7 @@ export class BackupService {
       // also when empty: restoring must bring back "none" as well
       ...(this.extras.layoutRules ? { layoutRules: this.extras.layoutRules.list() } : {}),
       ...(this.extras.calibration ? { calibration: this.extras.calibration.all() } : {}),
+      ...(this.extras.cvProfiles ? { cvProfiles: this.extras.cvProfiles.all() } : {}),
       ...(this.extras.achievements ? { achievements: this.extras.achievements.export() } : {}),
       ...(this.extras.scenery ? { scenery: this.extras.scenery.get() } : {}),
       ...(this.extras.lighting ? { lighting: { devices: this.extras.lighting.list() } } : {}),
@@ -146,6 +151,7 @@ export class BackupService {
     const automations = chosen.includes("automations") && this.extras.automations ? (check(() => AutomationStore.parseAll(b.automations)) as ReturnType<typeof AutomationStore.parseAll>) : undefined;
     const layoutRules = chosen.includes("layoutRules") && this.extras.layoutRules ? (check(() => validateRules(b.layoutRules)) as LayoutRule[]) : undefined;
     const calibration = chosen.includes("calibration") && this.extras.calibration ? (check(() => CalibrationStore.parseAll(b.calibration)) as Map<number, Calibration>) : undefined;
+    const cvProfiles = chosen.includes("cvProfiles") && this.extras.cvProfiles ? (check(() => CvProfileStore.parseAll(b.cvProfiles)) as Map<number, CvProfile>) : undefined;
     const achievements = chosen.includes("achievements") && this.extras.achievements ? (check(() => parseAchievements(b.achievements)) as ReturnType<typeof parseAchievements>) : undefined;
 
     const scenery = chosen.includes("scenery") && this.extras.scenery ? (check(() => validateScenery(b.scenery)) as Scenery) : undefined;
@@ -177,6 +183,7 @@ export class BackupService {
     if (automations) { this.extras.automations!.replaceAll(automations); restored.automations = [...automations.values()].reduce((n, l) => n + l.length, 0); }
     if (layoutRules) { this.extras.layoutRules!.replaceAll(layoutRules); restored.layoutRules = layoutRules.length; }
     if (calibration) { this.extras.calibration!.replaceAll(calibration); restored.calibration = calibration.size; }
+    if (cvProfiles) { this.extras.cvProfiles!.replaceAll(cvProfiles); restored.cvProfiles = cvProfiles.size; }
     if (achievements) { this.extras.achievements!.replace(achievements); restored.achievements = Object.keys(achievements.anlage.unlocked).length + Object.keys(achievements.users).length; }
     if (scenery) { this.extras.scenery!.replaceAll(scenery); restored.scenery = scenery.objects.length; }
     if (lightDevices) { this.extras.lighting!.replaceAll({ devices: lightDevices }); restored.lighting = lightDevices.length; }

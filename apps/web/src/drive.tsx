@@ -9,6 +9,7 @@ import { LOCO_PRESETS, findPreset } from "./loco-presets";
 import { Trailing } from "./command";
 import { mayLeave } from "./unsaved";
 import { FN_ICON_IDS, FnIcon, fnIconFor, fnIconLabel, type FnIconId } from "./fn-icons";
+import { CvValues } from "./cv-values";
 import { SmoothSlider } from "./smooth-slider";
 import { UiIcon } from "./ui-icon";
 
@@ -479,6 +480,8 @@ function LocoSettings({ addr, state, run, garage, canAdmin }: { addr: number; st
           Unter „Fahren“ nur beschriftete Funktionen zeigen (gilt für alle Loks in diesem Browser)
         </label>
       </section>
+
+      <CvValues addr={addr} state={state} run={run} />
 
       <details className="set-card set-expert">
         <summary><h3>Zentrale (Experten)</h3><span className="hint">Ausgabeformat, Abfragen und Binärzustand</span></summary>

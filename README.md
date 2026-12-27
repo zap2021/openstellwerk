@@ -277,6 +277,18 @@ Unter **Bedienen → Fahren** lässt sich zu jeder Lok ein kleines Bild hinzufü
 
 **Kamera zuschalten.** Die Kamera steht nicht mehr standardmäßig neben den Bedienfeldern. In der Kopfzeile von „Bedienen“ blendet der Schalter „Kamera“ sie ein und aus; die Einstellung merkt sich der Browser je Gerät, Standard ist aus. Der Schalter erscheint, wenn eine Kamera eingerichtet ist oder die Demo läuft, für Administratoren immer (Einrichtung unter Verwaltung → Kameras).
 
+## CV-Werte einer Lok sichern
+
+Unter **Fahren → Einstellungen → CV-Werte** (Admin) liest OpenStellwerk die Einstellungen eines Decoders aus und sichert sie, etwa bevor du etwas änderst. Nach einem Reset oder Fehlgriff zeigt der Vergleich, was abweicht, und spielt die ausgewählten Werte zurück.
+
+- **Lesen** geht auf dem Programmiergleis oder per RailCom auf dem Hauptgleis. „Wichtige CVs“ sind 1–8, 17–19 und 27–29, weitere gibst du als Bereiche an. CV 257–512 gehen nicht, weil ihr Inhalt von der Seitenwahl (CV 31/32) abhängt.
+- **Zurückspielen** geht nur auf dem Programmiergleis, denn nur dort bestätigt der Decoder jeden Wert. Vorher vergleicht der Server den Hersteller (CV 8). Zwei Loks mit Decodern desselben Herstellers kann er so nicht unterscheiden: Stell nur die richtige Lok auf das Gleis.
+- **Die Adresse** (CV 1, 17, 18, 19, 29) wird nur mit eigenem Häkchen geschrieben, zuletzt und mit CV 29 am Ende. Nie geschrieben werden Version und Hersteller (7, 8), Decodersperre (15, 16) und Seitenwahl (31, 32).
+- **Programmiergleis:** Die übrige Anlage hat dabei keinen Strom. Der Vorgang startet nicht, solange etwas fährt oder Fahrstraßen angefordert sind, und schaltet die Gleisspannung danach nicht von selbst ein. Der Nothalt bricht ihn ab.
+- Die Werte liegen in `cv-profiles.json`, sind Teil der Datensicherung und bleiben erhalten, wenn du die Lok aus der Liste entfernst.
+
+**Mit echter Hardware noch nicht erprobt.** Geprüft ist die Funktion mit Tests und am Simulator. Nimm für den ersten Versuch eine unkritische Lok.
+
 ## Automatik je Lok
 
 Unter **Bedienen → Fahren** hat jede Lok drei Untermenüs: **Fahren** (Fahrpult und Funktionen), **Automatik** und **Einstellungen** (Name, Bild, Beschriftung der Funktionen, Format in der Zentrale, Binärzustand, Lok aus der Zentrale entfernen). Ein Automatismus besteht aus **Auslöser → Bedingungen → Aktionen** (nach dem Muster von Home Assistant):
