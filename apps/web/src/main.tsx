@@ -8,9 +8,11 @@ import "@fontsource/barlow-condensed/latin-500.css";
 import "@fontsource/barlow-condensed/latin-600.css";
 import "@fontsource/barlow-condensed/latin-700.css";
 import "./styles.css";
-import { applyTheme, migrateStorage, storedTheme } from "./theme";
+import "./glass.css";
+import { applyGlass, applyTheme, migrateStorage, storedGlass, storedTheme } from "./theme";
 
 migrateStorage();
 applyTheme(storedTheme());
+applyGlass(storedGlass());
 
 createRoot(document.getElementById("root")!).render(<CrashGuard><App /></CrashGuard>);

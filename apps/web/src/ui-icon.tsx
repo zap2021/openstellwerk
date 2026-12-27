@@ -12,6 +12,7 @@ const paths = {
   camera: "M3 6h12v12H3Zm12 4 6-4v12l-6-4",
   report: "M4 4h16v12h-9l-5 4v-4H4ZM12 7v3m0 3h.01",
   night: "M20 15.5A8 8 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z",
+  glass: "M9 3h12v12H9ZM15 15v6H3V9h6M12 9l3-3m0 6 3-3",
   fullscreen: "M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5",
   exitFullscreen: "M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5",
   logout: "M10 4H4v16h6m-1-8h12m-4-4 4 4-4 4",

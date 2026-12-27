@@ -12,7 +12,7 @@ import { DisplayView, LayoutTab } from "./layout";
 import { CameraSidebar, CameraToggle, useCameraColumn, useCameras } from "./camera";
 import { TimetableOperate } from "./timetable";
 import { useRoute, type OperatePage, type Route } from "./route";
-import { FullscreenButton, MacroBar, NightButton } from "./system";
+import { FullscreenButton, GlassButton, MacroBar, NightButton } from "./system";
 import { ReportButton } from "./feedback";
 import { UiIcon } from "./ui-icon";
 import { ActionDialog } from "./action-dialog";
@@ -118,6 +118,7 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
               {!admin && !profile && camAvailable && <CameraToggle on={cam.on} toggle={cam.toggle} />}
               <ReportButton by={user?.displayName} emergencyStop={emergencyStop} />
               <NightButton />
+              <GlassButton />
               <FullscreenButton />
               {user && (
                 <button type="button" className={`icon-button${profile ? " active" : ""}`} onClick={() => go({ area: "profile" })}

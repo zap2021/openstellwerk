@@ -26,3 +26,18 @@ export function saveTheme(theme: Theme): void {
   applyTheme(theme);
   try { localStorage.setItem("openstellwerk.theme", theme); } catch { /* private mode */ }
 }
+
+/** Glasdesign: durchscheinende Felder über einer unscharfen Bahnlandschaft. Standard; abgeschaltet bleibt das klassische Pult. Je Browser. */
+export function storedGlass(): boolean {
+  try { return localStorage.getItem("openstellwerk.glass") !== "0"; } catch { return true; }
+}
+
+export function applyGlass(on: boolean): void {
+  if (on) document.documentElement.dataset.glass = "";
+  else delete document.documentElement.dataset.glass;
+}
+
+export function saveGlass(on: boolean): void {
+  applyGlass(on);
+  try { localStorage.setItem("openstellwerk.glass", on ? "1" : "0"); } catch { /* private mode */ }
+}

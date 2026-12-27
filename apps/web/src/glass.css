@@ -1,0 +1,71 @@
+/*
+ * Glasdesign (Standard, abschaltbar über den Knopf in der Kopfzeile): <html data-glass>. Liegt vollständig über styles.css.
+ *
+ * backdrop-filter steht nie direkt an .panel: Es würde das Feld zum Bezugsrahmen für fest stehende Kinder (Lichttafel auf dem Handy)
+ * und zur eigenen Ebene (Menüs lägen unter dem nächsten Feld) machen. Die Unschärfe trägt deshalb ein ::before hinter dem Feld.
+ * --field bleibt deckend: Dialoge, Menüs und Hinweise über dem 3D-Plan brauchen einen ruhigen Grund.
+ */
+:root[data-glass] {
+  --radius: 12px; --glass-radius: 20px;
+  --lit: #ffc23d; --on-lit: #1b1300;
+  --bg: #0c1828; --muted: #cdd8e4; --line: rgba(255,255,255,.18); --surface: rgba(255,255,255,.075); --surface-2: rgba(255,255,255,.07); --slot: rgba(4,10,20,.6);
+  --ok: #6fe39a; --danger: #ffaea8; --warn: #ffb454;
+  --field: #1b2d45; --field-2: rgba(255,255,255,.06); --field-fg: #f3f7fb; --field-muted: #cdd8e4; --field-line: rgba(255,255,255,.18); --field-key: rgba(255,255,255,.075);
+  --field-ok: #6fe39a; --field-danger: #ffaea8; --field-warn: #ffb454; --track: #e6eef6;
+  --glass: linear-gradient(155deg, rgba(84,122,172,.34), rgba(34,58,92,.46) 45%); --glass-edge: rgba(255,255,255,.2); --glass-shine: rgba(255,255,255,.36); --glass-drop: rgba(2,8,20,.36);
+  --glass-image: url("./assets/glass-night.webp");
+}
+:root[data-glass][data-theme="day"] {
+  --bg: #d5e2ec; --muted: #2f4356; --line: rgba(20,50,80,.24); --surface: rgba(255,255,255,.5); --surface-2: rgba(255,255,255,.42); --slot: rgba(20,40,62,.8); --slot-ink: #fff;
+  --ok: #14592a; --danger: #a01018; --warn: #7a3c00;
+  --field: #eef4f9; --field-2: rgba(255,255,255,.4); --field-fg: #0f1a24; --field-muted: #2f4356; --field-line: rgba(20,50,80,.24); --field-key: rgba(255,255,255,.55);
+  --field-ok: #14592a; --field-danger: #a01018; --field-warn: #7a3c00; --track: #14283c;
+  --glass: linear-gradient(155deg, rgba(255,255,255,.72), rgba(255,255,255,.56) 45%); --glass-edge: rgba(255,255,255,.85); --glass-shine: #fff; --glass-drop: rgba(40,70,110,.18);
+  --glass-image: url("./assets/glass-day.webp");
+}
+/* Fertig gerechnetes Bild statt SVG-Filter: kostet beim Scrollen nichts */
+:root[data-glass] body::before { content: ""; position: fixed; inset: 0; height: 100lvh; z-index: -2; background: var(--glass-image) center / cover no-repeat; pointer-events: none; }
+
+/* ---- Felder ---- */
+:root[data-glass] :is(.app-header, .operatenav, .panel, .diagram, .login, .route, .card, .release-notes) { background: var(--glass); border: 1px solid var(--glass-edge); }
+:root[data-glass] :is(.app-header, .panel, .diagram, .login) { border-top-color: var(--glass-shine); border-radius: var(--glass-radius); box-shadow: 0 12px 32px var(--glass-drop); }
+:where(:root[data-glass]) :where(.app-header, .operatenav, .panel, .diagram, .login) { position: relative; }
+:root[data-glass] :is(.app-header, .operatenav, .panel, .diagram, .login)::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); pointer-events: none; }
+/* Feld im Feld: keine zweite Scheibe */
+:root[data-glass] .panel :is(.panel:not(.light-panel), .card, .diagram, .route) { background: var(--field-2); box-shadow: none; border-radius: 14px; }
+:root[data-glass] .panel :is(.panel, .diagram)::before, :root[data-glass] .light-panel::before { content: none; }
+:root[data-glass] .route { border-left: 6px solid var(--slot); }
+:root[data-glass] .route:is(.setting, .set, .running) { border-left-color: var(--lit); } :root[data-glass] .route.fault { border-left-color: var(--lamp-red); }
+:root[data-glass] .achievement-banner { background: var(--field); } :root[data-glass] .fn-pick-list { background: var(--field); }
+/* Die Lichttafel liegt über dem 3D-Bild, auf dem Handy über der Liste: deckend */
+:root[data-glass] .light-panel { background: var(--field); }
+@media (max-width: 600px), (max-width: 900px) and (orientation: portrait) { :root[data-glass] .light-panel { border-radius: var(--glass-radius) var(--glass-radius) 0 0; } }
+:root[data-glass] .light-undo { background: #0c1828; }
+:root[data-glass] .app-header { margin-top: 12px; padding: 12px 18px; }
+:root[data-glass] .operatenav { width: fit-content; max-width: 100%; padding: 5px; border-radius: 17px; }
+:root[data-glass] :is(.operatenav, .subnav) button:not(.active) { background: transparent; border-color: transparent; }
+:root[data-glass] .pill { border-radius: 99px; }
+:root[data-glass] option { background: var(--field); color: var(--field-fg); }
+@media (max-width: 600px) { :root[data-glass] .app-header { padding: 10px 12px; } :root[data-glass] .operatenav { width: auto; } }
+
+/* ---- Gewählt = ganz gelb, alles darauf dunkel ---- */
+:root[data-glass] :is(button.active, .areas button.active, .adminnav button.active, .inertia-tile.active) { --muted: var(--on-lit); --ramp: var(--on-lit); --warn: var(--on-lit); background: linear-gradient(180deg, #ffce5c, #ffb42a); border-color: #ffe6a8; color: var(--on-lit); box-shadow: 0 3px 14px rgba(255,180,40,.28), inset 0 1px 0 rgba(255,255,255,.55); }
+:root[data-glass] :is(.loco-item, .inertia-tile, .light-list button, .light-room button).active small { color: var(--on-lit); opacity: .85; }
+:root[data-glass] .light button.active i.lit { background: var(--on-lit); }
+:root[data-glass] .palette .pal.active .trk { stroke: var(--on-lit); } :root[data-glass] .palette .pal.active .lbl { fill: var(--on-lit); }
+
+/* ---- Nothalt bleibt deckend rot ---- */
+:root[data-glass] .estop { background: linear-gradient(180deg, #dd2f36, #c0141c); border-color: rgba(255,255,255,.35); border-radius: 14px; }
+:root[data-glass] .estop-dock { border-radius: 16px; }
+
+/* ---- Regler ---- */
+:root[data-glass] .slider::-webkit-slider-runnable-track { height: 16px; border-radius: 8px; border-color: transparent; background-origin: border-box; background-repeat: no-repeat; }
+:root[data-glass] .slider::-moz-range-track { height: 10px; border-radius: 8px; border-color: transparent; background-origin: border-box; background-repeat: no-repeat; }
+:root[data-glass] .slider::-webkit-slider-thumb { width: 30px; height: 30px; margin-top: -10px; border-radius: 50%; border: 1px solid #fff; background: radial-gradient(circle at 35% 28%, #fff, #ebf3fc 60%, #c8d8ea); box-shadow: 0 3px 10px rgba(0,0,0,.45); }
+:root[data-glass] .slider::-moz-range-thumb { width: 28px; height: 28px; border-radius: 50%; border: 1px solid #fff; background: radial-gradient(circle at 35% 28%, #fff, #ebf3fc 60%, #c8d8ea); box-shadow: 0 3px 10px rgba(0,0,0,.45); }
+
+/* ---- Weniger Transparenz gewünscht: deckende Felder ohne Bild ---- */
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-glass], :root[data-glass][data-theme="day"] { --glass: var(--field); --glass-image: none; }
+  :root[data-glass] :is(.app-header, .operatenav, .panel, .diagram, .login)::before { content: none; }
+}

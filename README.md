@@ -147,7 +147,11 @@ Die Seite bringt ein App-Icon und ein Web-Manifest mit. Auf **iOS/iPadOS** in Sa
 
 Die Oberfläche ist einem Stelltisch nachempfunden: ein dunkles Pult trägt die Tischfelder mit den Inhalten. Zustände leuchten wie am Gleisbildstellwerk: **gelb** = gestellt oder gewählt, gelb blinkend = wird gestellt, **rot** = belegt oder Störung, **grün** nur für Signal „Fahrt“ und Gleisspannung. Gewählte Tasten sind dunkel mit gelbem Leuchtstreifen, die Fahrstufe erscheint als Leuchtband.
 
-Das Mond-Piktogramm **Nachtschaltung** in der Kopfzeile schaltet die Nachtschaltung (dunkle Felder, Standard) aus und ein; ohne sie sind die Felder hell. Die Wahl bleibt je Browser gespeichert. Schrift ist Barlow (SIL Open Font License), sie wird mit der App ausgeliefert und braucht kein Internet. Auf schmalen Bildschirmen bleibt der Nothalt am unteren Rand stehen. Farben und Maße stehen als Variablen am Anfang von `apps/web/src/styles.css`.
+Das Mond-Piktogramm **Nachtschaltung** in der Kopfzeile schaltet die Nachtschaltung (dunkle Felder, Standard) aus und ein; ohne sie sind die Felder hell. Die Wahl bleibt je Browser gespeichert.
+
+Daneben schaltet das Piktogramm mit den zwei Scheiben das **Glasdesign** aus und ein (Standard: ein): durchscheinende Felder über einer unscharfen Bahnlandschaft, bei Tag und Nacht; gewählte Tasten sind darin ganz gelb. Ausgeschaltet erscheint das klassische Pult, auch als sparsamere Wahl für ältere Tablets. Verlangt das Betriebssystem weniger Transparenz, sind die Felder deckend. Die Regeln stehen in `apps/web/src/glass.css`.
+
+Schrift ist Barlow (SIL Open Font License), sie wird mit der App ausgeliefert und braucht kein Internet. Auf schmalen Bildschirmen bleibt der Nothalt am unteren Rand stehen. Farben und Maße stehen als Variablen am Anfang von `apps/web/src/styles.css`.
 
 ## Tests
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { saveTheme, storedTheme, type Theme } from "./theme";
+import { saveGlass, saveTheme, storedGlass, storedTheme, type Theme } from "./theme";
 import { api, type StationState } from "./api";
 import { ifSure } from "./confirm";
 import { UiIcon } from "./ui-icon";
@@ -135,6 +135,18 @@ export function NightButton() {
     <button type="button" className={`icon-button${night ? " active" : ""}`} onClick={toggle} aria-pressed={night}
       aria-label="Nachtschaltung" title={night ? "Nachtschaltung ausschalten (helle Felder)" : "Nachtschaltung einschalten (dunkle Felder)"}>
       <UiIcon name="night" />
+    </button>
+  );
+}
+
+/** Glasdesign ein/aus; aus = klassisches Pult. */
+export function GlassButton() {
+  const [glass, setGlass] = useState(storedGlass);
+  const toggle = () => { saveGlass(!glass); setGlass(!glass); };
+  return (
+    <button type="button" className={`icon-button${glass ? " active" : ""}`} onClick={toggle} aria-pressed={glass}
+      aria-label="Glasdesign" title={glass ? "Glasdesign ausschalten (klassisches Pult)" : "Glasdesign einschalten"}>
+      <UiIcon name="glass" />
     </button>
   );
 }
