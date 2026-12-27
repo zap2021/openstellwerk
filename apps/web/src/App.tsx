@@ -14,6 +14,7 @@ import { TimetableOperate } from "./timetable";
 import { useRoute, type OperatePage, type Route } from "./route";
 import { FullscreenButton, GlassButton, MacroBar, NightButton } from "./system";
 import { ReportButton } from "./feedback";
+import { PhoneButton } from "./phone";
 import { UiIcon } from "./ui-icon";
 import { ActionDialog } from "./action-dialog";
 import { LoadFailed } from "./load-failed";
@@ -117,6 +118,7 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
             <div className="header-tools" role="group" aria-label="Werkzeuge und Konto">
               {!admin && !profile && camAvailable && <CameraToggle on={cam.on} toggle={cam.toggle} />}
               <ReportButton by={user?.displayName} emergencyStop={emergencyStop} />
+              <PhoneButton emergencyStop={emergencyStop} />
               <NightButton />
               <GlassButton />
               <FullscreenButton />

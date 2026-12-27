@@ -1,3 +1,4 @@
+import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
@@ -52,6 +53,7 @@ import { JsonFile } from "./json-file.js";
 import { MonitorLeases } from "./monitor-leases.js";
 import { Z21Client } from "./z21-client.js";
 import { LiveSocket, type RawSocket } from "./live-socket.js";
+import { accessUrls } from "./access.js";
 import { readTls, tlsFilesFromEnv, watchTls } from "./tls.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
@@ -421,6 +423,7 @@ const updates = new UpdateService({
 });
 registerUpdateRoutes(app, updates);
 registerSystemRoutes(app, new SystemInfoService(undefined, dataDir));
+app.get("/api/access", async () => ({ urls: accessUrls({ host: HOST, port: PORT, https: !!tlsFiles, interfaces: networkInterfaces() }) }));
 station.addExtra(() => ({ update: updates.summary(), ...(JsonFile.failingFiles.size ? { unsavedFiles: [...JsonFile.failingFiles] } : {}) }));
 if (setting("UPDATE_CHECK") !== "0") updates.startChecking();
 
