@@ -9,6 +9,7 @@ import { LOCO_PRESETS, findPreset } from "./loco-presets";
 import { Trailing } from "./command";
 import { mayLeave } from "./unsaved";
 import { FN_ICON_IDS, FnIcon, fnIconFor, fnIconLabel, type FnIconId } from "./fn-icons";
+import { SmoothSlider } from "./smooth-slider";
 import { UiIcon } from "./ui-icon";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
@@ -332,21 +333,7 @@ function Throttle({ addr, state, run, garage, fresh }: { addr: number; state: St
         <span className="dir">{actual === 0 ? "steht" : forward ? "vorwärts" : "rückwärts"}{actual > 0 && cal ? `, ≈ ${kmh(cal, actual)} km/h` : ""}</span>
         {target !== undefined && <span className="dir ramp-target"><i className="ramp-swatch" aria-hidden="true" />Ziel {target}</span>}
       </div>
-      <input
-        className="slider"
-        aria-label="Fahrstufe"
-        style={{ "--lo": Math.min(actual, speed) / 126, "--hi": Math.max(actual, speed) / 126 } as React.CSSProperties}
-        type="range"
-        min={0}
-        max={126}
-        value={speed}
-        onChange={(e) => slide(Number(e.target.value))}
-        onPointerUp={release}
-        onPointerCancel={release}
-        onLostPointerCapture={release}
-        onKeyUp={release}
-        onBlur={release}
-      />
+      <SmoothSlider label="Fahrstufe" min={0} max={126} value={speed} actual={actual} onSlide={slide} onRelease={release} />
       <div className="row throttle-actions">
         <div className="throttle-keys" role="group" aria-label="Fahrstufe ändern">
           <button aria-label="Fahrstufe um 10 senken" onClick={() => drive(known - 10, forward)}>−10</button>

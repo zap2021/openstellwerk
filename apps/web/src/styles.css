@@ -170,7 +170,7 @@ header .push { margin-left: auto; }
 /* helles Feld: der Leuchtstreifen sitzt im schwarzen Schlitz */
 :root[data-theme="day"] .trk.set { filter: drop-shadow(0 0 .6px var(--slot)) drop-shadow(0 0 .6px var(--slot)) drop-shadow(0 0 .6px var(--slot)); }
 .trk.unknown { stroke: var(--muted); stroke-width: 3; stroke-dasharray: 4 5; }
-.tile.wanted .trk { stroke: var(--lit); animation: melder 1s steps(1) infinite; }
+.tile.wanted .trk { stroke: var(--lit); animation: melder 1.4s ease-in-out infinite; }
 .mast { stroke: var(--muted); stroke-width: 2; }
 .lamp { stroke: var(--bg); stroke-width: 1.5; } .lamp.stop { fill: var(--lamp-red); } .lamp.go { fill: var(--lamp-green); } .lamp.unknown { fill: var(--muted); }
 .lbl { fill: var(--muted); font-size: 12px; text-anchor: middle; pointer-events: none; } .lbl.big { fill: var(--fg); font-size: 16px; } .lbl.sig { text-anchor: start; }
@@ -188,7 +188,7 @@ header .push { margin-left: auto; }
 .route { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 14px; border-left: 6px solid var(--slot); border-radius: var(--radius); }
 .route .status { margin-left: auto; font-size: 13px; color: var(--muted); }
 .route .msg { flex-basis: 100%; color: var(--danger); }
-.route.setting { border-left-color: var(--lit); animation: melder 1s steps(1) infinite; } .route.setting .status { color: var(--accent); }
+.route.setting { border-left-color: var(--lit); animation: melder 1.4s ease-in-out infinite; } .route.setting .status { color: var(--accent); }
 .route.set, .route.running { border-left-color: var(--lit); } .route.set .status, .route.running .status { color: var(--accent); }
 .route.fault { border-left-color: var(--lamp-red); } .route.fault .status { color: var(--danger); }
 li.open .form.wide { flex-basis: 100%; }
@@ -201,7 +201,7 @@ li.open .form.wide { flex-basis: 100%; }
 .display-routes { display: flex; flex-wrap: wrap; gap: 8px; flex: 1; }
 .chip { padding: 6px 14px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); font-size: 15px; }
 .chip { box-shadow: inset 0 -4px 0 var(--slot); }
-.chip.setting { box-shadow: inset 0 -4px 0 var(--lit); animation: melder 1s steps(1) infinite; } .chip.set, .chip.running { box-shadow: inset 0 -4px 0 var(--lit); }
+.chip.setting { box-shadow: inset 0 -4px 0 var(--lit); animation: melder 1.4s ease-in-out infinite; } .chip.set, .chip.running { box-shadow: inset 0 -4px 0 var(--lit); }
 .chip.fault { box-shadow: inset 0 -4px 0 var(--lamp-red); } .chip.fault { color: var(--danger); border-color: var(--danger); }
 .muted { color: var(--muted); }
 .display .diagram { border: 0; background: var(--surface); padding: 14px; border-radius: var(--radius); }
@@ -349,7 +349,7 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 
 /* ---- Stelltisch: Leuchtband, Blinken, Nothalt ---- */
 @keyframes melder { 50% { opacity: .35; } }
-/* Fahrstufe als Leuchtband im Schlitz; --p (0..1) setzt das Fahrpult */
+/* Fahrstufe als Leuchtband im Schlitz; --lo und --hi (0..1) setzt smooth-slider.tsx bei jedem Bild */
 .slider { touch-action: none; appearance: none; -webkit-appearance: none; height: 36px; border: 0; background: transparent; }
 /* Ist (gelb) bis --lo, dann der Weg zum Ziel (blau) bis --hi; ohne Rampe fallen --lo und --hi zusammen */
 .slider::-webkit-slider-runnable-track { height: 14px; border-radius: 2px; background: linear-gradient(to right, var(--lit) calc(var(--lo, 0) * 100%), var(--ramp) 0 calc(var(--hi, 0) * 100%), var(--slot) 0); border: 3px solid var(--slot); }
@@ -372,7 +372,18 @@ html:has(.estop-dock) { scroll-padding-bottom: calc(76px + env(safe-area-inset-b
   .estop-dock { left: max(12px, env(safe-area-inset-left, 0px)); width: auto; }
   .estop { min-height: 52px; }
 }
+/* Zustände blenden kurz über statt umzuspringen; der Druck auf eine Taste bleibt sofort sichtbar. */
+button, a.button, .chip, .route, .loco-item, .light-room i, .light-list i { transition: background-color .18s ease, border-color .18s ease, color .18s ease, box-shadow .18s ease, opacity .18s ease; }
+button:active { transition-duration: 0s; }
+.trk { transition: stroke .22s ease, stroke-width .22s ease, opacity .22s ease; }
+.lamp { transition: fill .22s ease; }
+dialog[open] { animation: dialog-in .2s ease-out; }
+dialog[open]::backdrop { animation: fade-in .2s ease-out; }
+@keyframes dialog-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes fade-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
+  button, a.button, .chip, .route, .loco-item, .light-room i, .light-list i, .trk, .lamp, .meter > i { transition: none !important; }
+  dialog[open], dialog[open]::backdrop { animation: none !important; }
   .route.setting, .chip.setting, .tile.wanted .trk, .achievement-banner { animation: none; }
   .route.setting { border-left-style: dashed; } .tile.wanted .trk { stroke-dasharray: 6 5; }
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { Light } from "@openstellwerk/scenery";
 import { api, type LightState, type LightView } from "./api";
 import { countText, isLit, kindName, LatestPatch, lightLabel, placeName, statusText, type Place } from "./light-data";
+import { SmoothSlider } from "./smooth-slider";
 import { UiIcon } from "./ui-icon";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
@@ -71,9 +72,7 @@ function Brightness({ name, bri, send }: { name: string; bri: number; send: (bri
   const value = own ?? bri;
   return (
     <div className="light-dim">
-      <input className="slider" type="range" min={1} max={100} value={value} aria-label={`Helligkeit ${name}`} aria-valuetext={`${value} %`}
-      style={{ "--lo": (value - 1) / 99 } as CSSProperties}
-      onChange={(e) => { const v = Number(e.target.value); setOwn(v); send(v); }} />
+      <SmoothSlider label={`Helligkeit ${name}`} min={1} max={100} value={value} valueText={`${value} %`} onSlide={(v) => { setOwn(v); send(v); }} />
       <span aria-hidden="true">{value} %</span>
     </div>
   );
