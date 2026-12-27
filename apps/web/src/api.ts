@@ -26,6 +26,10 @@ export type DecoderState =
       signals: { dccExt: number; aspectIndex: number; signalId: number; initAspect: number }[];
     };
 
+export interface CvJobView {
+  address: number; kind: "read" | "write"; track: "prog" | "main"; total: number; done: number; running: boolean;
+  values: Record<number, number>; failed: Record<number, string>; written: number[]; error?: string;
+}
 export interface StationState {
   connected: boolean;
   host?: string;
@@ -84,6 +88,8 @@ export interface StationState {
   autoDrive?: { jobs: { trainId: string; address: number; routeId: string; phase: "waiting" | "driving" | "braking" }[]; results: { trainId: string; routeId: string; ok: boolean; text: string; ts: number }[] };
   /** Kennlinien je Lokadresse und die laufende Messreihe (apps/server/src/calibration.ts) */
   calibration?: { tables: Record<string, Calibration>; run?: MeasureView };
+  /** laufender oder letzter Vorgang mit CV-Werten (apps/server/src/cv-job.ts) */
+  cvJob?: CvJobView;
   /** Zielfahrstufe je Adresse, nur für Loks, deren Rampe (Trägheit) gerade läuft (apps/server/src/ramp.ts) */
   ramps?: Record<number, number>;
   /** Adressen, die der Server selbst befehligt hat: deren „busy“ heißt nicht „anderer Regler“ */

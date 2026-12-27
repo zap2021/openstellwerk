@@ -68,6 +68,33 @@ it("meldet auch Dateien im Verlauf, die erst später gelesen werden", async () =
   expect(readFileSync(path.join(dir, "a", "scenery.json"), "utf8")).toBe('{"rev":7,"board":');
 });
 
+it("sichert CV-Werte und spielt sie zurück, aber nicht, solange eine Lok fährt", async () => {
+  const idle = async () => { await until(async () => (await call("GET", "/api/state")).json.cvJob?.running === false); return (await call("GET", "/api/state")).json.cvJob; };
+  for (const [cv, v] of [[1, 24], [3, 20], [4, 15], [8, 145], [29, 6]] as const) sim.cvs.set(cv, v);
+  expect((await call("POST", "/api/cv-profiles/24/read", { track: "prog", cvs: [1, 3, 4, 8, 29] })).status).toBe(200);
+  const read = await idle();
+  expect(read.values).toEqual({ 1: 24, 3: 20, 4: 15, 8: 145, 29: 6 });
+  expect((await call("PUT", "/api/cv-profiles/24", { values: read.values })).status).toBe(200);
+  // Reset des Decoders
+  sim.cvs.set(1, 3); sim.cvs.set(3, 2); sim.cvs.set(4, 2);
+  await call("POST", "/api/cv-profiles/24/write", { cvs: [1, 3, 4], withAddress: false });
+  expect((await idle()).written).toEqual([3, 4]);
+  expect([1, 3, 4].map((cv) => sim.cvs.get(cv))).toEqual([3, 20, 15]);
+  await call("POST", "/api/cv-profiles/24/write", { cvs: [1, 3, 4], withAddress: true });
+  expect((await idle()).written).toEqual([1, 29]);
+  expect(sim.cvs.get(1)).toBe(24);
+
+  await call("POST", "/api/power", { on: true });
+  await until(() => other.snapshot().power === "on");
+  await call("POST", "/api/loco/24/drive", { speed: 20, forward: true });
+  await until(async () => (await call("GET", "/api/state")).json.locos.some((l: { address: number; speed: number }) => l.address === 24 && l.speed === 20));
+  const refused = await call("POST", "/api/cv-profiles/24/read", { track: "prog", cvs: [3] });
+  expect(refused.status).toBe(409);
+  expect(refused.json.message).toContain("fährt noch eine Lok");
+  await call("POST", "/api/loco/24/stop", { forward: true });
+  await until(async () => (await real(24)) === 0);
+});
+
 it("warnt bei einem Dutzend offener Browser nicht vor einem Speicherleck", async () => {
   const sockets = Array.from({ length: 12 }, () => new WebSocket(`${base.replace("http", "ws")}/ws`));
   await Promise.all(sockets.map((ws) => new Promise((r) => ws.once("message", r))));

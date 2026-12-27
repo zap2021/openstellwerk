@@ -36,7 +36,7 @@ const MAX_SCAN = 500;
 
 /** A programming failure is a normal outcome (nothing on the track, short circuit), not a server error. */
 const cvFailure = (reason: "noAck" | "shortCircuit") =>
-  Object.assign(new Error(reason === "noAck" ? "No decoder acknowledge" : "Short circuit on programming track"), { statusCode: 422 });
+  Object.assign(new Error(reason === "noAck" ? "No decoder acknowledge" : "Short circuit on programming track"), { statusCode: 422, reason });
 
 /** Flags that are always on. Monitors add their own on demand, because they can create a lot of traffic. */
 const BASE_FLAGS = Broadcast.Basic | Broadcast.SystemState | Broadcast.AllLocos;

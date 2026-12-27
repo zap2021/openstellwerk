@@ -54,6 +54,8 @@ import { MonitorLeases } from "./monitor-leases.js";
 import { Z21Client } from "./z21-client.js";
 import { LiveSocket, type RawSocket } from "./live-socket.js";
 import { accessUrls } from "./access.js";
+import { CvJob, registerCvRoutes } from "./cv-job.js";
+import { CvProfileStore } from "./cv-profiles.js";
 import { readTls, tlsFilesFromEnv, watchTls } from "./tls.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
@@ -105,6 +107,10 @@ app.addHook("preHandler", async (req, reply) => {
   const route = req.routeOptions.url;
   if (route && updates.switching && movesSomething(req.method, route, req.body)) {
     return reply.code(409).send({ statusCode: 409, error: "Conflict", message: "Ein Update wird gerade eingespielt, der Server startet gleich neu. Bitte so lange nichts fahren." });
+  }
+  // Zwei Anfragen zugleich könnten ihre Antworten vertauschen; Einmessen braucht die Fahrspannung
+  if (route && cvJob.active && /^\/api\/(cv|pom|pom-accessory|register|mm-register)\/|^\/api\/(garage\/read-prog|calibration\/run)$/.test(route)) {
+    return reply.code(409).send({ statusCode: 409, error: "Conflict", message: "Es werden gerade CV-Werte gelesen oder geschrieben. Bitte warten oder den Vorgang abbrechen." });
   }
   if (!stamp || !route) return;
   if (movesSomething(req.method, route, req.body) && gate.late(stamp)) {
@@ -276,6 +282,18 @@ const calibrationRunner = new CalibrationRunner(calibrationStore, {
   layout: () => box.get(), drive: (a, sp, f) => station.driveDirect(a, sp, f), changed: later,
   log: (addr, text, ok) => history.add("einmessen", `Lok ${addr}: ${text}`, ok),
 });
+/** Grund, warum die Anlage gerade in Betrieb ist: dann weder Update noch Programmiergleis (es nimmt den Loks den Strom). */
+const inUse = (): string | undefined => (box.routeStates().length ? "Es sind noch Fahrstraßen angefordert; zuerst auflösen"
+  : journeys.list().some((j) => j.status === "waiting" || j.status === "set") ? "Es läuft eine Zielfahrt"
+  : runner.hasRunningDeparture() ? "Es läuft gerade eine Fahrt im Fahrplan"
+  : calibrationRunner.view()?.running ? "Es läuft eine Messreihe"
+  : station.client.connected && station.powered && station.snapshot().locos.some((l) => l.speed > 0) ? "Es fährt noch eine Lok; zuerst anhalten" : undefined);
+const cvProfiles = new CvProfileStore(path.join(dataDir, "cv-profiles.json"));
+const cvJob = new CvJob({
+  read: (cv) => station.readCv(cv), pomRead: (a, cv) => station.pomRead(a, cv), write: (cv, value) => station.writeCv(cv, value),
+  busy: (track) => (!station.client.connected ? "Keine Verbindung zur Zentrale" : track === "prog" ? inUse() : station.powered ? undefined : "Die Gleisspannung ist aus. Bitte erst einschalten."),
+  store: cvProfiles, changed: later, log: (addr, text, ok) => history.add("cv", `Lok ${addr}: ${text}`, ok),
+});
 const trainName = (id: string) => trains.get(id)?.name ?? id;
 const routeStatus = (id: string) => box.routeStates().find((r) => r.routeId === id)?.status;
 const driver = new AutoDriver({
@@ -323,11 +341,12 @@ station.on("state", (st) => {
   for (const id of seenInstances.keys()) if (!list.some((i) => `${i.day}:${i.id}` === id)) seenInstances.delete(id);
 });
 box.onEnded((e) => journeys.onEnded(e));
-station.on("state", (st) => { driver.onState(st); calibrationRunner.onState(st); });
+station.on("state", (st) => { driver.onState(st); calibrationRunner.onState(st); if (!st.connected) cvJob.stop("Verbindung getrennt"); });
 station.on("locoChange", (prev, next) => { driver.onLoco(prev, next); calibrationRunner.onLoco(next); });
 station.on("operator", (c) => {
   driver.onOperator(c);
   calibrationRunner.onOperator(c);
+  if (c.kind === "estop") cvJob.stop("Nothalt");
   // Auch zwischen zwei Abschnitten, wenn gerade kein Fahrauftrag läuft: nach einem Stopp fährt der Server die Lok nicht wieder los.
   if (c.kind === "drive" && c.speed !== 0) return;
   for (const t of trains.list()) if (c.address === undefined || t.address === c.address) journeys.handOver(t.id, c.kind === "estop" ? "Nothalt" : "Von Hand angehalten");
@@ -335,14 +354,16 @@ station.on("operator", (c) => {
 /** Vor dem Trennen, Wechseln oder Beenden: Der Server fährt nichts mehr und hält jede Lok an, die er gefahren hat. */
 async function haltEverything(reason: string) {
   calibrationRunner.stop(reason);
+  cvJob.stop(reason);
   driver.cancelAll(reason);
   automations.settle(true); // a horn that was to sound for two seconds must not sound on without us
   await station.haltDriven();
 }
 setInterval(() => { const st = station.snapshot(); journeys.tick(); driver.onState(st); calibrationRunner.onState(st); }, 1000).unref(); // time limits need a clock
-station.addExtra(() => ({ journeys: journeys.list(), autoDrive: driver.view(), calibration: { tables: calibrationStore.all(), run: calibrationRunner.view() } }));
+station.addExtra(() => ({ journeys: journeys.list(), autoDrive: driver.view(), calibration: { tables: calibrationStore.all(), run: calibrationRunner.view() }, cvJob: cvJob.view() }));
 registerJourneyRoutes(app, journeys);
 registerCalibrationRoutes(app, calibrationStore, calibrationRunner);
+registerCvRoutes(app, cvProfiles, cvJob, (v, min, max, name = "value") => int(v, min, max, name));
 registerTrainRoutes(app, trains, { blockIds: () => new Set((box.get().blocks ?? []).map((b) => b.id)), onRemove: (id) => runner.removeTripsOf(id), hasActiveDeparture: (id) => runner.trainHasActiveDeparture(id) || journeys.isActive(id) });
 box.inUse = () => (journeys.list().some((j) => j.status === "waiting" || j.status === "set") ? "Es läuft eine Zielfahrt; zuerst beenden" : undefined);
 registerTimetableRoutes(app, runner);
@@ -413,11 +434,7 @@ const updates = new UpdateService({
   workDir: path.join(dataDir, "update"),
   current: appVersion,
 }, {
-  blocked: () => (box.routeStates().length ? "Es sind noch Fahrstraßen angefordert; zuerst auflösen"
-    : journeys.list().some((j) => j.status === "waiting" || j.status === "set") ? "Es läuft eine Zielfahrt"
-    : runner.hasRunningDeparture() ? "Es läuft gerade eine Fahrt im Fahrplan"
-    : calibrationRunner.view()?.running ? "Es läuft eine Messreihe"
-    : station.client.connected && station.powered && station.snapshot().locos.some((l) => l.speed > 0) ? "Es fährt noch eine Lok; zuerst anhalten" : undefined),
+  blocked: () => inUse() ?? (cvJob.active ? "Es werden gerade CV-Werte gelesen oder geschrieben" : undefined),
   log: (text, ok) => history.add("update", text, ok),
   restart: () => { setTimeout(() => { void shutdown(75); }, 1500); }, // not 0: systemd (Restart=on-failure) starts the new version
 });
