@@ -34,6 +34,8 @@ export interface Trip {
   routeId: string;
   departure: number;
   dwell: number;
+  /** Fahrzeit in Minuten, nur für den Bildfahrplan; die Automatik richtet sich nicht danach */
+  runtime?: number;
   destination?: string;
   /** The server drives the loco in this direction once the route is set; without it the operator drives. */
   drive?: "forward" | "reverse";

@@ -36,6 +36,11 @@ describe("validateTrips", () => {
   it("rejects over 200 departures", () => {
     expect(() => validateTrips([{ ...ok, departure: 0, repeat: { every: 1, until: 1439 } }])).toThrow(/höchstens 200 Abfahrten/);
   });
+  it("keeps an optional runtime and rejects impossible ones", () => {
+    expect(validateTrips([{ ...ok, runtime: 5 }])[0]!.runtime).toBe(5);
+    expect(validateTrips([{ ...ok, runtime: null }])[0]).not.toHaveProperty("runtime");
+    for (const runtime of [0, 241, 2.5, "5"]) expect(() => validateTrips([{ ...ok, runtime }])).toThrow(/Fahrzeit/);
+  });
   it("rejects ranges", () => {
     expect(() => validateTrips([{ ...ok, dwell: 121 }])).toThrow();
     expect(() => validateTrips([{ ...ok, departure: 1440 }])).toThrow();

@@ -97,6 +97,7 @@ export function validateTrips(input: unknown, ctx?: { trainIds: Set<string>; rou
       departure: int(t.departure, 0, 1439, `${where}: Abfahrt`),
       dwell: t.dwell === undefined ? 0 : int(t.dwell, 0, 120, `${where}: Haltezeit`),
     };
+    if (t.runtime !== undefined && t.runtime !== null) trip.runtime = int(t.runtime, 1, 240, `${where}: Fahrzeit`);
     const destination = text(t.destination, 40, `${where}: Ziel`);
     if (destination) trip.destination = destination;
     if (t.drive !== undefined && t.drive !== null) {
