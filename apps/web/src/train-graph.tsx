@@ -60,7 +60,7 @@ export function TrainGraph({ trips, trains, layout, clock, serverNow, onPick }: 
     const names = new Map(trains.map((t) => [t.id, t.number ?? t.name]));
     const known = trips.filter((t) => names.has(t.trainId));
     const graph = trainGraph(known, layout?.routes ?? [], [...blocks.keys()]);
-    return { blocks, names, graph, suggested: blockOrder(known, layout?.routes ?? [], [...blocks.keys()]), missing: trips.length - known.length + graph.skipped.length };
+    return { blocks, names, graph, suggested: blockOrder(known, layout?.routes ?? [], [...blocks.keys()]), missing: trips.filter((t) => !names.has(t.trainId) || graph.skipped.includes(t.id)).sort((a, b) => a.departure - b.departure).map((t) => `${hhmm(t.departure)} ${names.get(t.trainId) ?? "?"}`) };
   }, [signature]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Das Fenster rückt in Schritten nach, nicht mit jeder Sekunde
@@ -77,7 +77,7 @@ export function TrainGraph({ trips, trains, layout, clock, serverNow, onPick }: 
     if (s) s.scrollLeft = (now - from) * PX_PER_MIN[hours] - s.clientWidth / 4;
   }, [hours, from, drawn]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!drawn && !data.missing) return null;
+  if (!drawn && !data.missing.length) return null;
   const move = (i: number, by: number) => {
     const next = [...order];
     [next[i], next[i + by]] = [next[i + by]!, next[i]!];
@@ -119,7 +119,7 @@ export function TrainGraph({ trips, trains, layout, clock, serverNow, onPick }: 
           </ul>
           {conflicts.length > MAX_LISTED && <p className="hint">und {conflicts.length - MAX_LISTED} weitere in diesem Zeitfenster</p>}
         </>}
-      {data.missing > 0 && <p className="hint warn">{data.missing === 1 ? "1 Fahrt fehlt" : `${data.missing} Fahrten fehlen`} im Bild: Zug, Fahrstraße, Start- oder Zielblock gibt es nicht (mehr).</p>}
+      {data.missing.length > 0 && <p className="hint warn">Nicht im Bild: {data.missing.slice(0, MAX_LISTED).join(", ")}{data.missing.length > MAX_LISTED ? ` und ${data.missing.length - MAX_LISTED} weitere` : ""}. Zug, Fahrstraße, Start- oder Zielblock fehlt.</p>}
     </section>
   );
 }

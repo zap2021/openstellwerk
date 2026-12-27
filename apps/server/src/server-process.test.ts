@@ -74,14 +74,17 @@ it("sichert CV-Werte und spielt sie zurück, aber nicht, solange eine Lok fährt
   expect((await call("POST", "/api/cv-profiles/24/read", { track: "prog", cvs: [1, 3, 4, 8, 29] })).status).toBe(200);
   const read = await idle();
   expect(read.values).toEqual({ 1: 24, 3: 20, 4: 15, 8: 145, 29: 6 });
-  expect((await call("PUT", "/api/cv-profiles/24", { values: read.values })).status).toBe(200);
+  expect((await call("PUT", "/api/cv-profiles/24", { values: read.values, savedAt: 0 })).status).toBe(200);
+  // ein zweites Gerät, das den gesicherten Stand noch nicht kennt, überschreibt ihn nicht
+  expect((await call("PUT", "/api/cv-profiles/24", { values: { 3: 99 }, savedAt: 0 })).status).toBe(409);
+  expect((await call("PUT", "/api/cv-profiles/24", { values: { 3: 99 } })).status).toBe(409);
   // Reset des Decoders
   sim.cvs.set(1, 3); sim.cvs.set(3, 2); sim.cvs.set(4, 2);
   await call("POST", "/api/cv-profiles/24/write", { cvs: [1, 3, 4], withAddress: false });
-  expect((await idle()).written).toEqual([3, 4]);
-  expect([1, 3, 4].map((cv) => sim.cvs.get(cv))).toEqual([3, 20, 15]);
+  expect((await idle()).written).toEqual([]); // Adresse 3 ohne Häkchen
+  expect(sim.cvs.get(3)).toBe(2);
   await call("POST", "/api/cv-profiles/24/write", { cvs: [1, 3, 4], withAddress: true });
-  expect((await idle()).written).toEqual([1, 29]);
+  expect((await idle()).written).toEqual([3, 4, 1, 19, 29]);
   expect(sim.cvs.get(1)).toBe(24);
 
   await call("POST", "/api/power", { on: true });

@@ -27,6 +27,13 @@ export function parseCvRanges(text: string): number[] | undefined {
   return [...out].sort((a, b) => a - b);
 }
 
+/** Adresse, auf die ein Decoder mit diesen Werten hört; undefined, wenn dafür CVs fehlen. */
+export function decoderAddress(v: Values): number | undefined {
+  if (v[29] === undefined) return undefined;
+  if (!(v[29] & 0x20)) return v[1];
+  return v[17] === undefined || v[18] === undefined ? undefined : ((v[17] & 0x3f) << 8) | v[18];
+}
+
 export interface CvRow { cv: number; name?: string; saved?: number; read?: number; differs: boolean; kind: "plain" | "address" | "fixed" }
 
 export function cvRows(saved: Values, read: Values): CvRow[] {
@@ -42,6 +49,8 @@ export function CvValues({ addr, state, run }: { addr: number; state: StationSta
   const url = `/api/cv-profiles/${addr}`;
   const [open, setOpen] = useState(false);
   const [profile, setProfile] = useState<{ values: Values; savedAt: number }>();
+  const [loadError, setLoadError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   const [track, setTrack] = useState<"prog" | "main">("prog");
   const [basic, setBasic] = useState(true);
   const [more, setMore] = useState("");
@@ -51,9 +60,9 @@ export function CvValues({ addr, state, run }: { addr: number; state: StationSta
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    api<{ values: Values; savedAt: number }>("GET", url).then((p) => { if (alive) setProfile(p); }, () => undefined);
+    api<{ values: Values; savedAt: number }>("GET", url).then((p) => { if (alive) { setProfile(p); setLoadError(undefined); } }, (e) => { if (alive) { setProfile(undefined); setLoadError((e as Error).message); } });
     return () => { alive = false; };
-  }, [open, url]);
+  }, [open, url, attempt]);
 
   const job = state.cvJob;
   const mine = job?.address === addr ? job : undefined;
@@ -66,17 +75,20 @@ export function CvValues({ addr, state, run }: { addr: number; state: StationSta
   const writable = (r: CvRow) => r.differs && (r.kind === "plain" || (r.kind === "address" && withAddress));
   const chosen = rows.filter((r) => writable(r) && !skipped.has(r.cv)).map((r) => r.cv);
   const addressDiffers = rows.some((r) => r.differs && r.kind === "address");
+  const found = decoderAddress(read);
+  const foreign = found !== undefined && found !== addr;
   const hasSaved = Object.keys(saved).length > 0, hasRead = Object.keys(read).length > 0;
 
   const save = async () => {
+    if (foreign && !await sure(`Der gelesene Decoder hat die Adresse ${found}, diese Seite gehört zu Lok ${addr}. Seine Werte trotzdem für Lok ${addr} sichern?`)) return;
     const lost = rows.filter((r) => r.differs).length;
     // Nach einem Reset wären sonst genau die Werte weg, die man zurückspielen will
     if (lost && !await sure(`${lost === 1 ? "1 gesicherter Wert weicht" : `${lost} gesicherte Werte weichen`} vom Decoder ab und ${lost === 1 ? "wird" : "werden"} überschrieben. Willst du stattdessen den alten Stand zurückspielen, brich hier ab.`)) return;
-    void run(api<{ values: Values; savedAt: number }>("PUT", url, { values: read }).then(setProfile));
+    void run(api<{ values: Values; savedAt: number }>("PUT", url, { values: read, savedAt: profile?.savedAt }).then(setProfile, (e) => { setAttempt((n) => n + 1); throw e; }));
   };
   const write = async () => {
     const address = withAddress && chosen.some((cv) => ADDRESS.has(cv));
-    if (!await sure(`${chosen.length === 1 ? "1 CV-Wert" : `${chosen.length} CV-Werte`} in den Decoder auf dem Programmiergleis schreiben? Dort darf nur Lok ${addr} stehen.${address ? " Auch die Adresse wird geändert." : ""}`)) return;
+    if (!await sure(`${chosen.length === 1 ? "1 CV-Wert" : `${chosen.length} CV-Werte`} in den Decoder auf dem Programmiergleis schreiben? Dort darf nur Lok ${addr} stehen.${address ? " Auch die Adresse wird geändert; CV 19 und 29 werden danach mitgeschrieben, weil manche Decoder sie dabei verstellen." : ""}`)) return;
     void run(api("POST", `${url}/write`, { cvs: chosen, withAddress }));
   };
   const remove = async () => { if (await sure(`Die gesicherten CV-Werte von Lok ${addr} löschen? Der Decoder bleibt unverändert.`)) void run(api("DELETE", url).then(() => setProfile({ values: {}, savedAt: 0 }))); };
@@ -105,6 +117,10 @@ export function CvValues({ addr, state, run }: { addr: number; state: StationSta
       {!busy && mine?.kind === "write" && <p className="hint" role="status">{mine.written.length ? `Geschrieben und bestätigt: CV ${mine.written.join(", ")}.` : mine.error ? "Es wurde nichts bestätigt geschrieben." : "Nichts zu schreiben, die Werte stimmen schon."}</p>}
       {!busy && mine && Object.keys(mine.failed).length > 0 && <p className="hint warn">{Object.entries(mine.failed).map(([cv, t]) => `CV ${cv}: ${t}`).join("; ")}</p>}
 
+      {!busy && mine && mine.open.length > 0 && <p className="hint warn">Nicht mehr versucht: CV {mine.open.join(", ")}</p>}
+      {!busy && foreign && <p className="hint warn">Der gelesene Decoder hat die Adresse {found}, diese Seite gehört zu Lok {addr}. {found === 3 ? "Nach einem Reset ist das normal, sonst steht" : "Vielleicht steht"} die falsche Lok auf dem Gleis.</p>}
+      {loadError && <div className="row" role="alert"><span className="warn">Die gesicherten Werte ließen sich nicht laden: {loadError}</span><button type="button" onClick={() => setAttempt((n) => n + 1)}>Noch einmal laden</button></div>}
+
       {rows.length > 0 && <div className="table-scroll"><table className="grid">
         <thead><tr><th><span className="sr-only">Zurückspielen</span></th><th>CV</th><th>Bedeutung</th><th>Gesichert</th><th>Im Decoder</th></tr></thead>
         <tbody>{rows.map((r) => (
@@ -115,10 +131,10 @@ export function CvValues({ addr, state, run }: { addr: number; state: StationSta
         ))}</tbody>
       </table></div>}
       {profile && profile.savedAt > 0 && <p className="hint">Gesichert am {new Date(profile.savedAt).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}</p>}
-      {hasSaved && hasRead && saved[8] === undefined && <p className="hint">Zurückspielen geht erst, wenn auch CV 8 (Hersteller) gesichert ist: Daran erkennt OpenStellwerk, ob die richtige Lok auf dem Gleis steht.</p>}
+      {hasSaved && hasRead && saved[8] === undefined && <p className="hint">Zurückspielen geht erst, wenn auch CV 8 (Hersteller) gesichert ist: Hersteller und Adresse schützen davor, die falsche Lok zu beschreiben.</p>}
       {addressDiffers && <label className="check"><input type="checkbox" checked={withAddress} onChange={(e) => setWithAddress(e.target.checked)} /> Auch die Adresse zurückspielen (nach einem Reset nötig)</label>}
       <div className="row">
-        {hasRead && <button type="button" className={hasSaved ? "" : "active"} disabled={busy} onClick={() => void save()}>Gelesene Werte sichern</button>}
+        {hasRead && <button type="button" className={hasSaved ? "" : "active"} disabled={busy || !profile} onClick={() => void save()}>Gelesene Werte sichern</button>}
         {hasSaved && hasRead && <button type="button" disabled={busy || !chosen.length || saved[8] === undefined} onClick={() => void write()}>{chosen.length ? `Zurückspielen (${chosen.length})` : "Zurückspielen"}</button>}
         {hasSaved && <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>Gesicherte Werte löschen</button>}
       </div>

@@ -9,6 +9,7 @@ export interface CvProfile { values: Record<number, number>; savedAt: number }
 
 /** Alles, was die Adresse der Lok bestimmt; wird nur auf ausdrücklichen Wunsch geschrieben. */
 const ADDRESS_CVS = [1, 17, 18, 19, 29];
+export const KEEP_WITH_ADDRESS = [19, 29];
 /** Version, Hersteller (Schreiben löst einen Reset aus), Decodersperre, Seitenwahl */
 const NEVER_WRITE = new Set([7, 8, 15, 16, 31, 32]);
 const MAX_CVS = 300;
@@ -43,9 +44,16 @@ export function writePlan(saved: Record<number, number>, current: Record<number,
   const wanted = chosen.filter((cv) => !NEVER_WRITE.has(cv) && differs(cv));
   const plain = wanted.filter((cv) => !ADDRESS_CVS.includes(cv)).sort((a, b) => a - b);
   const address = withAddress ? ADDRESS_CVS.filter((cv) => wanted.includes(cv)) : [];
-  // Ein Decoder darf beim Schreiben der Adresse CV 19 und 29 selbst ändern: danach immer mitschreiben
-  if (address.length) for (const cv of [19, 29]) if (saved[cv] !== undefined && !address.includes(cv)) address.push(cv);
-  return [...plain, ...address.sort((a, b) => a - b)].map((cv) => ({ cv, value: saved[cv]! }));
+  // Ein Decoder darf beim Schreiben der Adresse CV 19 und 29 selbst ändern: Was nicht zurückgespielt werden soll, bekommt danach seinen bisherigen Wert wieder
+  const kept = address.length ? KEEP_WITH_ADDRESS.filter((cv) => current[cv] !== undefined && !address.includes(cv)) : [];
+  return [...plain, ...[...address, ...kept].sort((a, b) => a - b)].map((cv) => ({ cv, value: kept.includes(cv) ? current[cv]! : saved[cv]! }));
+}
+
+/** Adresse, auf die ein Decoder mit diesen Werten hört; undefined, wenn dafür CVs fehlen. */
+export function decoderAddress(v: Record<number, number>): number | undefined {
+  if (v[29] === undefined) return undefined;
+  if (!(v[29] & 0x20)) return v[1];
+  return v[17] === undefined || v[18] === undefined ? undefined : ((v[17] & 0x3f) << 8) | v[18];
 }
 
 export class CvProfileStore {

@@ -282,16 +282,21 @@ const calibrationRunner = new CalibrationRunner(calibrationStore, {
   layout: () => box.get(), drive: (a, sp, f) => station.driveDirect(a, sp, f), changed: later,
   log: (addr, text, ok) => history.add("einmessen", `Lok ${addr}: ${text}`, ok),
 });
+const locoMoving = () => (station.client.connected && station.powered && station.snapshot().locos.some((l) => l.speed > 0) ? "Es fährt noch eine Lok; zuerst anhalten" : undefined);
 /** Grund, warum die Anlage gerade in Betrieb ist: dann weder Update noch Programmiergleis (es nimmt den Loks den Strom). */
 const inUse = (): string | undefined => (box.routeStates().length ? "Es sind noch Fahrstraßen angefordert; zuerst auflösen"
   : journeys.list().some((j) => j.status === "waiting" || j.status === "set") ? "Es läuft eine Zielfahrt"
   : runner.hasRunningDeparture() ? "Es läuft gerade eine Fahrt im Fahrplan"
   : calibrationRunner.view()?.running ? "Es läuft eine Messreihe"
-  : station.client.connected && station.powered && station.snapshot().locos.some((l) => l.speed > 0) ? "Es fährt noch eine Lok; zuerst anhalten" : undefined);
+  : locoMoving());
 const cvProfiles = new CvProfileStore(path.join(dataDir, "cv-profiles.json"));
-const cvJob = new CvJob({
+const cvJob: CvJob = new CvJob({
   read: (cv) => station.readCv(cv), pomRead: (a, cv) => station.pomRead(a, cv), write: (cv, value) => station.writeCv(cv, value),
-  busy: (track) => (!station.client.connected ? "Keine Verbindung zur Zentrale" : track === "prog" ? inUse() : station.powered ? undefined : "Die Gleisspannung ist aus. Bitte erst einschalten."),
+  // Unterwegs zählt nur, was dem Vorgang schadet: Der Fahrplan fordert auch ohne Gleisspannung Fahrstraßen an und soll ihn nicht abbrechen.
+  busy: (track, running) => (!station.client.connected ? "Keine Verbindung zur Zentrale"
+    : updates.switching ? "Ein Update wird gerade eingespielt"
+    : !running && station.programming ? "Es läuft noch eine andere CV-Abfrage. Bitte in ein paar Sekunden noch einmal versuchen."
+    : track === "prog" ? (running ? locoMoving() : inUse()) : station.powered ? undefined : "Die Gleisspannung ist aus. Bitte erst einschalten."),
   store: cvProfiles, changed: later, log: (addr, text, ok) => history.add("cv", `Lok ${addr}: ${text}`, ok),
 });
 const trainName = (id: string) => trains.get(id)?.name ?? id;

@@ -82,7 +82,7 @@ function PhoneDialog({ close, emergencyStop }: { close: () => void; emergencySto
           {urls!.length > 1 && <label>Dieser Rechner hat mehrere Adressen. Klappt eine nicht, nimm die nächste.
             <select value={chosen} onChange={(e) => { setChosen(Number(e.target.value)); setCopied(false); }}>{urls!.map((u, i) => <option key={u} value={i}>{u}</option>)}</select></label>}
           <p className="phone-url">{url}</p>
-        </> : urls && <p>OpenStellwerk ist nur auf diesem Rechner erreichbar. Für Handys muss der Server mit HOST=0.0.0.0 und einem Passwort gestartet werden.</p>}
+        </> : urls && <p>OpenStellwerk ist gerade nur auf diesem Rechner erreichbar. Entweder ist der Rechner in keinem Netz, oder der Server muss für Handys mit HOST=0.0.0.0 und einem Passwort gestartet werden.</p>}
         {error && <p className="hint warn" role="alert">{error}</p>}
         <div className="row">
           {url && <button type="button" onClick={() => void copy()}>{copied ? "Kopiert" : "Adresse kopieren"}</button>}

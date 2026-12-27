@@ -28,7 +28,7 @@ export type DecoderState =
 
 export interface CvJobView {
   address: number; kind: "read" | "write"; track: "prog" | "main"; total: number; done: number; running: boolean;
-  values: Record<number, number>; failed: Record<number, string>; written: number[]; error?: string;
+  values: Record<number, number>; failed: Record<number, string>; written: number[]; open: number[]; error?: string;
 }
 export interface StationState {
   connected: boolean;

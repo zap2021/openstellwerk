@@ -28,7 +28,7 @@ describe("Bildfahrplan, Anzeige", () => {
     expect(html([trip({ runtime: 5 })])).not.toContain("leg assumed");
   });
   it("nennt Fahrten, die sich nicht zeichnen lassen", () => {
-    expect(html([trip(), trip({ id: "t2", trainId: "weg" }), trip({ id: "t3", routeId: "weg" })])).toContain("2 Fahrten fehlen im Bild");
+    expect(html([trip(), trip({ id: "t2", trainId: "weg" }), trip({ id: "t3", routeId: "weg" })])).toContain("Nicht im Bild: 08:00 ?, 08:00 RE 1.");
   });
   it("beschreibt Konflikte in Worten", () => {
     const n = (id: string) => ({ z1: "RE 1", z2: "S 2", a: "Zufahrt", b: "Gleis 1" })[id] ?? "?";

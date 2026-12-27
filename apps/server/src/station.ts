@@ -580,8 +580,15 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   }
 
   /* ---- programming ---- */
+  /** Einzelne CV-Anfragen, auf deren Antwort noch gewartet wird. Antworten nennen nur die CV, nicht die Anfrage: nie zwei zugleich. */
+  private cvWaiting = 0;
+  get programming(): boolean { return this.cvWaiting > 0; }
+  private async cvRequest(frame: Buffer, cv: number, timeout: number) {
+    this.cvWaiting++;
+    try { return await this.client.request(frame, (m) => (m.type === "cv" && m.cv === cv) || m.type === "cvError", timeout); } finally { this.cvWaiting--; }
+  }
   private async cvReply(frame: Buffer, cv: number, timeout = 10_000) {
-    const m = await this.client.request(frame, (m) => (m.type === "cv" && m.cv === cv) || m.type === "cvError", timeout);
+    const m = await this.cvRequest(frame, cv, timeout);
     if (m.type === "cvError") throw cvFailure(m.reason);
     return m.type === "cv" ? m.value : 0;
   }
@@ -764,12 +771,12 @@ export class Station extends EventEmitter<{ state: [StationState]; loconet: [Loc
   }
 
   async readCv(cv: number) {
-    const m = await this.client.request(cmd.cvRead(cv), (m) => (m.type === "cv" && m.cv === cv) || m.type === "cvError", 10_000);
+    const m = await this.cvRequest(cmd.cvRead(cv), cv, 10_000);
     if (m.type === "cvError") throw cvFailure(m.reason);
     return m.type === "cv" ? m.value : 0;
   }
   async writeCv(cv: number, value: number) {
-    const m = await this.client.request(cmd.cvWrite(cv, value), (m) => (m.type === "cv" && m.cv === cv) || m.type === "cvError", 10_000);
+    const m = await this.cvRequest(cmd.cvWrite(cv, value), cv, 10_000);
     if (m.type === "cvError") throw cvFailure(m.reason);
     return m.type === "cv" ? m.value : 0;
   }

@@ -30,8 +30,9 @@ describe("Schreibplan", () => {
   it("schreibt die Adresse auf Wunsch zuletzt, CV 29 ganz am Ende", () => {
     expect(writePlan(saved, now, all, true).map((w) => w.cv)).toEqual([3, 1, 17, 29]);
   });
-  it("schreibt CV 19 und 29 nach einer neuen Adresse immer mit", () => {
-    expect(writePlan({ 1: 3, 19: 0, 29: 6 }, { 1: 4, 19: 0, 29: 6 }, [1], true)).toEqual([{ cv: 1, value: 3 }, { cv: 19, value: 0 }, { cv: 29, value: 6 }]);
+  it("stellt CV 19 und 29 nach einer neuen Adresse wieder her, abgewählte mit dem Wert aus dem Decoder", () => {
+    expect(writePlan({ 1: 24, 19: 0, 29: 14 }, { 1: 3, 19: 0, 29: 6 }, [1], true)).toEqual([{ cv: 1, value: 24 }, { cv: 19, value: 0 }, { cv: 29, value: 6 }]);
+    expect(writePlan({ 1: 24, 29: 14 }, { 1: 3, 19: 0, 29: 6 }, [1, 29], true).at(-1)).toEqual({ cv: 29, value: 14 });
   });
   it("schreibt weder Reset, Sperre noch Seitenwahl", () => {
     const s = { 7: 1, 8: 1, 15: 1, 16: 1, 31: 1, 32: 1 }, n = { 7: 2, 8: 2, 15: 2, 16: 2, 31: 2, 32: 2 };
