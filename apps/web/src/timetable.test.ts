@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Instance, Status, Train, Trip } from "@openstellwerk/timetable";
 import type { Layout, Route } from "@openstellwerk/protocol/layout";
-import { boardRows, modelNowSkewed, tripRows } from "./timetable";
+import { modelNowSkewed } from "./model-time";
+import { boardRows, toDraft, tripBody, tripRows } from "./timetable";
 
 const trains: Train[] = [{ id: "t1", name: "IC 1", address: 3 }];
 const routes: Route[] = [{ id: "r1", name: "A nach B", steps: [], from: "a", to: "b" }];
@@ -79,5 +80,15 @@ describe("modelNowSkewed", () => {
   });
   it("falls back to the browser clock without a server time", () => {
     expect(modelNowSkewed(clock, 1_000_000 + 1000, undefined, 0)).toBe(8 * 3600 + 20);
+  });
+});
+
+describe("Fahrt im Formular", () => {
+  const trip = { id: "f1", trainId: "z1", routeId: "r1", departure: 480, dwell: 2 };
+  it("behält die Fahrzeit beim Laden und Speichern", () => {
+    expect(tripBody(toDraft({ ...trip, runtime: 5 }))).toMatchObject({ trainId: "z1", routeId: "r1", departure: 480, dwell: 2, runtime: 5 });
+  });
+  it("sendet ohne Angabe keine Fahrzeit", () => {
+    expect(JSON.parse(JSON.stringify(tripBody(toDraft(trip))))).not.toHaveProperty("runtime");
   });
 });

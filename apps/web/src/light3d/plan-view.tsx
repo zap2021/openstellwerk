@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Scenery } from "@openstellwerk/scenery";
 import type { LightingView, StationState } from "../api";
-import { useModelTime } from "../timetable";
+import { useModelTime } from "../model-time";
 import { placeName, type Place } from "../light-data";
 import { UiIcon } from "../ui-icon";
 import { daylightAt } from "./looks";

@@ -7,7 +7,8 @@ import {
 } from "@openstellwerk/protocol/layout";
 import { api, stationKey, type StationState } from "./api";
 import { AchievementBanner } from "./achievements";
-import { DepartureBoard, formatHMS, useModelTime } from "./timetable";
+import { useModelTime } from "./model-time";
+import { DepartureBoard, formatHMS } from "./timetable";
 import { sure } from "./confirm";
 import { UiIcon } from "./ui-icon";
 

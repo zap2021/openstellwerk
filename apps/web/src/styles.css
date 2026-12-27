@@ -647,3 +647,21 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
 .qr { width: 240px; max-width: 100%; aspect-ratio: 1; align-self: center; border-radius: 8px; }
 .phone-url { align-self: center; font-weight: 600; font-size: 17px; overflow-wrap: anywhere; user-select: all; }
 @media (max-width: 600px) { .phone-button { display: none; } }
+
+/* ---- Bildfahrplan: Gelb ist die Uhr, Rot sind Konflikte; Züge bekommen andere Farben und ihren Namen ---- */
+.train-graph { --t0: #7dbbff; --t1: #6fe39a; --t2: #d3aaff; --t3: #dcc09a; --t4: #74dfe3; --t5: #dfe6ec; min-width: 0; grid-column: 1 / -1; }
+:root[data-theme="day"] .train-graph { --t0: #1f5fb8; --t1: #1b6f33; --t2: #7a3bb5; --t3: #7a4d14; --t4: #0b6872; --t5: #3a4652; }
+.graph-frame { display: grid; grid-template-columns: auto minmax(0, 1fr); margin-top: 8px; }
+.graph-blocks { list-style: none; margin: 0; padding: 0 10px 0 0; width: clamp(84px, 14vw, 150px); font-size: 13px; } .graph-blocks.sorting { width: clamp(170px, 24vw, 230px); }
+.graph-blocks li { display: flex; align-items: center; gap: 4px; } .graph-blocks span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graph-blocks button { min-height: 40px; min-width: 36px; padding: 0; }
+.graph-scroll { position: relative; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; } .graph-scroll svg { display: block; }
+.graph-now { position: absolute; top: 18px; bottom: 0; width: 2px; background: var(--lit); pointer-events: none; }
+.train-graph .grid { stroke: var(--line); stroke-width: 1; } .train-graph .time { fill: var(--muted); font-size: 12px; text-anchor: middle; }
+.train-graph svg .t0 { --c: var(--t0); } .train-graph svg .t1 { --c: var(--t1); } .train-graph svg .t2 { --c: var(--t2); } .train-graph svg .t3 { --c: var(--t3); } .train-graph svg .t4 { --c: var(--t4); } .train-graph svg .t5 { --c: var(--t5); }
+.train-graph .leg { stroke: var(--c); stroke-width: 3; stroke-linecap: round; } .train-graph .leg.assumed { stroke-dasharray: 5 6; }
+.train-graph .stay { stroke: var(--c); stroke-width: 2; opacity: .6; }
+.train-graph svg g text:not(.time) { fill: var(--c); font: 600 13px var(--text); paint-order: stroke; stroke: var(--field); stroke-width: 4px; stroke-linejoin: round; }
+.train-graph .name { pointer-events: none; } .train-graph .hit { stroke: transparent; stroke-width: 24; } .train-graph .pick { cursor: pointer; } .train-graph .pick:is(:hover, :focus-visible) .leg { stroke-width: 6; } .train-graph .pick:focus { outline: none; } .train-graph .pick:focus-visible .hit { stroke: color-mix(in srgb, var(--focus) 35%, transparent); }
+.train-graph .conflict { fill: color-mix(in srgb, var(--lamp-red) 35%, transparent); stroke: var(--danger); stroke-width: 1.5; }
+.graph-warn { margin: 10px 0 4px; color: var(--danger); } .graph-conflicts { margin: 0; padding-left: 20px; font-variant-numeric: tabular-nums; }

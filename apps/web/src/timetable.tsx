@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { formatHHMM, modelNow, parseHHMM, statusText, timeOfDay, type ClockState, type Instance, type Status, type Train, type Trip } from "@openstellwerk/timetable";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { formatHHMM, parseHHMM, statusText, timeOfDay, type Instance, type Status, type Train, type Trip } from "@openstellwerk/timetable";
 import type { Layout, Route } from "@openstellwerk/protocol/layout";
 import { api, type StationState } from "./api";
 import { ifSure } from "./confirm";
 import { imageUrl } from "./loco-image";
 import { JourneyPanel } from "./journeys";
+import { useModelTime } from "./model-time";
+import { TrainGraph } from "./train-graph";
 import { UiIcon } from "./ui-icon";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
@@ -27,13 +29,25 @@ export function tripRows(trips: Trip[], trains: Train[], routes: Route[]): Row[]
   });
 }
 
-interface Draft { id?: string; trainId: string; routeId: string; departure: string; dwell: number; destination: string; drive: "" | "forward" | "reverse"; repeat: boolean; every: number; until: string }
-const EMPTY: Draft = { trainId: "", routeId: "", departure: "08:00", dwell: 2, destination: "", drive: "", repeat: false, every: 30, until: "20:00" };
+interface Draft { id?: string; trainId: string; routeId: string; departure: string; dwell: number; runtime: string; destination: string; drive: "" | "forward" | "reverse"; repeat: boolean; every: number; until: string }
+const EMPTY: Draft = { trainId: "", routeId: "", departure: "08:00", dwell: 2, runtime: "", destination: "", drive: "", repeat: false, every: 30, until: "20:00" };
 
-function toDraft(t: Trip): Draft {
+export function toDraft(t: Trip): Draft {
   return {
-    id: t.id, trainId: t.trainId, routeId: t.routeId, departure: formatHHMM(t.departure), dwell: t.dwell, destination: t.destination ?? "", drive: t.drive ?? "",
+    id: t.id, trainId: t.trainId, routeId: t.routeId, departure: formatHHMM(t.departure), dwell: t.dwell, runtime: t.runtime === undefined ? "" : String(t.runtime), destination: t.destination ?? "", drive: t.drive ?? "",
     repeat: !!t.repeat, every: t.repeat?.every ?? 30, until: t.repeat ? formatHHMM(t.repeat.until) : "20:00",
+  };
+}
+
+/** Fahrt, wie der Server sie erwartet; leere Felder fehlen darin. */
+export function tripBody(draft: Draft) {
+  const until = parseHHMM(draft.until);
+  return {
+    trainId: draft.trainId, routeId: draft.routeId, departure: parseHHMM(draft.departure), dwell: draft.dwell,
+    runtime: draft.runtime.trim() ? Number(draft.runtime) : undefined,
+    destination: draft.destination.trim() || undefined,
+    drive: draft.drive || undefined,
+    repeat: draft.repeat && until !== undefined ? { every: draft.every, until } : undefined,
   };
 }
 
@@ -43,6 +57,7 @@ export function TimetableAdmin({ state, run }: { state: StationState; run: Run }
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [limit, setLimit] = useState(5);
   const [error, setError] = useState<string>();
+  const form = useRef<HTMLDivElement>(null);
   const trains = state.timetable?.trains ?? [];
   const routes = state.layout?.routes ?? [];
   const usable = routes.filter((r) => r.from || r.to);
@@ -63,17 +78,13 @@ export function TimetableAdmin({ state, run }: { state: StationState; run: Run }
   const until = parseHHMM(draft.until);
   const problem = !draft.trainId || !draft.routeId ? "Zug und Fahrstraße wählen"
     : departure === undefined ? "Abfahrt als HH:MM eingeben"
+    : draft.runtime.trim() && !(Number.isInteger(Number(draft.runtime)) && Number(draft.runtime) >= 1 && Number(draft.runtime) <= 240) ? "Fahrzeit von 1 bis 240 min eingeben oder leer lassen"
     : draft.repeat && (until === undefined || until < departure) ? "Takt-Ende als HH:MM nach der Abfahrt eingeben"
     : draft.repeat && draft.every < 1 ? "Takt mindestens 1 min" : undefined;
 
   const save = () => {
     if (problem || departure === undefined) return;
-    const body = {
-      trainId: draft.trainId, routeId: draft.routeId, departure, dwell: draft.dwell,
-      destination: draft.destination.trim() || undefined,
-      drive: draft.drive || undefined,
-      repeat: draft.repeat && until !== undefined ? { every: draft.every, until } : undefined,
-    };
+    const body = tripBody(draft);
     void change(() => (draft.id ? api("PUT", `/api/trips/${draft.id}`, body) : api("POST", "/api/trips", body))).then((ok) => { if (ok) setDraft(EMPTY); });
   };
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft({ ...draft, [k]: v });
@@ -105,7 +116,7 @@ export function TimetableAdmin({ state, run }: { state: StationState; run: Run }
         </div>
         <p className="hint">Ab dieser Verspätung wird eine Fahrt als „verspätet“ gemeldet.</p>
       </aside>
-      <div className="panel">
+      <div className="panel" ref={form}>
         <h2>{draft.id ? "Fahrt bearbeiten" : "Neue Fahrt"}</h2>
         {trains.length === 0 && <p className="hint warn">Zuerst unter „Züge“ einen Zug anlegen.</p>}
         {usable.length === 0 && <p className="hint warn">Keine Fahrstraße mit Start- oder Zielblock vorhanden (Gleisbild bearbeiten).</p>}
@@ -125,6 +136,8 @@ export function TimetableAdmin({ state, run }: { state: StationState; run: Run }
           </label>
           <label>Abfahrt (HH:MM) <input value={draft.departure} placeholder="08:00" onChange={(e) => set("departure", e.target.value)} /></label>
           <label>Halt danach (min) <input type="number" min={0} max={120} value={draft.dwell} onChange={(e) => set("dwell", Number(e.target.value))} /></label>
+          <label>Fahrzeit (min) <input type="number" min={1} max={240} value={draft.runtime} placeholder="geschätzt" onChange={(e) => set("runtime", e.target.value)} />
+            <small className="hint">Nur für den Bildfahrplan. Die Automatik richtet sich nicht danach.</small></label>
           <label className="wide">Anzeigetext (Ziel) <input value={draft.destination} placeholder="z. B. Bergstadt" onChange={(e) => set("destination", e.target.value)} /></label>
           <label className="wide">Lok fahren
             <select value={draft.drive} onChange={(e) => set("drive", e.target.value as Draft["drive"])}>
@@ -149,37 +162,14 @@ export function TimetableAdmin({ state, run }: { state: StationState; run: Run }
           {draft.id && <button className="danger" onClick={() => ifSure("Diese Fahrt löschen?", () => void change(() => api("DELETE", `/api/trips/${draft.id}`)).then((ok) => { if (ok) setDraft(EMPTY); }))}>Löschen</button>}
         </div>
       </div>
+      <TrainGraph trips={data?.trips ?? []} trains={trains} layout={state.layout} clock={state.timetable.clock} serverNow={state.timetable.serverNow}
+        onPick={(id) => { const t = data?.trips.find((x) => x.id === id); if (t) { setDraft(toDraft(t)); form.current?.scrollIntoView({ block: "nearest" }); } }} />
     </section>
   );
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Operation (tab "Fahrplan") and departure board
-
-/**
- * Model time at browser time `browserNow`, but on the server's clock: `serverNow` was the server time when the
- * snapshot arrived at browser time `receivedAt`. Without `serverNow` the browser clock is used as is.
- */
-export function modelNowSkewed(clock: ClockState, browserNow: number, serverNow: number | undefined, receivedAt: number): number {
-  return modelNow(clock, serverNow === undefined ? browserNow : browserNow + (serverNow - receivedAt));
-}
-
-/**
- * Model time in whole seconds; ticks every second while the clock runs, stays put when it is stopped.
- * `serverNow` (from the snapshot) corrects a browser clock that differs from the server's.
- */
-export function useModelTime(clock: ClockState, serverNow?: number): number {
-  const [now, setNow] = useState(() => Date.now());
-  // offset server − browser, captured whenever a snapshot with a new server time arrives
-  const receivedAt = useMemo(() => Date.now(), [serverNow]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    setNow(Date.now());
-    if (!clock.running) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [clock.running, clock.factor, clock.baseModel, clock.baseReal]);
-  return Math.floor(modelNowSkewed(clock, Math.max(now, receivedAt), serverNow, receivedAt));
-}
 
 export interface BoardRow {
   /** React key: instance ids repeat from day to day, so the day is part of it. */
@@ -334,6 +324,7 @@ export function TimetableOperate({ state, run, toAdmin }: { state: StationState;
           ))}
         </ul>
       </div>
+      <TrainGraph trips={trips} trains={tt.trains} layout={layout} clock={clock} serverNow={tt.serverNow} />
     </section>
   );
 }
