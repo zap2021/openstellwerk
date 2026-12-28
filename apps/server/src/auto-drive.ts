@@ -8,7 +8,7 @@ import { cmPerSec, type Calibration } from "./calibration.js";
  * Er stellt selbst nichts: Weichen, Signale und Verriegelung bleiben Sache der Sicherung.
  *
  * Sicherheit:
- *  - Anfahren nur bei gestellter Fahrstraße. Störung oder Auflösung unterwegs: Lok hält sofort.
+ *  - Anfahren nur bei gestellter Fahrstraße, deren Blöcke alle melden. Störung oder Auflösung unterwegs: Lok hält sofort.
  *  - Hält der Bediener die Lok an, wechselt er die Richtung oder löst er den Lok-Nothalt aus, lässt der Automat die
  *    Lok los und fährt nicht wieder an. Ändert der Bediener nur die Geschwindigkeit, hält der Automat trotzdem im Ziel.
  *  - Fällt die Gleisspannung weg (Aus, Nothalt, Kurzschluss), enden alle Aufträge; beim Einschalten fährt nichts von selbst los.
@@ -132,6 +132,9 @@ export class AutoDriver {
 
   has(trainId: string): boolean { return this.jobs.has(trainId); }
 
+  /** true, solange es einen Auftrag gibt. Jeder endet von selbst: wartend mit der Sicherung, fahrend nach `maxRunMs`, kriechend nach der Haltezeit. */
+  get active(): boolean { return this.jobs.size > 0; }
+
   view(): { jobs: DriveView[]; results: DriveResult[] } {
     const cutoff = this.now() - 60_000;
     for (const [id, r] of this.results) if (r.ts < cutoff) this.results.delete(id);
@@ -157,7 +160,16 @@ export class AutoDriver {
       if (!route) { this.giveUp(job, "Fahrstraße gibt es nicht mehr", moving(job)); continue; }
       if (status === "fault") { this.giveUp(job, "Störung der Fahrstraße", moving(job)); continue; }
 
-      if (job.phase === "waiting" && (status === "set" || status === "running")) {
+      const starts = job.phase === "waiting" && (status === "set" || status === "running");
+      if (starts || moving(job)) {
+        // Meldet ein Block der Fahrstraße nichts mehr (Melder oder Kamera ausgefallen), weiß niemand, wo die Lok ist: sofort halten, gar nicht erst anfahren.
+        // Ohne Fahrstraße zählt nur der Block, in dem sie ausrollt; die durchfahrenen hat sie hinter sich.
+        const rest = job.phase === "braking" ? route.to : job.phase === "waiting" ? route.from : undefined;
+        const watched = status === undefined ? [rest] : this.deps.routeBlocks(order.routeId);
+        const silent = (layout.blocks ?? []).find((b) => watched.includes(b.id) && blockOccupied(layout, b, live) === undefined);
+        if (silent) { this.giveUp(job, `Block „${silent.name}“ meldet nichts mehr`, moving(job)); continue; }
+      }
+      if (starts) {
         clearTimeout(job.timer);
         job.haltAt = undefined;
         job.phase = "driving";
@@ -165,14 +177,6 @@ export class AutoDriver {
         this.command(job, order.speed);
         this.deps.changed?.();
         continue;
-      }
-      if (moving(job)) {
-        // Meldet ein Block der Fahrstraße nichts mehr (Melder oder Kamera ausgefallen), weiß niemand, wo die Lok ist: sofort halten.
-        // Ohne Fahrstraße zählt nur der Block, in dem sie ausrollt; die durchfahrenen hat sie hinter sich.
-        const rest = job.phase === "braking" ? route.to : job.phase === "waiting" ? route.from : undefined;
-        const watched = status === undefined ? [rest] : this.deps.routeBlocks(order.routeId);
-        const silent = (layout.blocks ?? []).find((b) => watched.includes(b.id) && blockOccupied(layout, b, live) === undefined);
-        if (silent) { this.giveUp(job, `Block „${silent.name}“ meldet nichts mehr`, true); continue; }
       }
       if (job.phase === "waiting") {
         if (status === undefined && t - job.createdAt > this.graceMs) this.giveUp(job, "Fahrstraße nicht mehr angefordert", moving(job));

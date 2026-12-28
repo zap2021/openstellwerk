@@ -374,7 +374,9 @@ registerJourneyRoutes(app, journeys);
 registerCalibrationRoutes(app, calibrationStore, calibrationRunner);
 registerCvRoutes(app, cvProfiles, cvJob, (v, min, max, name = "value") => int(v, min, max, name));
 registerTrainRoutes(app, trains, { blockIds: () => new Set((box.get().blocks ?? []).map((b) => b.id)), onRemove: (id) => runner.removeTripsOf(id), hasActiveDeparture: (id) => runner.trainHasActiveDeparture(id) || journeys.isActive(id), onPlaced: (address, blockId) => vision.assign(address, blockId) });
-box.inUse = () => (calibrationRunner.view()?.running ? "Es läuft eine Messreihe; zuerst beenden" : journeys.list().some((j) => j.status === "waiting" || j.status === "set") ? "Es läuft eine Zielfahrt; zuerst beenden" : undefined);
+box.inUse = () => (calibrationRunner.view()?.running ? "Es läuft eine Messreihe; zuerst beenden" : journeys.list().some((j) => j.status === "waiting" || j.status === "set") ? "Es läuft eine Zielfahrt; zuerst beenden"
+  // auch nach dem Ende von Fahrstraße und Zielfahrt: Bis zum Halt überwacht der Automat den Zielblock mit diesen Meldern
+  : driver.active ? "Der Server fährt noch eine Lok; warte, bis sie steht, oder halte sie an" : undefined);
 registerTimetableRoutes(app, runner);
 runner.start();
 const demo = new Demo(station, box, 1, runner); // used by /api/connect above, which only runs after start-up

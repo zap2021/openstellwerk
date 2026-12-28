@@ -331,10 +331,10 @@ it("macht Kamerazonen zu Meldern, auch ohne Zentrale, und beendet sich mit einge
   await until(async () => (await state()).cameraZones[0].locos[0]?.address === 8);
   const field = (id: string, x: number, feedback: object) => ({ id, x, y: 0, kind: "straight", rot: 0, feedback });
   expect((await call("PUT", "/api/layout", {
-    cols: 4, rows: 4, routes: [], tiles: [field("k", 0, { bus: "camera", zone: "gleis1" }), field("m", 1, { bus: "rbus", module: 1, input: 1 }), field("n", 2, { bus: "rbus", module: 1, input: 2 })],
+    cols: 4, rows: 4, routes: [{ id: "r", name: "Ausfahrt", from: "b1", to: "b2", steps: [] }], tiles: [field("k", 0, { bus: "camera", zone: "gleis1" }), field("m", 1, { bus: "rbus", module: 1, input: 1 }), field("n", 2, { bus: "rbus", module: 1, input: 2 })],
     blocks: [{ id: "b1", name: "Gleis 1", tileIds: ["k"] }, { id: "b2", name: "Gleis 2", tileIds: ["m"] }, { id: "b3", name: "Gleis 3", tileIds: ["n"] }],
   })).status).toBe(200);
-  const train = (await call("POST", "/api/trains", { name: "RE 1", address: 8 })).json;
+  const train = (await call("POST", "/api/trains", { name: "RE 1", address: 8, drive: { speed: 60, stopDelayMs: 20_000 } })).json;
   await until(async () => (await call("GET", "/api/trains")).json[0].location?.blockId === "b1"); // von der Kamera erkannt
   expect(cam.assigned).toEqual([]);
   expect((await call("PUT", `/api/trains/${train.id}/location`, { blockId: "b1" })).status).toBe(200);
@@ -347,10 +347,28 @@ it("macht Kamerazonen zu Meldern, auch ohne Zentrale, und beendet sich mit einge
   await call("POST", "/api/loco/8/drive", { speed: 0, forward: true });
   expect((await call("POST", "/api/calibration/run", { address: 8, startBlockId: "b2", endBlockId: "b3", distanceCm: 100, steps: [30] })).status).toBe(200);
   const layout = (await call("GET", "/api/layout")).json, backup = (await call("GET", "/api/backup")).json;
-  for (const [method, url, body] of [["PUT", "/api/layout", layout], ["PUT", "/api/zones/gleis1", { mode: "identity" }], ["DELETE", "/api/zones/gleis1", undefined], ["POST", "/api/backup/restore", { backup, parts: ["layout"] }], ["POST", "/api/backup/restore", { backup, parts: ["zones"] }]] as const) {
-    expect([url, await call(method, url, body)]).toMatchObject([url, { status: 409, json: { message: expect.stringContaining("Messreihe") } }]);
-  }
+  const locked = async (why: string) => {
+    for (const [method, url, body] of [["PUT", "/api/layout", layout], ["PUT", "/api/zones/gleis1", { mode: "identity" }], ["DELETE", "/api/zones/gleis1", undefined], ["POST", "/api/backup/restore", { backup, parts: ["layout"] }], ["POST", "/api/backup/restore", { backup, parts: ["zones"] }]] as const) {
+      expect([url, await call(method, url, body)]).toMatchObject([url, { status: 409, json: { message: expect.stringContaining(why) } }]);
+    }
+  };
+  await locked("Messreihe");
   await call("POST", "/api/calibration/stop");
+  // Ebenso, solange der Fahrautomat eine Lok bewegt, auch wenn Fahrstraße und Zielfahrt schon beendet sind und sie nur noch kriecht.
+  await until(async () => (await state()).locos.every((l: { speed: number }) => l.speed === 0));
+  expect((await call("POST", "/api/journeys", { trainId: train.id, targetBlockId: "b2", drive: "forward" })).status).toBe(200);
+  await until(async () => (await state()).autoDrive.jobs[0]?.phase === "driving");
+  sim.extras.setRmBus(1, 1, true);
+  await until(async () => (await state()).autoDrive.jobs[0]?.phase === "braking");
+  cam.set("gleis1", "free");
+  await until(async () => (await state()).journeys[0]?.status === "done");
+  expect(await state()).toMatchObject({ interlocking: [], autoDrive: { jobs: [{ phase: "braking" }] } });
+  await locked("Der Server fährt noch");
+  await call("POST", "/api/loco/8/stop", { forward: true });
+  expect((await call("PUT", "/api/layout", layout)).status).toBe(200); // angehalten: sofort wieder frei
+  sim.extras.setRmBus(1, 1, false);
+  cam.set("gleis1", "occupied", 8);
+  await until(async () => (await state()).cameraZones[0].occupied === true);
   const { zonesRev } = await state();
   expect((await call("PUT", "/api/zones/gleis1", { name: "Gleis eins" })).status).toBe(200);
   await until(async () => (await state()).zonesRev > zonesRev);

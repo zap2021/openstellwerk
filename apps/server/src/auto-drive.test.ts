@@ -273,6 +273,56 @@ describe("AutoDriver", () => {
     expect(driver.view().results[0]!.text).toMatch(/meldet nichts mehr/);
   });
 
+  it("ends every order by itself, whatever phase it is in", () => {
+    const seconds = (s: ReturnType<typeof setup>, n: number, state = liveIn(true, false)) => { for (let i = 0; i < n && s.driver.active; i++) { s.tick(1000); s.driver.onState(state); } };
+    const never = setup(); // the route is never requested
+    never.driver.assign(order());
+    expect(never.driver.active).toBe(true);
+    never.route(undefined);
+    seconds(never, 5);
+    const lost = setup(); // the train never arrives
+    lost.driver.assign(order());
+    lost.route("set");
+    seconds(lost, 302);
+    const creeping = setup();
+    creeping.driver.assign(order({ stopDelayMs: 30_000 }));
+    creeping.route("running");
+    seconds(creeping, 32, liveIn(true, true));
+    expect([never, lost, creeping].map((s) => s.driver.active)).toEqual([false, false, false]);
+    expect(creeping.sent.at(-1)).toBe("3 0 v");
+  });
+
+  it("does not start while a block of the route reports nothing, even if the route already counts as running", () => {
+    for (const status of ["set", "running"]) for (const inputs of [[undefined, true], [true, undefined]]) {
+      const { driver, sent, route, tick } = setup();
+      const gave: string[] = [];
+      (driver as unknown as { deps: { gaveUp: (o: DriveOrder, t: string) => void } }).deps.gaveUp = (_o, t) => { gave.push(t); };
+      driver.assign(order());
+      driver.onState(liveIn(true, false));
+      route(status);
+      driver.onState(liveIn(...inputs));
+      driver.onState(liveIn(true, true));
+      tick(5000);
+      expect(sent).toEqual([]); // the loco stands and stays
+      expect(gave).toEqual([expect.stringMatching(/meldet nichts mehr/)]);
+      expect(driver.has("t")).toBe(false);
+    }
+  });
+
+  it("stops a loco still rolling from the order before at once when a block of the next route reports nothing", () => {
+    const { driver, sent, route, tick } = setup();
+    driver.assign(order({ routeId: "r3" }));
+    route("set");
+    driver.onState(liveIn(true, false, false));
+    driver.onState(liveIn(false, false, true)); // creeping in the target block
+    driver.assign(order());
+    driver.onState(liveIn(true, undefined, false));
+    expect(sent).toEqual(["3 60 v", "3 20 v", "3 0 v"]);
+    tick(5000);
+    driver.onState(liveIn(true, false, false));
+    expect(sent).toHaveLength(3);
+  });
+
   it("while braking after the route was released, still watches the target block, but no longer the blocks it has left", () => {
     const { driver, sent, arrived, route, tick } = setup();
     driver.assign(order());
