@@ -136,6 +136,8 @@ export interface StationState {
   sceneryRev?: number;
   /** Stand der Lichter (lighting.ts); ändert er sich, lädt der Browser sie neu. Mehr steht hier nicht: der Zustand geht bei jeder Lokbewegung an alle. */
   lightRev?: number;
+  /** Stand der Kamerazonen (zones.ts); ändert er sich, lädt der Browser sie neu. */
+  zonesRev?: number;
   /** Zonen der Kameras und die Programme, die sie melden (vision.ts); fehlt ohne Zonen und Quellen. */
   cameraZones?: CameraZoneState[];
   visionSources?: SourceView[];

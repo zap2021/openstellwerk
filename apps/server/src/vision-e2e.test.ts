@@ -60,7 +60,7 @@ async function boot(data: string, env: Record<string, string> = {}): Promise<Chi
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENSTELLWERK|Z21|TLS)_/.test(k)));
   const child = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
     cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),
-    env: { ...clean, PORT: String(port), HOST: "127.0.0.1", DATA_DIR: path.join(dir, data), OPENSTELLWERK_UPDATE_CHECK: "0", LOG_LEVEL: "warn", ...env },
+    env: { ...clean, PORT: String(port), HOST: "127.0.0.1", DATA_DIR: path.join(dir, data), GARAGE_FILE: path.join(dir, data, "garage.json"), OPENSTELLWERK_UPDATE_CHECK: "0", LOG_LEVEL: "warn", ...env },
   });
   for (const s of [child.stdout, child.stderr]) s.on("data", (d) => { log += d; });
   open.push(() => kill(child));
@@ -184,6 +184,7 @@ it("stürzt der Broker ab, gehen Fahrbefehle und Nothalt weiter; die Zonen sind 
   const vision = new VisionService({ link, zones: store, locos: () => [], layout: () => box.get(), accounts: () => broker.names(), changed: () => setImmediate(() => station.notify()) });
   open.push(() => vision.close());
   station.addExtra(() => vision.view());
+  station.on("state", (s) => vision.published(s));
   const seen = () => word(station.snapshot().cameraZones);
   camera(`mqtt://127.0.0.1:${broker.view().port}`, broker.add("decke", "vision").password);
   await until(() => seen() === "---");

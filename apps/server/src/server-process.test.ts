@@ -39,7 +39,7 @@ async function boot(data: string, env: Record<string, string> = {}) {
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENSTELLWERK|Z21|TLS)_/.test(k)));
-  child = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], { cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), env: { ...clean, PORT: String(port), HOST: "127.0.0.1", DATA_DIR: data, UPDATE_CHECK: "0", OPENSTELLWERK_UPDATE_CHECK: "0", LOG_LEVEL: "warn", ...env } });
+  child = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], { cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), env: { ...clean, PORT: String(port), HOST: "127.0.0.1", DATA_DIR: data, GARAGE_FILE: path.join(data, "garage.json"), UPDATE_CHECK: "0", OPENSTELLWERK_UPDATE_CHECK: "0", LOG_LEVEL: "warn", ...env } });
   child.stdout!.on("data", (d) => { log += d; }); child.stderr!.on("data", (d) => { log += d; });
 }
 const exited = () => new Promise<number | null>((r) => { if (child.exitCode !== null) r(child.exitCode); else child.once("exit", (c) => r(c)); });

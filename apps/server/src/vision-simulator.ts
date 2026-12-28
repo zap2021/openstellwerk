@@ -91,7 +91,10 @@ export class VisionSimulator {
     }
     if (what === "drive") this.drives.push(m.locos);
     else if (what === "assign") this.assigned.push(m);
-    else if (what === "error") this.errors.push(m);
+    else if (what === "error") {
+      this.errors.push(m);
+      if (m.code === "bad_message") this.sendStatus(); // etwa nach einem verspäteten letzten Willen: neu anmelden
+    }
     this.onEvent(`${what}: ${text}`);
   }
 

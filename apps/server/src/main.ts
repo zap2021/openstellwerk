@@ -374,7 +374,7 @@ registerJourneyRoutes(app, journeys);
 registerCalibrationRoutes(app, calibrationStore, calibrationRunner);
 registerCvRoutes(app, cvProfiles, cvJob, (v, min, max, name = "value") => int(v, min, max, name));
 registerTrainRoutes(app, trains, { blockIds: () => new Set((box.get().blocks ?? []).map((b) => b.id)), onRemove: (id) => runner.removeTripsOf(id), hasActiveDeparture: (id) => runner.trainHasActiveDeparture(id) || journeys.isActive(id), onPlaced: (address, blockId) => vision.assign(address, blockId) });
-box.inUse = () => (journeys.list().some((j) => j.status === "waiting" || j.status === "set") ? "Es läuft eine Zielfahrt; zuerst beenden" : undefined);
+box.inUse = () => (calibrationRunner.view()?.running ? "Es läuft eine Messreihe; zuerst beenden" : journeys.list().some((j) => j.status === "waiting" || j.status === "set") ? "Es läuft eine Zielfahrt; zuerst beenden" : undefined);
 registerTimetableRoutes(app, runner);
 runner.start();
 const demo = new Demo(station, box, 1, runner); // used by /api/connect above, which only runs after start-up
@@ -436,10 +436,16 @@ const vision = new VisionService({
   ...(foreignLink ? {} : { accounts: () => mqttBroker.names() }),
   changed: later, log: (text, ok) => history.add("kamera", text, ok), file: path.join(dataDir, "vision.json"),
 });
-station.addExtra(() => vision.view());
+station.addExtra(() => ({ ...vision.view(), ...(zoneStore.rev ? { zonesRev: zoneStore.rev } : {}) }));
+zoneStore.onSaved(later); // auch ein neuer Name oder Umriss muss zu allen Browsern
 station.on("locoChange", (_, next) => vision.onLoco(next));
 station.on("locosReset", () => vision.forgetLocos());
-station.on("state", (s) => { if (!s.connected) vision.forgetLocos(); });
+station.on("operator", (c) => { if (c.kind === "estop") vision.halt(c.address); });
+station.on("state", (s) => {
+  if (!s.connected) vision.forgetLocos();
+  else if (s.power !== undefined && s.power !== "on") vision.halt();
+  vision.published(s); // zuletzt: Alle anderen haben diesen Stand dann gesehen
+});
 
 /* ---------- loco pictures ---------- */
 const locoImages = new LocoImageStore(path.join(dataDir, "loco-images"));

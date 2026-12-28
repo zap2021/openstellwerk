@@ -82,6 +82,8 @@ export interface StationState {
   sceneryRev?: number;
   /** Stand der Lichter; ändert er sich, lädt der Browser /api/lighting neu */
   lightRev?: number;
+  /** Stand der Kamerazonen; ändert er sich, lädt der Browser /api/zones neu. Fehlt, solange es nie Zonen gab */
+  zonesRev?: number;
   /** Zonen der Kameras; fehlt `occupied`, ist die Zone unbekannt */
   cameraZones?: CameraZoneState[];
   /** Kamera-Programme, die sich am MQTT-Broker gemeldet haben (apps/server/src/vision.ts) */

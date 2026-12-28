@@ -417,7 +417,7 @@ describe("Kamerazonen", () => {
   beforeEach(() => { zones.replaceAll([]); cameras.replaceAll([{ id: "cam1", name: "Bahnhof", kind: "snapshot", url: "http://cam.local/snap.jpg" }]); camId = "cam1"; });
 
   it("sichert die Zonen und bringt sie zurück", async () => {
-    const z = zones.save({ name: "Gleis 1", cameraId: camId, mode: "occupancy", polygon: square });
+    const z = zones.create({ name: "Gleis 1", cameraId: camId, mode: "occupancy", polygon: square });
     const backup = await get();
     expect(backup.zones).toEqual([z]);
     zones.remove(z.id);
@@ -447,7 +447,7 @@ describe("Kamerazonen", () => {
   });
 
   it("lehnt Kameras ab, wenn eine bestehende Zone ihre Kamera verlöre", async () => {
-    zones.save({ name: "Gleis 1", cameraId: camId, mode: "occupancy", polygon: square });
+    zones.create({ name: "Gleis 1", cameraId: camId, mode: "occupancy", polygon: square });
     const backup = await get();
     const res = await restore({ backup: { ...backup, cameras: [] }, parts: ["cameras"] });
     expect(res.statusCode).toBe(400);
@@ -458,7 +458,7 @@ describe("Kamerazonen", () => {
   });
 
   it("lässt alte Sicherungen ohne Zonen die Zonen unverändert", async () => {
-    const z = zones.save({ name: "Gleis 1", cameraId: camId, mode: "occupancy", polygon: square });
+    const z = zones.create({ name: "Gleis 1", cameraId: camId, mode: "occupancy", polygon: square });
     const { zones: _z, ...old } = await get();
     expect((await restore({ backup: old })).statusCode).toBe(200);
     expect(zones.list()).toEqual([z]);
@@ -476,7 +476,7 @@ describe("Kamerazonen", () => {
   it("spielt Kameras und Zonen vor dem Gleisbild ein, das sie nennt", async () => {
     runner.replaceAll({ trips: [], lateLimit: 5 });
     const using = (zone: string) => ({ ...layout, tiles: [{ id: "g1", x: 0, y: 0, kind: "straight", rot: 0, feedback: { bus: "camera", zone } }] });
-    zones.save({ name: "Alt", cameraId: camId, mode: "occupancy", polygon: square });
+    zones.create({ name: "Alt", cameraId: camId, mode: "occupancy", polygon: square });
     const [old] = zones.list();
     box.save(using(old!.id));
     const backup = await get();

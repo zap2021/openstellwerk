@@ -187,7 +187,9 @@ describe("Frei: was die Folge unterbricht", () => {
     dev.seq = 100;
     dev.report(12_000, seen("free"));
     expect(occ(ev)).toBe(true);
-    dev.report(13_000, seen("free"));
+    dev.report(13_000, seen("free")); // erstes Bild, das sicher jünger ist als der verworfene Report
+    expect(occ(ev)).toBe(true);
+    dev.report(14_000, seen("free"));
     expect(occ(ev)).toBe(false);
   });
 
@@ -220,8 +222,143 @@ describe("Frei: was die Folge unterbricht", () => {
     dev.report(1500, seen("free"), { uptimeMs: 1500 });
     expect(occ(ev)).toBe(true);
     dev.report(2000, seen("free"), { uptimeMs: 2000 });
+    expect(occ(ev)).toBe(true);
+    dev.report(2500, seen("free"), { uptimeMs: 2500 });
     expect(occ(ev)).toBe(false);
   });
+});
+
+describe("Falsches „frei“: Codex-Abläufe", () => {
+  /** Ankunft, uptimeMs, Bildalter, Meldung */
+  type Row = [now: number, uptimeMs: number, ageMs: number, state: string];
+  const play = (dev: Device, rows: Row[]) => rows.map(([now, uptimeMs, ageMs, state]) => { dev.report(now, seen(state), { uptimeMs, cameras: [{ id: "cam", ok: true, ageMs }] }); return occ(dev.ev); });
+
+  it("1: freie Bilder von vor der Belegtmeldung machen nichts frei", () => {
+    const { dev } = setup();
+    expect(play(dev, [[1500, 1500, 0, "occupied"], [1600, 1600, 1500, "free"], [2100, 2100, 1500, "free"], [2600, 2600, 1500, "free"]])).toEqual([true, true, true, true]);
+    // Ab hier sind die Bilder jünger als das mit dem Zug.
+    expect(play(dev, [[3100, 3100, 1500, "free"], [3600, 3600, 1500, "free"], [4100, 4100, 1500, "free"]])).toEqual([true, true, false]);
+  });
+
+  it("1: das gilt auch für unsichere Bilder und für Bilder aus verworfenen oder verlorenen Reports", () => {
+    const late: Row[] = [[1600, 1600, 1500, "free"], [2100, 2100, 1500, "free"], [2600, 2600, 1500, "free"]];
+    const unsure = setup();
+    play(unsure.dev, [[500, 500, 0, "unknown"], [1500, 1500, 0, "unknown"], ...late]);
+    expect(occ(unsure.ev)).toBeUndefined();
+    for (const lose of [(d: Device) => { d.seq++; }, (d: Device) => { d.report(1500, seen("occupied"), { revision: 7 }); }, (d: Device) => { d.report(1500, null); }]) {
+      const { ev, dev } = setup();
+      dev.report(500, seen("unknown"));
+      lose(dev);
+      play(dev, late);
+      expect(occ(ev)).toBeUndefined();
+    }
+  });
+
+  it("2: nach dem Letzten Willen zählt kein Report auf die alte revision", () => {
+    const { ev, dev } = setup();
+    dev.report(0, seen("occupied"));
+    ev.status("decke", { online: false }, 1200);
+    expect(occ(ev)).toBeUndefined();
+    const rest = [dev.raw(1250, seen("free"), { uptimeMs: 100 }), dev.raw(2250, seen("free"), { uptimeMs: 1100 })];
+    for (const [i, raw] of rest.entries()) {
+      expect(ev.takeConfigs(1200 + i * 1000)).toEqual([]); // erst nach neuem Status
+      expect(ev.report("decke", raw, false, 1250 + i * 1000)).toMatchObject([{ code: "bad_message", message: expect.stringMatching(/zuerst ihren Status/) }]);
+      expect(occ(ev)).toBeUndefined();
+    }
+    // Neuer Status: gleiche Sitzung, die Zählung geht weiter, aber nur mit der danach vergebenen revision.
+    const old = dev.raw(0, []).revision;
+    dev.status(3000);
+    expect(dev.report(3100, seen("free"), { revision: old })).toEqual(["stale_revision"]);
+    expect(occ(ev)).toBeUndefined();
+    for (const t of [3600, 4100, 4600, 5100]) dev.report(t, seen("free"));
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("3: eine Lücke in seq unterbricht die Folge, bevor der überholte Report kommt", () => {
+    const { ev, dev } = setup();
+    const at = (now: number, seq: number, state: string) => { dev.report(now, seen(state), { seq }); return occ(ev); };
+    expect([at(0, 1, "free"), at(1000, 3, "free"), at(1050, 2, "occupied")]).toEqual([undefined, undefined, undefined]);
+    expect([at(1500, 4, "free"), at(2000, 5, "free"), at(2500, 6, "free")]).toEqual([undefined, undefined, false]);
+  });
+
+  it("3: eine schon freie Zone bleibt bei einer Lücke frei, eine belegte belegt", () => {
+    for (const state of ["free", "occupied"] as const) {
+      const { ev, dev } = settled(state);
+      dev.seq += 3;
+      dev.report(10_500, seen(state));
+      expect(occ(ev)).toBe(state === "occupied");
+    }
+  });
+
+  it("wird bei zufällig schwankendem Bildalter (300 bis 900 ms) weiter in 1 bis 2 s frei", () => {
+    let x = 1;
+    const random = () => (x = (x * 48271) % 2147483647) / 2147483647;
+    for (let n = 0; n < 500; n++) {
+      const { ev, dev } = settled("occupied");
+      let t = 11_000;
+      for (; occ(ev) !== false && t < 20_000; t += 500) dev.report(t, seen("free"), { cameras: [{ id: "cam", ok: true, ageMs: 300 + 600 * random() }] });
+      expect(t - 500 - 11_000).toBeGreaterThanOrEqual(1000);
+      expect(t - 500 - 11_000).toBeLessThanOrEqual(2000);
+    }
+  });
+});
+
+describe("Merkt kurze Ausfälle", () => {
+  it("nennt Zonen, die unbekannt wurden, auch wenn sie es schon nicht mehr sind", () => {
+    const { ev, dev } = settled("occupied");
+    dev.report(10_100, []);
+    dev.report(10_110, seen("occupied"));
+    expect(occ(ev)).toBe(true);
+    expect([...ev.lost]).toEqual(["a"]);
+    ev.lost.clear();
+    ev.setConfig([zone("a", "cam", { polygon: [[0, 0], [1, 0], [0, 1]] })], new Set());
+    expect([...ev.lost]).toEqual(["a"]);
+  });
+  it("aber keine, die nie bekannt waren", () => {
+    const { ev, dev } = setup();
+    dev.report(0, []);
+    ev.gone("decke");
+    expect(ev.lost.size).toBe(0);
+  });
+});
+
+describe("Texte der Kamera-Software", () => {
+  const camera = (reason: unknown) => {
+    const { ev, dev } = setup();
+    dev.report(0, seen("free"), { cameras: [{ id: "cam", ok: false, reason }] });
+    return ev.sources(0)[0]!.cameras[0]!.reason;
+  };
+  it("nennt nur bekannte Gründe, alles andere nie wörtlich", () => {
+    expect(["no_image", "dark", "moved", undefined].map(camera)).toEqual(["kein Bild", "zu dunkel", "Kamera verstellt", undefined]);
+    for (const r of ["rtsp://admin:geheim@192.168.1.9/", "zu dunkel", "", 5, {}, "toString"]) expect(camera(r)).toBe("unbekannter Grund");
+  });
+  it("kürzt software auf 60 druckbare Zeichen und lässt Adressen weg", () => {
+    const software = (v: unknown) => { const { ev, dev } = setup(); dev.status(0, { software: v }); return ev.sources(0)[0]!.software; };
+    expect(software("kamera-melder 0.1.0 für Neuffen")).toBe("kamera-melder 0.1.0 für Neuffen");
+    expect(software(`a\u0000b\u202ec\n${"x".repeat(100)}`)).toBe(`abc${"x".repeat(57)}`);
+    for (const v of ["rtsp://admin:geheim@h", `${"x".repeat(70)}://`, "a:\u0000//b", "\n", 5]) expect(software(v)).toBeUndefined();
+  });
+  it("nimmt als ID nur, was eine sein kann", () => {
+    const { ev, dev } = setup();
+    expect(dev.report(0, [{ id: "rtsp://a:b@c", state: "free" }])).toEqual(["bad_message"]);
+    dev.report(1000, seen("free"), { cameras: [{ id: "a:b@c", ok: true, ageMs: 0 }] });
+    expect(JSON.stringify(ev.sources(1000))).not.toMatch(/@/);
+  });
+});
+
+it("nennt als Halter einer Kamera nur, wer sie gerade gültig meldet", () => {
+  const { ev, dev } = settled("occupied");
+  expect(ev.holder("cam")).toBe("decke");
+  expect(ev.holder("andere")).toBeUndefined();
+  ev.tick(13_000);
+  expect(ev.holder("cam")).toBeUndefined();
+  const two = new Device(ev, "wand", "w1");
+  two.status(13_100);
+  two.report(13_200, seen("occupied"));
+  dev.status(13_300);
+  expect(ev.holder("cam")).toBe("wand");
+  two.report(13_400, seen("occupied"), { cameras: [{ id: "cam", ok: false }] });
+  expect(ev.holder("cam")).toBeUndefined();
 });
 
 describe("Unsicher", () => {

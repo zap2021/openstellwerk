@@ -9,6 +9,9 @@ import type { CameraZoneState } from "@openstellwerk/protocol";
  * Wie alt ein Report ist, zeigt die `revision`: Jede wird nur einmal vergeben, und wer sie nennt, muss die config schon
  * haben. Kommt er zur Zeit T und ging die config zur Zeit P hinaus, ist er höchstens T − P alt. Erst dieser Nachweis
  * erlaubt „frei“ und legt fest, wie `uptimeMs` zur Zeit des Servers steht. Ohne ihn gibt es nur belegt oder unbekannt.
+ *
+ * Bilder kommen nicht immer in der Reihenfolge ihrer Aufnahme. „Frei“ belegen deshalb nur Bilder, die jünger sind als
+ * jedes Bild, das die Zone nicht frei zeigte oder in einem verlorenen Report gezeigt haben könnte.
  */
 
 export interface Zone { id: string; name: string; cameraId: string; mode: "occupancy" | "identity"; polygon: [number, number][] }
@@ -48,6 +51,9 @@ const MAX_LOCOS = 50;
 const MAX_ID = 64;
 const MAX_TEXT = 200;
 const ERROR_MS = 1000;
+const MAX_SOFTWARE = 60;
+/** Gründe für ein unbrauchbares Bild. Anderes geht nie wörtlich hinaus: Es liest jeder, der angemeldet ist, und könnte Zugangsdaten enthalten. */
+const REASONS = new Map<unknown, string>([["no_image", "kein Bild"], ["dark", "zu dunkel"], ["moved", "Kamera verstellt"]]);
 /** So viel darf der Bezug der Uhren je Millisekunde steigen: Gangunterschied zweier Quarze. Größerer führt zu einem neuen Nachweis. */
 const DRIFT = 1e-4;
 /** Eilt die Uhr des Geräts um mehr voraus, ist sie gesprungen. */
@@ -73,6 +79,9 @@ interface Source {
   seq: number;
   uptimeMs: number;
   cameras: Map<string, { ok: boolean; reason?: string; ageMs: number; at: number }>;
+  /** Auf der Uhr des Geräts: Nur später aufgenommene Bilder belegen „frei“, `floor` für alle Zonen, `floors` je Zone. */
+  floor: number;
+  floors: Map<string, number>;
   /** Letzter Aufruf überhaupt: Wer am längsten schweigt, macht Platz. */
   heardAt: number;
   /** Letzter angenommener Status oder Report. */
@@ -80,7 +89,7 @@ interface Source {
   lastReportAt?: number;
   /** Wie `lastReportAt`, fehlt aber nach Ausfall oder neuer Sitzung. */
   validAt?: number;
-  /** Zuletzt vergebene revision und wann; fehlt sie, ist eine neue fällig. */
+  /** Zuletzt vergebene revision und wann; fehlt sie, ist eine neue fällig, sobald die Quelle angemeldet ist. */
   revision?: number;
   sentAt: number;
   /** Seitdem kam ein Report dieser Sitzung. */
@@ -109,11 +118,16 @@ function list(v: unknown, max: number, what: string): unknown[] {
   return v.length <= max ? v : bad(`${what} hat mehr als ${max} Einträge`);
 }
 const text = (v: unknown, what: string) => (typeof v === "string" && v.length > 0 && v.length <= MAX_ID ? v : bad(what));
+/** IDs stehen in Meldungen für alle Benutzer: Text wie eine Adresse mit Passwort darf nicht hinein. */
+const ident = (v: unknown, what: string) => (/^[\w-]+$/.test(text(v, what)) ? v as string : bad(what));
 const number = (v: unknown, max: number, what: string) => (typeof v === "number" && v >= 0 && v <= max ? v : bad(what)); // NaN fällt durch
 const integer = (v: unknown, what: string) => (Number.isSafeInteger(v) ? number(v, Number.MAX_SAFE_INTEGER, what) : bad(what));
 const oneOf = <T extends string>(v: unknown, all: readonly T[], what: string): T => (all.includes(v as T) ? v as T : bad(what));
 const confidence = (v: unknown) => (v === undefined ? 0 : number(v, 1, "confidence"));
-const short = (v: unknown, max: number) => (typeof v === "string" && v ? v.slice(0, max) : undefined);
+function softwareName(v: unknown): string | undefined {
+  const name = typeof v === "string" ? v.replace(/[^\p{L}\p{N}\p{P}\p{S} ]/gu, "") : "";
+  return name.includes("://") ? undefined : name.slice(0, MAX_SOFTWARE) || undefined;
+}
 
 /** `vehicles` und alles andere Unbekannte bleibt ungelesen. */
 function parseReport(raw: unknown, limits: typeof VISION_LIMITS): Report {
@@ -123,7 +137,7 @@ function parseReport(raw: unknown, limits: typeof VISION_LIMITS): Report {
     const c = object(v, "cameras");
     if (typeof c.ok !== "boolean") bad("cameras.ok");
     const ok = c.ok as boolean;
-    return { id: text(c.id, "cameras.id"), ok, ageMs: !ok && c.ageMs === undefined ? 0 : number(c.ageMs, Number.MAX_SAFE_INTEGER, "cameras.ageMs"), reason: short(c.reason, 100) };
+    return { id: ident(c.id, "cameras.id"), ok, ageMs: !ok && c.ageMs === undefined ? 0 : number(c.ageMs, Number.MAX_SAFE_INTEGER, "cameras.ageMs"), reason: c.reason === undefined ? undefined : REASONS.get(c.reason) ?? "unbekannter Grund" };
   });
   const zones = list(m.zones, MAX_ZONES, "zones").map((v): ZoneReport => {
     const z = object(v, "zones");
@@ -136,7 +150,7 @@ function parseReport(raw: unknown, limits: typeof VISION_LIMITS): Report {
       if (address < 1 || address > 9999) bad("locos.address");
       return { address, confidence: confidence(o.confidence), direction: o.direction === undefined ? "unknown" : oneOf(o.direction, ["forward", "backward", "unknown"], "locos.direction") };
     });
-    return { id: text(z.id, "zones.id"), state: state === "free" && !(sure && z.basis === "seen") ? "unknown" : state, locos };
+    return { id: ident(z.id, "zones.id"), state: state === "free" && !(sure && z.basis === "seen") ? "unknown" : state, locos };
   });
   if (new Set(cameras.map((c) => c.id)).size < cameras.length) bad("Kamera doppelt");
   if (new Set(zones.map((z) => z.id)).size < zones.length) bad("Zone doppelt");
@@ -153,6 +167,9 @@ export class VisionEval {
   private readonly bySource = new Map<string, Source>();
   /** Welche Quelle eine verwendete Kamera hält; `at` ist der letzte gültige Report, der sie nennt. */
   private readonly owners = new Map<string, { source: string; at: number }>();
+
+  /** Zonen, die unbekannt wurden, auch wenn sie es schon nicht mehr sind. Leeren muss sie, wer den Ausfall weitergegeben hat. */
+  readonly lost = new Set<string>();
 
   /** `revision`: Startwert, höher als alles, was vor einem Neustart des Servers vergeben wurde. */
   constructor(private revision: number, limits: Partial<typeof VISION_LIMITS> = {}) {
@@ -172,6 +189,7 @@ export class VisionEval {
       run.locos = run.locos.filter((l) => this.locos.has(l.address));
       this.runs.set(id, run);
     }
+    for (const [id, z] of old) if (z.occupied !== undefined && this.runs.get(id) !== z) this.lost.add(id);
     const used = new Set(zones.map((z) => z.cameraId));
     for (const id of this.owners.keys()) if (!used.has(id)) this.owners.delete(id);
   }
@@ -190,7 +208,8 @@ export class VisionEval {
     const due: { source: string; revision: number }[] = [];
     for (const s of this.bySource.values()) {
       if (s.session === undefined) continue;
-      if (s.revision !== undefined) {
+      if (s.revision === undefined) { if (!s.online) continue; } // abgemeldet: erst nach neuem Status
+      else {
         if (s.proven || !s.answered || now - s.sentAt < s.retryMs) continue;
         s.retryMs = Math.min(s.retryMs * 2, this.limits.proofMaxMs);
       }
@@ -223,12 +242,15 @@ export class VisionEval {
         this.drop(s);
         s.session = session;
         s.seq = -1;
+        s.uptimeMs = 0;
+        s.floor = -Infinity;
+        s.floors.clear();
         s.base = undefined;
         s.revision = undefined;
         s.retryMs = this.limits.proofMs;
         s.cameras.clear();
       }
-      s.software = short(m.software, MAX_ID);
+      s.software = softwareName(m.software);
       s.online = true;
       s.aliveAt = now;
       s.problem = undefined;
@@ -256,10 +278,13 @@ export class VisionEval {
       return this.errors(s, now, [{ code, seq: r.seq, message }]);
     };
     if (r.session !== s.session) return reject("bad_message", "Unbekannte Sitzung: Die Kamera-Software muss zuerst ihren Status senden");
+    if (!s.online) return reject("bad_message", "Abgemeldet: Die Kamera-Software muss zuerst ihren Status senden");
     if (r.seq <= s.seq) return reject("bad_message", `Meldung ${r.seq} kam nach Meldung ${s.seq}`);
+    // Lücke: Ein Report ging verloren oder wurde schon im Broker verworfen. Uhr zurück: Abstände zu früher sagen nichts mehr.
+    const broken = (s.seq >= 0 && r.seq > s.seq + 1) || r.uptimeMs < s.uptimeMs;
     s.seq = r.seq;
-    if (r.uptimeMs < s.uptimeMs) this.breakFree(s); // Uhr sprang zurück: Abstände zu früher sagen nichts mehr
     s.uptimeMs = r.uptimeMs;
+    if (broken) this.breakFree(s);
     s.answered = true;
     const current = r.revision === s.revision;
     const late = this.delayed(s, r.uptimeMs, current && now - s.sentAt <= this.limits.maxAgeMs, now);
@@ -271,19 +296,39 @@ export class VisionEval {
       if (s.revision === undefined || now - s.sentAt < this.limits.maxAgeMs) s.problem = problem;
       return errors;
     }
-    s.online = true;
     s.validAt = s.lastReportAt = s.aliveAt = now;
     const errors = this.errors(s, now, this.apply(s, r, now));
     if (!s.proven) s.problem ??= "Es ist nicht sicher, dass die Meldungen rechtzeitig ankommen. Bis das geklärt ist, wird keine Zone frei";
     return errors;
   }
 
-  /** Letzter Wille oder Verbindung zum Broker weg. Die Sitzung bleibt bekannt, falls sie weitergeht. */
+  /**
+   * Letzter Wille. Die Sitzung bleibt bekannt, falls sie weitergeht. Was noch unterwegs ist, zählt nicht mehr:
+   * Es braucht einen neuen Status und einen Report auf eine danach vergebene revision.
+   */
   gone(name: string): void {
     const s = this.bySource.get(name);
-    if (!s) return;
-    s.online = false;
-    this.drop(s);
+    if (s) s.online = false;
+    this.withdraw(name);
+  }
+
+  /** Die letzte revision gilt nicht (mehr), etwa weil ihre config nicht hinausging: Zonen unbekannt, eine neue ist fällig. */
+  withdraw(name: string): void {
+    const s = this.bySource.get(name);
+    if (s) s.revision = undefined;
+    this.fail(name);
+  }
+
+  /** Alle Zonen der Quelle unbekannt, bis ein neuer Nachweis gelingt. */
+  fail(name: string): void {
+    const s = this.bySource.get(name);
+    if (s) this.drop(s);
+  }
+
+  /** Wer diese Kamera gerade gültig auswertet und ein brauchbares Bild hat. */
+  holder(cameraId: string): string | undefined {
+    const s = this.bySource.get(this.owners.get(cameraId)?.source ?? "");
+    return s?.validAt !== undefined && s.cameras.get(cameraId)?.ok ? s.name : undefined;
   }
 
   /** Zugang oder gespeicherter Status gelöscht: Von der Quelle bleibt nichts, auch nicht ihr Anspruch auf Kameras. */
@@ -298,7 +343,7 @@ export class VisionEval {
   /** Mehrmals je Sekunde aufrufen: Schweigen und Unsicheres wirken auch ohne neue Meldung. */
   tick(now: number): void {
     for (const s of this.bySource.values()) if (s.validAt !== undefined && now - s.validAt >= this.limits.timeoutMs) this.drop(s);
-    for (const z of this.runs.values()) if (z.pending?.to === "unknown" && now - z.pending.at >= this.limits.holdMs) forget(z);
+    for (const z of this.runs.values()) if (z.pending?.to === "unknown" && now - z.pending.at >= this.limits.holdMs) this.forget(z);
   }
 
   zones(): CameraZoneState[] {
@@ -341,10 +386,16 @@ export class VisionEval {
     }
 
     const reported = new Map(r.zones.map((z) => [z.id, z]));
+    const images = new Map(r.cameras.filter((c) => c.ok).map((c) => [c.id, r.uptimeMs - c.ageMs]));
+    // Auch für Kameras, die noch eine andere Quelle hält.
+    for (const { zone: { id, cameraId } } of this.runs.values()) {
+      const image = images.get(cameraId);
+      if (image !== undefined && reported.get(id)?.state !== "free") s.floors.set(id, Math.max(image, s.floors.get(id) ?? image));
+    }
     for (const id of reported.keys()) if (!this.runs.has(id)) add("unknown_zone", `Zone ${id} gibt es nicht`);
     for (const z of this.owned(s)) {
       const m = usable.has(z.zone.cameraId) ? reported.get(z.zone.id) : undefined;
-      if (!m || (!s.proven && m.state !== "occupied")) forget(z);
+      if (!m || (!s.proven && m.state !== "occupied")) this.forget(z);
       else if (m.state === "occupied") {
         z.occupied = true;
         z.pending = undefined;
@@ -361,8 +412,8 @@ export class VisionEval {
         else if (z.pending?.to !== "unknown") z.pending = { to: "unknown", at: now };
       } else if (z.occupied === false) z.pending = undefined;
       else {
-        const imageMs = r.uptimeMs - s.cameras.get(z.zone.cameraId)!.ageMs;
-        const p = z.pending;
+        const imageMs = images.get(z.zone.cameraId)!, p = z.pending;
+        if (imageMs <= Math.max(s.floor, s.floors.get(z.zone.id) ?? s.floor)) continue; // sagt nichts über jetzt
         if (p?.to !== "free") z.pending = { to: "free", at: now, uptimeMs: r.uptimeMs, imageMs };
         // Auch auf der Uhr des Geräts und zwischen den Bildern: Ein stehendes Bild belegt keine Sekunde.
         else if (Math.min(now - p.at, r.uptimeMs - p.uptimeMs, imageMs - p.imageMs) >= this.limits.holdMs) {
@@ -409,11 +460,13 @@ export class VisionEval {
   private drop(s: Source): void {
     s.proven = false;
     s.validAt = undefined;
-    for (const z of this.owned(s)) forget(z);
+    for (const z of this.owned(s)) this.forget(z);
   }
 
-  /** Ein verworfener Report könnte „belegt“ enthalten haben: Die Folge für „frei“ beginnt von vorn. */
+  /** Ein verworfener oder verlorener Report könnte „belegt“ enthalten haben: Die Folge für „frei“ beginnt mit neueren Bildern von vorn. */
   private breakFree(s: Source): void {
+    s.floor = s.uptimeMs; // jünger kann kein Bild von vorher sein
+    s.floors.clear();
     for (const z of this.owned(s)) if (z.pending?.to === "free") z.pending = undefined;
   }
 
@@ -427,7 +480,7 @@ export class VisionEval {
       if (now - quiet.heardAt < this.limits.timeoutMs) return undefined;
       this.remove(quiet.name);
     }
-    const s: Source = { name, online: false, seq: -1, uptimeMs: 0, cameras: new Map(), heardAt: now, sentAt: now, answered: false, retryMs: this.limits.proofMs, proven: false, baseAt: now, errorAt: new Map() };
+    const s: Source = { name, online: false, seq: -1, uptimeMs: 0, cameras: new Map(), floor: -Infinity, floors: new Map(), heardAt: now, sentAt: now, answered: false, retryMs: this.limits.proofMs, proven: false, baseAt: now, errorAt: new Map() };
     this.bySource.set(name, s);
     return s;
   }
@@ -446,10 +499,11 @@ export class VisionEval {
       return true;
     }).map((e) => ({ ...e, message: e.message.slice(0, MAX_TEXT) }));
   }
-}
 
-function forget(z: ZoneRun): void {
-  z.occupied = undefined;
-  z.locos = [];
-  z.pending = undefined;
+  private forget(z: ZoneRun): void {
+    if (z.occupied !== undefined) this.lost.add(z.zone.id);
+    z.occupied = undefined;
+    z.locos = [];
+    z.pending = undefined;
+  }
 }

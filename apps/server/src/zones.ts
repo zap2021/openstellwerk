@@ -63,6 +63,8 @@ export class ZoneStore {
   private zones: Zone[] = [];
   private store: JsonFile<Zone[]>;
   private listeners: (() => void)[] = [];
+  /** Wechselt bei jeder Änderung, auch über einen Neustart; 0, solange es nie Zonen gab. */
+  rev: number;
 
   constructor(file?: string, private deps: ZoneDeps = {}) {
     this.store = new JsonFile(file);
@@ -70,6 +72,7 @@ export class ZoneStore {
     if (raw !== undefined) {
       try { this.zones = ZoneStore.parse(raw); } catch (e) { console.error("zones.json ignoriert:", (e as Error).message); this.store.markDamaged(); }
     }
+    this.rev = this.zones.length ? Date.now() : 0;
   }
 
   /** Prüft den Inhalt von zones.json oder den Teil `zones` einer Sicherung (ohne Kameras); wirft beim ersten Fehler. */
@@ -104,7 +107,7 @@ export class ZoneStore {
     let id = input.id;
     if (id === undefined || id === "") {
       do id = randomBytes(4).toString("hex"); while (this.zones.some((z) => z.id === id));
-    } else if (!ID.test(id)) throw bad("Id: 1 bis 24 Zeichen aus Buchstaben, Ziffern, _ und -");
+    } else if (typeof id !== "string" || !ID.test(id)) throw bad("Id: 1 bis 24 Zeichen aus Buchstaben, Ziffern, _ und -");
     else if (this.zones.some((z) => z.id === id)) throw httpError(409, `Die Id ${id} gibt es schon`);
     const next = parseZone(id, input);
     this.checkCamera(next);
@@ -112,9 +115,8 @@ export class ZoneStore {
     return next;
   }
 
-  /** Ohne `id` anlegen, sonst ändern; was fehlt, bleibt. Die Id bleibt immer. */
-  save(input: Partial<Zone>): Zone {
-    if (input.id === undefined || input.id === "") return this.create(input);
+  /** Ändern; was fehlt, bleibt. Die Id bleibt immer. */
+  save(input: Partial<Zone> & { id: string }): Zone {
     this.assertIdle();
     const current = this.find(input.id);
     const next = parseZone(current.id, { ...current, ...input });
@@ -157,6 +159,7 @@ export class ZoneStore {
   }
 
   private set(zones: Zone[]): void {
+    if (this.zones.length || zones.length) this.rev = Math.max(Date.now(), this.rev + 1);
     this.zones = zones;
     this.store.write(() => this.zones);
     for (const f of this.listeners) f();

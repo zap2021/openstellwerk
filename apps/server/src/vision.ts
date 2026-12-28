@@ -29,6 +29,8 @@ const TICK_MS = 250;
 const TOPIC = /^openstellwerk\/vision\/([^/]+)\/(status|report)$/;
 /** So viele revisions gelten auf einmal als vergeben: Die Datei wird dann nur selten geschrieben. */
 const AHEAD = 1000;
+/** Ließ sich das nicht speichern, folgt frühestens dann der nächste Versuch. */
+const RESERVE_MS = 5000;
 /** Die Verbindung verwirft über 200 kB. */
 const MAX_CONFIG = 190 * 1024;
 const LOG_MS = 60_000;
@@ -51,6 +53,8 @@ export class VisionService {
   private readonly store: JsonFile<{ revision: number }>;
   /** Kleiner als dieser Wert dürfen revisions hinausgehen; er steht schon in der Datei. */
   private reserved = 0;
+  /** Vorher keinen Versuch, revisions zu reservieren. */
+  private reserveAt = -Infinity;
   private accounts = new Set<string>();
   /** Stand, den die Auswertung kennt. */
   private zones?: Zone[];
@@ -84,7 +88,10 @@ export class VisionService {
     this.tick();
   }
 
-  /** Beitrag zum Zustand; leer ohne Zonen und Quellen. Wirft nie, denn ohne Zustand steht alles. */
+  /**
+   * Beitrag zum Zustand; leer ohne Zonen und Quellen. Wirft nie, denn ohne Zustand steht alles. Was abgelaufen ist, gilt
+   * hier schon als unbekannt, auch wenn der Takt hinterherhinkt; gemeldet wird es erst von ihm.
+   */
   view(): { cameraZones?: CameraZoneState[]; visionSources?: SourceView[] } {
     const zones = this.zoneStates();
     let sources: SourceView[] = [];
@@ -92,19 +99,31 @@ export class VisionService {
     return { ...(zones.length && { cameraZones: zones }), ...(sources.length && { visionSources: sources }) };
   }
 
-  /** Nennt der Kamera-Software die Lok im Block: an jede Quelle die Zonen, die sie hält. */
+  /**
+   * Nach jeder Zustandsmeldung aufrufen, mit dem gemeldeten Stand: Eine Zone, die unbekannt wurde, bleibt es bis dahin.
+   * Sonst entginge der Sicherung und dem Fahrautomaten ein Ausfall, dem gleich die nächste Meldung der Kamera folgte.
+   */
+  published({ cameraZones = [] }: { cameraZones?: CameraZoneState[] }): void {
+    const { lost } = this.vision;
+    if (!lost.size) return;
+    const known = new Set(cameraZones.filter((z) => z.occupied !== undefined).map((z) => z.id));
+    for (const id of lost) if (!known.has(id)) lost.delete(id);
+    this.report(false);
+  }
+
+  /** Nennt der Kamera-Software die Lok im Block: an die Quelle, die die Kamera gerade gültig auswertet. */
   assign(address: number, blockId: string): void {
     if (this.closed) return;
     try {
       const layout = this.d.layout(), tiles = new Set(layout.blocks?.find((b) => b.id === blockId)?.tileIds);
       const ids = new Set(layout.tiles.flatMap((t) => (tiles.has(t.id) && t.feedback?.bus === "camera" ? [t.feedback.zone] : [])));
-      const zones = this.d.zones.list().filter((z) => ids.has(z.id));
-      for (const s of this.sources()) {
-        // `ok` fehlt auch der Quelle, der eine andere die Kamera weggenommen hat.
-        const cameras = new Set(s.online ? s.cameras.filter((c) => c.ok).map((c) => c.id) : []);
-        const own = zones.filter((z) => cameras.has(z.cameraId)).map((z) => z.id);
-        if (own.length) this.d.link.publish(topic(s.name, "assign"), { type: "assign", address, zones: own }, { qos: 1 });
+      this.vision.tick(performance.now());
+      const bySource = new Map<string, string[]>();
+      for (const { id, cameraId } of this.d.zones.list()) {
+        const holder = ids.has(id) && this.vision.holder(cameraId);
+        if (holder && this.known(holder)) bySource.set(holder, [...(bySource.get(holder) ?? []), id]);
       }
+      for (const [name, zones] of bySource) this.d.link.publish(topic(name, "assign"), { type: "assign", address, zones }, { qos: 1 });
     } catch (e) { this.fault(e, `Lok ${address} nicht zugeordnet`); } // die Auswertung ist davon nicht betroffen
   }
 
@@ -114,6 +133,11 @@ export class VisionService {
     if (before?.speed === next.speed && before.forward === forward) return;
     this.locos.set(address, next);
     for (const list of this.due.values()) list.add(address);
+  }
+
+  /** Nothalt oder Gleisspannung aus: Alle Loks (oder diese eine) stehen, auch wenn die Zentrale das noch nicht gemeldet hat. */
+  halt(address?: number): void {
+    for (const l of this.locos.values()) if (l.speed && (address === undefined || l.address === address)) this.onLoco({ ...l, speed: 0, emergencyStop: false });
   }
 
   /** Ohne Zentrale weiß niemand, wie schnell die Loks fahren. */
@@ -154,7 +178,7 @@ export class VisionService {
       if (what === "status" && this.due.has(name)) this.allLocos(name);
       this.sendConfigs();
     });
-    if (!ok) this.work(() => this.vision.gone(name));
+    if (!ok) this.work(() => this.vision.fail(name));
     this.report(false);
   }
 
@@ -167,7 +191,10 @@ export class VisionService {
   }
 
   private zoneStates(): CameraZoneState[] {
-    if (!this.failed) try { return this.vision.zones(); } catch { /* unbekannt ist sicher */ }
+    if (!this.failed) try {
+      this.vision.tick(performance.now());
+      return this.vision.zones().map((z) => (this.vision.lost.has(z.id) ? { id: z.id, mode: z.mode, locos: [] } : z));
+    } catch { /* unbekannt ist sicher */ }
     return this.d.zones.list().map(({ id, mode }) => ({ id, mode, locos: [] }));
   }
 
@@ -202,21 +229,32 @@ export class VisionService {
 
   private sendConfigs(): void {
     if (!this.d.link.connected) return; // nach dem Verbinden kommen ohnehin alle dran
-    const { reportMs, timeoutMs, maxAgeMs } = VISION_LIMITS;
-    for (const { source, revision } of this.vision.takeConfigs(performance.now())) {
+    const { reportMs, timeoutMs, maxAgeMs } = VISION_LIMITS, now = performance.now();
+    if (now < this.reserveAt) return;
+    const due = this.vision.takeConfigs(now);
+    if (due.length && !this.reserve(due.at(-1)!.revision)) {
+      this.reserveAt = now + RESERVE_MS;
+      for (const { source } of due) this.vision.withdraw(source);
+      return;
+    }
+    for (const { source, revision } of due) {
       if (!this.known(source)) continue;
-      this.reserve(revision);
       this.d.link.publish(topic(source, "config"), { type: "config", version: 1, revision, ...this.config, reportMs, timeoutMs, maxAgeMs }, { retain: true, qos: 1 });
       this.allLocos(source);
     }
   }
 
   /** Erst speichern, dann senden: Sonst vergäbe der Server nach einem Absturz dieselbe revision noch einmal. */
-  private reserve(revision: number): void {
-    if (revision < this.reserved) return;
-    this.reserved = revision + AHEAD;
-    this.store.write(() => ({ revision: this.reserved }));
-    try { this.store.flush(); } catch (e) { console.error("vision.json nicht gespeichert:", (e as Error).message); }
+  private reserve(revision: number): boolean {
+    if (revision < this.reserved) return true;
+    const next = revision + AHEAD;
+    this.store.write(() => ({ revision: next }));
+    try { this.store.flush(); } catch (e) {
+      console.error("vision.json nicht gespeichert:", (e as Error).message);
+      return false;
+    }
+    this.reserved = next;
+    return true;
   }
 
   private allLocos(source: string): void { this.due.set(source, new Set(this.locos.keys())); }

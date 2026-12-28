@@ -1,9 +1,12 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import mqtt from "mqtt";
+import { Interlocking } from "@openstellwerk/interlocking";
 import type { Layout } from "@openstellwerk/protocol";
+import { JsonFile } from "./json-file.js";
 import { MqttBroker } from "./mqtt-broker.js";
 import { MqttLink } from "./mqtt-link.js";
 import { VisionService, type VisionDeps } from "./vision.js";
@@ -32,10 +35,12 @@ function service(link: VisionDeps["link"], o: Partial<VisionDeps> & { zoneList?:
   zones.replaceAll(o.zoneList ?? [zone("gleis1")]);
   const locos = [{ address: 23, name: "BR 218" }, { address: 3 }] as { address: number; name?: string }[];
   const log: string[] = [];
-  let notified = 0;
-  const s = new VisionService({ link, zones, locos: () => locos, layout: () => ({ cols: 1, rows: 1, tiles: [], routes: [] }), changed: () => { notified++; }, log: (t, ok) => log.push(`${ok ? "+" : "-"} ${t}`), ...o });
+  let notified = 0, s: VisionService | undefined = undefined;
+  // Hier geht jede Meldung sofort hinaus, sonst einen Augenblick später.
+  const changed = () => { notified++; (s as VisionService | undefined)?.published(s!.view()); };
+  s = new VisionService({ link, zones, locos: () => locos, layout: () => ({ cols: 1, rows: 1, tiles: [], routes: [] }), changed, log: (t, ok) => log.push(`${ok ? "+" : "-"} ${t}`), ...o });
   services.push(s);
-  return { s, zones, locos, log, notified: () => notified, occupied: (id = "gleis1") => s.view().cameraZones?.find((z) => z.id === id)?.occupied };
+  return { s: s as VisionService, zones, locos, log, notified: () => notified, occupied: (id = "gleis1") => s!.view().cameraZones?.find((z) => z.id === id)?.occupied };
 }
 
 /** Verbindung und Kamera-Software zum Anfassen, mit gestellter Zeit. */
@@ -361,6 +366,142 @@ describe("Dienst mit nachgestellter Verbindung", () => {
     expect(x.count("assign")).toBe(0);
   });
 
+  const oneBlock = { cols: 1, rows: 1, routes: [], tiles: [{ id: "a", x: 0, y: 0, kind: "straight", rot: 0, feedback: { bus: "camera", zone: "gleis1" } }], blocks: [{ id: "b1", name: "B", tileIds: ["a"] }] } as Layout;
+
+  it("lässt 3 s Schweigen bei jeder Abfrage gelten, nicht erst im nächsten Takt", () => {
+    const x = fake({ layout: () => oneBlock });
+    x.status();
+    x.run(2000);
+    vi.advanceTimersByTime(10);
+    x.report(); // 10 ms nach einem Takt
+    vi.advanceTimersByTime(2999);
+    expect(x.occupied()).toBe(false);
+    const before = x.notified();
+    vi.advanceTimersByTime(1);
+    expect(x.s.view()).toMatchObject({ cameraZones: [{ id: "gleis1", locos: [] }], visionSources: [{ online: false }] });
+    expect(x.occupied()).toBeUndefined();
+    expect(x.notified()).toBe(before); // eine Abfrage meldet nichts
+    // Die Sicherung lehnt damit ab, was sie 50 ms vorher noch erlaubt hätte.
+    const live = { turnouts: {}, extAccessories: {}, rmbus: [], loconetDetectors: [], canDetectors: [], ...x.s.view() };
+    expect(new Interlocking({ ...oneBlock, routes: [{ id: "r", name: "R", to: "b1", steps: [] }] }).request("r", live, 0)).toMatchObject({ ok: false });
+    vi.advanceTimersByTime(250);
+    expect(x.notified()).toBeGreaterThan(before);
+  });
+
+  it("zeigt eine kurz unbekannte Zone so lange unbekannt, bis eine Zustandsmeldung damit hinausging", () => {
+    let wanted = 0;
+    const x = fake({ changed: () => { wanted++; } });
+    const publish = () => { const v = x.s.view(); x.s.published(v); return v.cameraZones![0]!.occupied; };
+    x.status();
+    x.report("occupied");
+    expect(publish()).toBe(true);
+    wanted = 0;
+    // Drei Reports aus einem Lesevorgang: Die Zone fehlt und ist gleich wieder da.
+    x.report("occupied", { zones: [] });
+    x.report("occupied");
+    x.report("occupied");
+    expect(x.occupied()).toBeUndefined();
+    vi.advanceTimersByTime(1000);
+    expect(x.occupied()).toBeUndefined();
+    expect(wanted).toBeGreaterThan(0);
+    x.s.published({ cameraZones: [{ id: "gleis1", mode: "occupancy", occupied: true, locos: [] }] }); // ein älterer Stand zählt nicht
+    expect(x.occupied()).toBeUndefined();
+    wanted = 0;
+    expect(publish()).toBeUndefined();
+    expect(x.occupied()).toBe(true);
+    expect(wanted).toBe(1); // auch die Rückkehr wird gemeldet
+    expect(publish()).toBe(true);
+    x.report("occupied");
+    expect(wanted).toBe(1);
+  });
+
+  it("merkt sich auch einen Ausfall, den erst die nächste Meldung aufdeckt", () => {
+    const x = fake({ changed: () => {} });
+    x.status();
+    x.report("occupied");
+    x.s.published(x.s.view());
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 3500); // der Takt hinkt hinterher
+    x.report("occupied");
+    expect(x.occupied()).toBeUndefined();
+    x.s.published(x.s.view());
+    expect(x.occupied()).toBe(true);
+  });
+
+  /** Volle Platte; wie im Original bleibt danach kein Zeitgeber zurück. */
+  const refuse = (f: JsonFile<unknown>): never => { clearTimeout((f as unknown as { timer: NodeJS.Timeout }).timer); throw new Error("voll"); };
+
+  it("sendet keine config, solange sich ihre revision nicht speichern lässt, und versucht es alle 5 s", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const file = path.join(dir, "vision.json");
+    writeFileSync(file, '{"revision":2000000000000}');
+    const real = JsonFile.prototype.flush;
+    let full = true, tries = 0;
+    vi.spyOn(JsonFile.prototype, "flush").mockImplementation(function (this: JsonFile<unknown>) { tries++; if (full) return refuse(this); real.call(this); });
+    for (let n = 0; n < 2; n++) {
+      const a = fake({ file });
+      a.status();
+      a.report("occupied", { revision: 2000000000001 });
+      vi.advanceTimersByTime(4000);
+      expect([a.count("config"), a.occupied()]).toEqual([0, undefined]);
+      expect(tries).toBe(1);
+      tries = 0;
+      a.s.close();
+    }
+    const x = fake({ file });
+    x.status();
+    vi.advanceTimersByTime(20_500);
+    expect(tries).toBe(5);
+    full = false;
+    vi.advanceTimersByTime(5000);
+    expect(tries).toBe(6);
+    expect(x.last("config")!.revision).toBeGreaterThan(2000000000000);
+    expect(JSON.parse(readFileSync(file, "utf8")).revision).toBeGreaterThan(x.last("config")!.revision);
+    x.run(2000);
+    expect(x.occupied()).toBe(false);
+    for (let n = 0; n < 50; n++) { x.zones.save({ id: "gleis1", name: `n${n}` }); }
+    expect(tries).toBe(6); // geschrieben wird selten
+  });
+
+  it("macht die Zonen unbekannt, wenn sich mitten im Betrieb keine revision mehr speichern lässt", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const x = fake({ file: path.join(dir, "vision.json") });
+    x.status();
+    x.run(2000);
+    expect(x.occupied()).toBe(false);
+    vi.spyOn(JsonFile.prototype, "flush").mockImplementation(function (this: JsonFile<unknown>) { refuse(this); });
+    for (let n = 0; n < 1100; n++) x.zones.save({ id: "gleis1", name: `n${n}` });
+    expect(x.count("config")).toBeLessThan(1100);
+    expect(x.occupied()).toBeUndefined();
+  });
+
+  it("setzt beim Nothalt die Fahrstufen für drive sofort auf 0", () => {
+    const x = fake();
+    for (const address of [23, 3]) x.s.onLoco({ address, speed: 40, forward: false, emergencyStop: false });
+    x.status();
+    vi.advanceTimersByTime(250);
+    x.s.halt(23);
+    vi.advanceTimersByTime(250);
+    expect(x.last("drive")!.locos).toEqual([{ address: 23, speed: 0, forward: false }]);
+    x.s.halt();
+    x.status(); // wer sich jetzt anmeldet, bekommt keine alte Fahrstufe
+    vi.advanceTimersByTime(250);
+    expect(x.last("drive")!.locos).toEqual([{ address: 23, speed: 0, forward: false }, { address: 3, speed: 0, forward: false }]);
+    const before = x.count("drive");
+    x.s.halt();
+    vi.advanceTimersByTime(250);
+    expect(x.count("drive")).toBe(before);
+  });
+
+  it("schickt eine Zuordnung nicht an eine Quelle, der eine andere die Kamera abgenommen hat", () => {
+    const x = fake({ layout: () => oneBlock });
+    x.status("a"); x.report("free", {}, "a");
+    vi.advanceTimersByTime(3500);
+    x.status("b"); x.report("free", { seq: 1 }, "b");
+    x.status("a"); // wieder da, aber ohne Report
+    x.s.assign(23, "b1");
+    expect([x.count("assign", "a"), x.count("assign", "b")]).toEqual([0, 1]);
+  });
+
   it("schickt eine Zuordnung mit allen Zonen des Blocks an die Quelle, die sie hält", () => {
     const tile = (id: string, z?: string) => ({ id, x: 0, y: 0, kind: "straight", rot: 0, ...(z ? { feedback: { bus: "camera", zone: z } } : {}) });
     const layout = { cols: 1, rows: 1, routes: [], tiles: [tile("a", "gleis1"), tile("b", "gleis2"), tile("c", "gleis1"), tile("d", "fern"), tile("e", "gleis3")], blocks: [{ id: "b1", name: "B", tileIds: ["a", "b", "c", "d"] }, { id: "b2", name: "C", tileIds: ["e"] }] } as unknown as Layout;
@@ -406,7 +547,7 @@ describe("Dienst mit echtem Broker", () => {
     const login = { url: `mqtt://127.0.0.1:${broker.view().port}`, username: "decke", password };
     const camera = (more: Partial<ConstructorParameters<typeof VisionSimulator>[0]> = {}) => keep(new VisionSimulator({ ...login, reconnectMs: 50, ...more }));
     await wait(() => expect(link.connected).toBe(true));
-    return { ...x, broker, link, camera };
+    return { ...x, broker, link, camera, login: () => login };
   }
 
   it("macht aus der Kamera-Software einen Melder: frei, belegt mit Lok, letzter Wille", async () => {
@@ -447,6 +588,32 @@ describe("Dienst mit echtem Broker", () => {
     cam.hang = true;
     await wait(() => expect(x.occupied()).toBeUndefined());
   }, 40_000);
+
+  it("macht nichts frei, wenn der Broker dazwischen einen zu großen Report verwarf", async () => {
+    const x = await setup();
+    const { username, password, url } = x.login();
+    const c = await mqtt.connectAsync(url, { username, password, reconnectPeriod: 0 });
+    keep({ close: () => c.endAsync(true) });
+    let revision = 0, seq = 0;
+    c.on("message", (_t, m) => { revision = JSON.parse(String(m)).revision; });
+    await c.subscribeAsync(T("decke/config"));
+    await c.publishAsync(T("decke/status"), JSON.stringify({ type: "status", online: true, version: 1, session: "s" }), { qos: 1 });
+    await wait(() => expect(revision).toBeGreaterThan(0));
+    const start = performance.now();
+    const report = async (at: number, state: string, more = {}) => {
+      await new Promise((r) => setTimeout(r, start + at - performance.now()));
+      await c.publishAsync(T("decke/report"), JSON.stringify({ type: "report", session: "s", seq: ++seq, uptimeMs: performance.now(), revision, cameras: [{ id: "cam1", ok: true, ageMs: 0 }], zones: [{ id: "gleis1", state, confidence: 1, basis: "seen" }], ...more }), { qos: 1 });
+    };
+    await report(0, "free");
+    await report(500, "occupied", { vehicles: "x".repeat(70_000) });
+    await report(1050, "free");
+    await wait(() => expect(x.s.view().visionSources![0]!.lastReportAt).toBeGreaterThan(Date.now() - 300));
+    expect(x.broker.view().devices[0]!.refused).toMatchObject({ tooBig: true });
+    expect(x.occupied()).toBeUndefined();
+    await report(1600, "free");
+    await report(2650, "free");
+    await wait(() => expect(x.occupied()).toBe(false));
+  }, 20_000);
 
   it("bringt 100 Zonen mit 20 Punkten und 1000 Loks in einer config unter", async () => {
     const points = Array.from({ length: 20 }, (_, i): [number, number] => [0.5 + 0.4567 * Math.cos(i * Math.PI / 10), 0.5 + 0.4567 * Math.sin(i * Math.PI / 10)]);
