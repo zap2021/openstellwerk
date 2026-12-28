@@ -6,3 +6,6 @@ dist
 # Proprietäres Original-Tool (nicht weiterverbreiten)
 Z21_Maintenance.exe
 apps/server/data
+
+# Die Projektseite liegt in einem eigenen Repository und gehört nicht hierher
+/site/
