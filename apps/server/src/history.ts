@@ -3,13 +3,13 @@ import { JsonFile } from "./json-file.js";
 
 /*
  * Verlauf: was die Anlage und der Server getan haben (Verbindung, Fahrstraßen, Zielfahrten, Fahrautomat, Regeln,
- * Fahrplan, Einmessen, Updates, Lichtgeräte, MQTT). Ein Ringspeicher mit fester Größe, damit die Datei auf der SD-Karte klein bleibt.
+ * Fahrplan, Einmessen, Updates, Lichtgeräte, MQTT, Kamera-Software). Ein Ringspeicher mit fester Größe, damit die Datei auf der SD-Karte klein bleibt.
  */
 
-export type EventKind = "verbindung" | "fahrstrasse" | "zielfahrt" | "fahrautomat" | "regel" | "fahrplan" | "einmessen" | "cv" | "update" | "licht" | "mqtt" | "system";
+export type EventKind = "verbindung" | "fahrstrasse" | "zielfahrt" | "fahrautomat" | "regel" | "fahrplan" | "einmessen" | "cv" | "update" | "licht" | "mqtt" | "kamera" | "system";
 export interface HistoryEvent { ts: number; kind: EventKind; text: string; /** false = etwas ist nicht gelungen */ ok: boolean }
 
-const KINDS = new Set<string>(["verbindung", "fahrstrasse", "zielfahrt", "fahrautomat", "regel", "fahrplan", "einmessen", "cv", "update", "licht", "mqtt", "system"]);
+const KINDS = new Set<string>(["verbindung", "fahrstrasse", "zielfahrt", "fahrautomat", "regel", "fahrplan", "einmessen", "cv", "update", "licht", "mqtt", "kamera", "system"]);
 
 export class EventLog {
   private events: HistoryEvent[] = [];

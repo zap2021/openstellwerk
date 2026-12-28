@@ -27,6 +27,7 @@ import { assertNotLamp, checkLampAddresses, Z21LampDriver } from "./z21-lamps.js
 import { LayoutRuleEngine, LayoutRuleStore, locosInBlock, registerLayoutRuleRoutes } from "./layout-rules.js";
 import { CameraStore, registerCameraRoutes } from "./cameras.js";
 import { fieldsUsingZone, registerZoneRoutes, ZoneStore } from "./zones.js";
+import { VisionService } from "./vision.js";
 import { discover } from "./z21-client.js";
 import { setting } from "./env.js";
 import { exposureProblem, registerAuth } from "./auth.js";
@@ -429,6 +430,16 @@ const zoneStore = new ZoneStore(path.join(dataDir, "zones.json"), {
 });
 registerCameraRoutes(app, cameraStore, { zonesOf: (id) => zoneStore.list().filter((z) => z.cameraId === id).map((z) => z.name) });
 registerZoneRoutes(app, zoneStore);
+/* Kamera-Software am Broker: ihre Zonen sind Melder wie jeder andere. */
+const vision = new VisionService({
+  link: mqttLink, zones: zoneStore, locos: () => station.garage.list(), layout: () => box.get(),
+  ...(foreignLink ? {} : { accounts: () => mqttBroker.names() }),
+  changed: later, log: (text, ok) => history.add("kamera", text, ok), file: path.join(dataDir, "vision.json"),
+});
+station.addExtra(() => vision.view());
+station.on("locoChange", (_, next) => vision.onLoco(next));
+station.on("locosReset", () => vision.forgetLocos());
+station.on("state", (s) => { if (!s.connected) vision.forgetLocos(); });
 
 /* ---------- loco pictures ---------- */
 const locoImages = new LocoImageStore(path.join(dataDir, "loco-images"));
@@ -642,6 +653,7 @@ async function shutdown(code: number) {
   try { await haltEverything("Server beendet"); station.client.disconnect(); } catch (e) { console.error("Anhalten beim Beenden:", (e as Error).message); }
   lighting.close();
   try { JsonFile.flushPending(); } catch (e) { console.error((e as Error).message); }
+  vision.close();
   for (const mqtt of [mqttLink, mqttBroker]) try { await mqtt.close(); } catch (e) { console.error("MQTT beim Beenden:", (e as Error).message); }
   await new Promise((r) => setTimeout(r, 100)); // the last datagrams leave the socket
   clearTimeout(giveUp);

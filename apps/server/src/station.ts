@@ -5,7 +5,7 @@ import {
   Broadcast, cmd, LocoNetDetectorPoll,
   type BoosterSystemState, type CanBoosterState, type DecoderState, type FastClockSettings, type FastClockTime,
   type ZLinkHwInfo, type CanDetectorValue, type LocoInfo, type LocoNetDecoded, type LocoNetDetectorEvent, type LocoNetDirection,
-  type Layout, type Message, type RailComData, type SystemState, type TrackPower,
+  type CameraZoneState, type Layout, type Message, type RailComData, type SystemState, type TrackPower,
 } from "@openstellwerk/protocol";
 import { Z21Client } from "./z21-client.js";
 import type { AchievementView } from "./achievements.js";
@@ -14,6 +14,7 @@ import type { DriveResult, DriveView } from "./auto-drive.js";
 import type { Calibration, MeasureView } from "./calibration.js";
 import { Garage, type GarageLoco, type GarageSource } from "./garage.js";
 import { RampController } from "./ramp.js";
+import type { SourceView } from "./vision-eval.js";
 
 /** Progress of the address scan that looks for locos the command station already knows about. */
 export interface ScanState {
@@ -135,6 +136,9 @@ export interface StationState {
   sceneryRev?: number;
   /** Stand der Lichter (lighting.ts); ändert er sich, lädt der Browser sie neu. Mehr steht hier nicht: der Zustand geht bei jeder Lokbewegung an alle. */
   lightRev?: number;
+  /** Zonen der Kameras und die Programme, die sie melden (vision.ts); fehlt ohne Zonen und Quellen. */
+  cameraZones?: CameraZoneState[];
+  visionSources?: SourceView[];
   /** Journeys to a chosen block (see JourneyRunner). */
   journeys?: Journey[];
   /** Locos the server drives right now and how the last drives ended (see AutoDriver). */

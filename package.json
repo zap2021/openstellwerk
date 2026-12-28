@@ -13,6 +13,7 @@
     "dev:server": "npm run dev -w @openstellwerk/server",
     "dev:sim": "npm run dev -w @openstellwerk/simulator",
     "dev:wled": "node --import tsx apps/server/src/wled-simulator.ts",
+    "dev:vision": "node --import tsx apps/server/src/vision-simulator.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "build": "npm run build -w @openstellwerk/web",

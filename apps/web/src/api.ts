@@ -1,6 +1,6 @@
 import { client, isCommand, learnClock, resetClock, stamp } from "./command";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Layout } from "@openstellwerk/protocol/layout";
+import type { CameraZoneState, Layout } from "@openstellwerk/protocol/layout";
 import type { TimetableSnapshot } from "@openstellwerk/timetable";
 
 export type MonitorKind = "railcom" | "loconet" | "detectors" | "rmbus" | "boosters" | "clock";
@@ -82,6 +82,10 @@ export interface StationState {
   sceneryRev?: number;
   /** Stand der Lichter; ändert er sich, lädt der Browser /api/lighting neu */
   lightRev?: number;
+  /** Zonen der Kameras; fehlt `occupied`, ist die Zone unbekannt */
+  cameraZones?: CameraZoneState[];
+  /** Kamera-Programme, die sich am MQTT-Broker gemeldet haben (apps/server/src/vision.ts) */
+  visionSources?: VisionSource[];
   /** Zielfahrten (Spiegel von apps/server/src/journeys.ts) */
   journeys?: Journey[];
   /** Loks, die der Server gerade fährt, und wie die letzten Fahrten endeten (apps/server/src/auto-drive.ts) */
@@ -268,6 +272,12 @@ export interface Camera {
   hasPassword: boolean;
   refreshMs?: number;
   insecureTls?: boolean;
+}
+
+/** Spiegel von SourceView (apps/server/src/vision-eval.ts). `ageMs` ist das Alter des Bildes beim letzten Zustandsabzug, `lastReportAt` eine Uhrzeit des Servers. */
+export interface VisionSource {
+  name: string; online: boolean; software?: string; problem?: string; lastReportAt?: number;
+  cameras: { id: string; ok: boolean; reason?: string; ageMs: number }[];
 }
 
 /** Lichter und ihre Geräte (Spiegel von apps/server/src/lighting.ts und wled.ts). `on` ist der Wunsch; ob es leuchtet, sagt nur `status` "ok". */

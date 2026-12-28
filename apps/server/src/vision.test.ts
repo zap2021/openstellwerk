@@ -1,0 +1,370 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Layout } from "@openstellwerk/protocol";
+import { MqttBroker } from "./mqtt-broker.js";
+import { MqttLink } from "./mqtt-link.js";
+import { VisionService, type VisionDeps } from "./vision.js";
+import { VisionSimulator } from "./vision-simulator.js";
+import { ZoneStore, type Zone } from "./zones.js";
+
+type Json = Record<string, any>;
+const polygon: Zone["polygon"] = [[0.1, 0.1], [0.4, 0.1], [0.4, 0.2]];
+const zone = (id: string, more: Partial<Zone> = {}): Zone => ({ id, name: id, cameraId: "cam1", mode: "occupancy", polygon, ...more });
+const T = (rest: string) => `openstellwerk/vision/${rest}`;
+
+let services: VisionService[] = [];
+let dir = "";
+beforeEach(() => { dir = mkdtempSync(path.join(tmpdir(), "openstellwerk-kamera-")); });
+afterEach(async () => {
+  for (const s of services) s.close();
+  services = [];
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** Dienst mit eigener Umgebung; `link` ist echt oder nachgestellt. */
+function service(link: VisionDeps["link"], o: Partial<VisionDeps> & { zoneList?: Zone[] } = {}) {
+  const zones = new ZoneStore();
+  zones.replaceAll(o.zoneList ?? [zone("gleis1")]);
+  const locos = [{ address: 23, name: "BR 218" }, { address: 3 }] as { address: number; name?: string }[];
+  const log: string[] = [];
+  let notified = 0;
+  const s = new VisionService({ link, zones, locos: () => locos, layout: () => ({ cols: 1, rows: 1, tiles: [], routes: [] }), changed: () => { notified++; }, log: (t, ok) => log.push(`${ok ? "+" : "-"} ${t}`), ...o });
+  services.push(s);
+  return { s, zones, locos, log, notified: () => notified, occupied: (id = "gleis1") => s.view().cameraZones?.find((z) => z.id === id)?.occupied };
+}
+
+/** Verbindung und Kamera-Software zum Anfassen, mit gestellter Zeit. */
+function fake(o: Parameters<typeof service>[1] = {}) {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance", "Date"] });
+  const sent: { topic: string; m: Json; retain?: boolean }[] = [];
+  let onMessage: (topic: string, payload: Buffer, retained: boolean) => void = () => {};
+  let onChange: (c: boolean) => void = () => {};
+  const link = {
+    connected: true,
+    publish: (topic: string, value: object, p: { retain?: boolean } = {}) => { sent.push({ topic, m: JSON.parse(JSON.stringify(value)), retain: p.retain }); },
+    onMessage: (cb: typeof onMessage) => { onMessage = cb; },
+    onChange: (cb: typeof onChange) => { onChange = cb; },
+  };
+  const x = service(link, o);
+  const say = (topic: string, m: unknown, retained = false) => onMessage(T(topic), Buffer.from(typeof m === "string" ? m : JSON.stringify(m)), retained);
+  const last = (what: string, name = "decke") => sent.filter((e) => e.topic === T(`${name}/${what}`)).at(-1)?.m;
+  const count = (what: string, name = "decke") => sent.filter((e) => e.topic === T(`${name}/${what}`)).length;
+  let seq = 0;
+  const status = (name = "decke", session = "s1") => say(`${name}/status`, { type: "status", online: true, version: 1, session, cameras: ["cam1"] });
+  const report = (state = "free", more: Json = {}, name = "decke") => say(`${name}/report`, {
+    type: "report", session: "s1", seq: ++seq, uptimeMs: performance.now() + 5000, revision: last("config", name)?.revision ?? 0,
+    cameras: [{ id: "cam1", ok: true, ageMs: 100 }], zones: [{ id: "gleis1", state, confidence: 0.99, basis: "seen" }], ...more,
+  });
+  /** Reports alle 500 ms. */
+  const run = (ms: number, state?: string) => { for (let t = 0; t < ms; t += 500) { report(state); vi.advanceTimersByTime(500); } };
+  const online = (c: boolean) => { link.connected = c; onChange(c); };
+  return { ...x, link, sent, say, last, count, status, report, run, online };
+}
+
+describe("Dienst mit nachgestellter Verbindung", () => {
+  it("sendet auf den Status die config gespeichert und macht Reports zu Meldern", () => {
+    const x = fake();
+    expect(x.s.view()).toEqual({ cameraZones: [{ id: "gleis1", mode: "occupancy", locos: [] }] });
+    x.status();
+    expect(x.sent[0]).toEqual({ topic: T("decke/config"), retain: true, m: {
+      type: "config", version: 1, revision: expect.any(Number), zones: [zone("gleis1")], locos: [{ address: 23, name: "BR 218" }, { address: 3 }], reportMs: 500, timeoutMs: 3000, maxAgeMs: 2000,
+    } });
+    x.report("occupied", { zones: [{ id: "gleis1", state: "occupied", locos: [{ address: 23, confidence: 0.9 }] }] });
+    expect(x.s.view().cameraZones).toEqual([{ id: "gleis1", mode: "occupancy", occupied: true, locos: [{ address: 23, direction: "unknown" }] }]);
+    x.run(2000, "free");
+    expect(x.occupied()).toBe(false);
+  });
+
+  it("sendet eine neue revision nur, wenn sich Zonen oder Lokliste ändern", () => {
+    const x = fake();
+    x.status();
+    const first = x.last("config")!.revision;
+    x.run(5000);
+    expect(x.count("config")).toBe(1);
+    x.zones.save({ id: "gleis1", name: "Gleis eins" });
+    expect(x.last("config")).toMatchObject({ zones: [{ name: "Gleis eins" }] });
+    const second = x.last("config")!.revision;
+    expect(second).toBeGreaterThan(first);
+    expect(x.occupied()).toBe(false); // der Name ändert den Zustand nicht
+    x.zones.save({ id: "gleis1", polygon: [[0, 0], [1, 0], [1, 1]] });
+    expect(x.occupied()).toBeUndefined(); // sofort, nicht erst im nächsten Takt
+    x.locos.push({ address: 77 });
+    vi.advanceTimersByTime(250);
+    expect(x.last("config")!.locos).toContainEqual({ address: 77 });
+    expect(x.count("config")).toBe(4);
+  });
+
+  it("vergibt keine revision zweimal, auch wenn der Server neu startet und die Uhr zurückspringt", () => {
+    const file = path.join(dir, "vision.json");
+    const a = fake({ file });
+    a.status();
+    const { revision } = a.last("config")!;
+    expect(JSON.parse(readFileSync(file, "utf8")).revision).toBeGreaterThan(revision); // steht schon da, wenn die config hinausgeht
+    vi.setSystemTime(1000);
+    const b = fake({ file });
+    vi.setSystemTime(1000);
+    b.status();
+    expect(b.last("config")!.revision).toBeGreaterThan(revision);
+  });
+
+  it("sendet die config nach jedem Verbinden neu, ohne Verbindung nichts", () => {
+    const x = fake();
+    x.status();
+    x.online(false);
+    x.zones.save({ id: "gleis1", name: "neu" });
+    vi.advanceTimersByTime(1000);
+    expect(x.count("config")).toBe(1);
+    x.online(true);
+    expect(x.count("config")).toBe(2);
+    expect(x.last("config")!.zones[0].name).toBe("neu");
+    x.status(); // der gespeicherte Status kommt noch einmal
+    expect(x.count("config")).toBe(2);
+  });
+
+  it("sendet nach der config alle Loks, danach nur Änderungen, höchstens fünfmal je Sekunde mit dem letzten Stand", () => {
+    const x = fake();
+    const loco = (address: number, speed: number, more = {}) => x.s.onLoco({ address, speed, forward: true, emergencyStop: false, ...more });
+    loco(23, 40);
+    loco(3, 0);
+    x.status();
+    vi.advanceTimersByTime(250);
+    expect(x.last("drive")).toEqual({ type: "drive", locos: [{ address: 23, speed: 40, forward: true }, { address: 3, speed: 0, forward: true }] });
+    loco(3, 0); // nur eine Funktion geschaltet
+    vi.advanceTimersByTime(1000);
+    expect(x.count("drive")).toBe(1);
+    for (let n = 1; n <= 100; n++) { loco(23, n); vi.advanceTimersByTime(10); }
+    vi.advanceTimersByTime(250);
+    expect(x.count("drive")).toBeLessThanOrEqual(1 + 5);
+    expect(x.last("drive")).toEqual({ type: "drive", locos: [{ address: 23, speed: 100, forward: true }] });
+    loco(23, 100, { emergencyStop: true });
+    vi.advanceTimersByTime(250);
+    expect(x.last("drive")!.locos).toEqual([{ address: 23, speed: 0, forward: true }]);
+    x.locos.push({ address: 9 }); // neue config
+    vi.advanceTimersByTime(500);
+    expect(x.last("drive")!.locos).toHaveLength(2);
+  });
+
+  it("vergisst die Fahrstufen, wenn die Zentrale weg ist, und lässt die Zonen stehen", () => {
+    const x = fake();
+    x.s.onLoco({ address: 23, speed: 40, forward: true, emergencyStop: false });
+    x.status();
+    x.run(2000);
+    x.s.forgetLocos();
+    const before = x.count("drive");
+    x.online(false); x.online(true);
+    x.run(1000);
+    expect(x.count("drive")).toBe(before);
+    expect(x.occupied()).toBe(false);
+  });
+
+  it("meldet nur geänderte Zustände: 100 gleiche Reports lösen nichts aus", () => {
+    const x = fake();
+    x.status();
+    x.run(3000);
+    const before = x.notified();
+    x.run(50_000);
+    expect(x.notified()).toBe(before);
+    x.report("occupied");
+    expect(x.notified()).toBe(before + 1);
+  });
+
+  it("zählt Zahlen in Meldungen der Quelle nicht als Änderung", () => {
+    const x = fake();
+    x.status();
+    x.run(3000);
+    x.report("free", { session: "fremd" });
+    vi.advanceTimersByTime(250);
+    const old = () => { x.say("decke/report", { type: "report", session: "s1", seq: 1, uptimeMs: 1, revision: 1, cameras: [], zones: [] }); vi.advanceTimersByTime(250); };
+    old();
+    const before = x.notified();
+    for (let n = 0; n < 4; n++) { x.report(); old(); }
+    expect(x.s.view().visionSources![0]!.problem).toMatch(/kam nach Meldung \d+/);
+    expect(x.notified()).toBe(before);
+  });
+
+  it("antwortet auf Fehler unter error", () => {
+    const x = fake();
+    x.status();
+    x.say("decke/report", "{kaputt");
+    expect(x.last("error")).toMatchObject({ type: "error", code: "bad_message" });
+    x.report("free", { zones: [{ id: "gibtsnicht", state: "free" }] });
+    expect(x.last("error")).toMatchObject({ code: "unknown_zone", seq: 1 });
+  });
+
+  it("macht nach 3 s ohne Verbindung alles unbekannt und nennt Ausfall und Rückkehr je einmal", () => {
+    const x = fake();
+    x.status();
+    x.run(3000);
+    x.online(false);
+    vi.advanceTimersByTime(2000);
+    expect(x.occupied()).toBe(false);
+    vi.advanceTimersByTime(1500);
+    expect(x.occupied()).toBeUndefined();
+    expect(x.log).toEqual(["- Kamera-Software „decke“ meldet nichts mehr, ihre Zonen sind unbekannt"]);
+    vi.advanceTimersByTime(60_000);
+    x.online(true);
+    x.status();
+    expect(x.log).toHaveLength(1); // der gespeicherte Status allein ist keine Rückkehr
+    x.run(1000);
+    expect(x.log).toHaveLength(2);
+    expect(x.log[1]).toMatch(/^\+ Kamera-Software „decke“ meldet wieder, Ausfall \d+ s$/);
+  });
+
+  it("nennt kurze Aussetzer nicht und bei Flattern höchstens einen Eintrag je Minute", () => {
+    const x = fake();
+    x.status();
+    x.run(2000);
+    x.say("decke/status", { type: "status", online: false }); // letzter Wille
+    expect(x.occupied()).toBeUndefined();
+    vi.advanceTimersByTime(1000);
+    x.status();
+    x.run(2000);
+    expect(x.log).toEqual([]);
+    for (let n = 0; n < 30; n++) { vi.advanceTimersByTime(5000); x.run(5000); } // fünf Minuten
+    expect(x.log.length).toBeGreaterThan(2);
+    expect(x.log.length).toBeLessThanOrEqual(6);
+  });
+
+  it("kennt Quellen gelöschter Zugänge nicht mehr, ein neuer gleichen Namens bekommt seine config", () => {
+    let names = ["decke"];
+    const x = fake({ accounts: () => names });
+    x.status("fremd");
+    expect(x.sent).toEqual([]);
+    x.status();
+    x.run(2000);
+    expect(x.s.view().visionSources).toHaveLength(1);
+    names = [];
+    x.say("decke/status", ""); // der Broker räumt auf
+    vi.advanceTimersByTime(250);
+    expect(x.occupied()).toBeUndefined();
+    expect(x.s.view().visionSources).toBeUndefined();
+    x.locos.push({ address: 5 });
+    vi.advanceTimersByTime(5000);
+    expect(x.count("config")).toBe(1);
+    expect(x.log).toEqual([]);
+    names = ["decke"];
+    vi.advanceTimersByTime(250);
+    x.status();
+    expect(x.count("config")).toBe(2);
+  });
+
+  it("rechnet die Zeit des letzten Reports in Uhrzeit um", () => {
+    const x = fake();
+    x.status();
+    x.report();
+    const at = Date.now();
+    vi.advanceTimersByTime(2000);
+    expect(x.s.view().visionSources![0]!.lastReportAt).toBe(at);
+  });
+
+  it("fügt ohne Zonen und Quellen nichts hinzu", () => {
+    expect(fake({ zoneList: [], accounts: () => [] }).s.view()).toEqual({});
+  });
+
+  it("fängt eigene Fehler, meldet sie einmal und hält die Zonen dabei unbekannt", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let broken = false;
+    const x = fake({ accounts: () => { if (broken) throw new Error("kaputt"); return ["decke"]; } });
+    x.status();
+    x.run(2000);
+    expect(x.occupied()).toBe(false);
+    broken = true;
+    x.run(1000);
+    expect(x.occupied()).toBeUndefined();
+    expect(x.s.view().cameraZones).toEqual([{ id: "gleis1", mode: "occupancy", locos: [] }]);
+    expect(x.log.filter((l) => l.includes("Fehler"))).toHaveLength(1);
+    broken = false;
+    x.run(7000); // nach einem Fehler braucht es einen neuen Nachweis der Pünktlichkeit
+    expect(x.occupied()).toBe(false);
+  });
+
+  it("schickt eine Zuordnung mit allen Zonen des Blocks an die Quelle, die sie hält", () => {
+    const tile = (id: string, z?: string) => ({ id, x: 0, y: 0, kind: "straight", rot: 0, ...(z ? { feedback: { bus: "camera", zone: z } } : {}) });
+    const layout = { cols: 1, rows: 1, routes: [], tiles: [tile("a", "gleis1"), tile("b", "gleis2"), tile("c", "gleis1"), tile("d", "fern"), tile("e", "gleis3")], blocks: [{ id: "b1", name: "B", tileIds: ["a", "b", "c", "d"] }, { id: "b2", name: "C", tileIds: ["e"] }] } as unknown as Layout;
+    const x = fake({ layout: () => layout, zoneList: [zone("gleis1"), zone("gleis2"), zone("gleis3"), zone("fern", { cameraId: "cam2" })] });
+    x.status(); x.report();
+    x.status("tor"); x.report("free", { cameras: [{ id: "cam2", ok: true, ageMs: 0 }, { id: "cam1", ok: true, ageMs: 0 }] }, "tor"); // cam1 gehört „decke“
+    x.s.assign(23, "b1");
+    expect(x.last("assign")).toEqual({ type: "assign", address: 23, zones: ["gleis1", "gleis2"] });
+    expect(x.last("assign", "tor")).toEqual({ type: "assign", address: 23, zones: ["fern"] });
+    x.s.assign(23, "gibtsnicht");
+    expect(x.count("assign")).toBe(1);
+  });
+});
+
+/* ---------- mit echtem Broker ---------- */
+describe("Dienst mit echtem Broker", () => {
+  const open: { close(): unknown }[] = [];
+  afterEach(async () => { for (const c of open.splice(0).reverse()) await c.close(); });
+  const keep = <C extends { close(): unknown }>(c: C) => { open.push(c); return c; };
+  const freePort = () => new Promise<number>((resolve) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address() as net.AddressInfo; s.close(() => resolve(port)); }); });
+  const wait = <R>(f: () => R) => vi.waitFor(f, { timeout: 10_000, interval: 20 });
+
+  async function setup(o: Parameters<typeof service>[1] = {}) {
+    const broker = keep(new MqttBroker({ addresses: () => [], restartMs: [50] }));
+    await broker.configure({ mode: "local", port: await freePort() });
+    const link = keep(new MqttLink(broker, { retryMs: [50] }));
+    const x = service(link, { accounts: () => broker.names(), ...o });
+    const { password } = broker.add("decke", "vision");
+    const login = { url: `mqtt://127.0.0.1:${broker.view().port}`, username: "decke", password };
+    const camera = (more: Partial<ConstructorParameters<typeof VisionSimulator>[0]> = {}) => keep(new VisionSimulator({ ...login, reconnectMs: 50, ...more }));
+    await wait(() => expect(link.connected).toBe(true));
+    return { ...x, broker, link, camera };
+  }
+
+  it("macht aus der Kamera-Software einen Melder: frei, belegt mit Lok, letzter Wille", async () => {
+    const x = await setup();
+    x.s.onLoco({ address: 23, speed: 40, forward: true, emergencyStop: false });
+    const cam = x.camera();
+    await wait(() => expect(x.occupied()).toBe(false));
+    expect(cam.config).toMatchObject({ zones: [{ id: "gleis1" }], reportMs: 500 });
+    await wait(() => expect(cam.drives[0]).toEqual([{ address: 23, speed: 40, forward: true }]));
+    cam.set("gleis1", "occupied", 23);
+    await wait(() => expect(x.s.view().cameraZones).toEqual([{ id: "gleis1", mode: "occupancy", occupied: true, locos: [{ address: 23, direction: "forward" }] }]));
+    expect(x.s.view().visionSources).toMatchObject([{ name: "decke", online: true, cameras: [{ id: "cam1", ok: true }] }]);
+    cam.kill();
+    await wait(() => expect(x.occupied()).toBeUndefined());
+    expect(x.s.view().visionSources).toMatchObject([{ online: false }]);
+  }, 20_000);
+
+  it("findet nach einem Neustart des Brokers von selbst zurück, mit neuer revision", async () => {
+    const x = await setup();
+    const cam = x.camera();
+    await wait(() => expect(x.occupied()).toBe(false));
+    const { revision } = cam.config!;
+    x.broker.crashForTest();
+    await wait(() => expect(cam.config!.revision).toBeGreaterThan(revision));
+    await wait(() => expect(x.link.connected).toBe(true));
+    await wait(() => expect(x.occupied()).toBe(false));
+  }, 30_000);
+
+  it("macht zu spät ankommende und ausbleibende Reports nie zu „frei“", async () => {
+    const x = await setup();
+    const cam = x.camera();
+    cam.lateMs = 2500;
+    await wait(() => expect(x.s.view().visionSources?.[0]?.problem).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(x.occupied()).toBeUndefined();
+    cam.lateMs = 0;
+    await wait(() => expect(x.occupied()).toBe(false));
+    cam.hang = true;
+    await wait(() => expect(x.occupied()).toBeUndefined());
+  }, 40_000);
+
+  it("bringt 100 Zonen mit 20 Punkten und 1000 Loks in einer config unter", async () => {
+    const points = Array.from({ length: 20 }, (_, i): [number, number] => [0.5 + 0.4567 * Math.cos(i * Math.PI / 10), 0.5 + 0.4567 * Math.sin(i * Math.PI / 10)]);
+    const zoneList = Array.from({ length: 100 }, (_, i) => zone(`zone${String(i).padStart(20, "0")}`, { name: "Ü".repeat(40), polygon: points }));
+    const many = Array.from({ length: 1000 }, (_, i) => ({ address: 9999 - i, name: "ß".repeat(40) }));
+    const x = await setup({ zoneList, locos: () => many });
+    const cam = x.camera();
+    await wait(() => expect(cam.config?.zones).toHaveLength(100));
+    expect(cam.config!.zones[0]!.polygon).toHaveLength(20);
+    expect(cam.config!.locos[0]).toEqual(many[0]);
+    await wait(() => expect(x.occupied(zoneList[99]!.id)).toBe(false));
+  }, 20_000);
+});

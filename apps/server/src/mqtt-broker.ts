@@ -133,6 +133,9 @@ export class MqttBroker {
     return this.password ? { port: this.config.port, username: SERVER, password: this.password } : undefined;
   }
 
+  /** Namen der Zugänge; leer, solange der Broker ausgeschaltet ist. */
+  names(): string[] { return this.config.mode === "off" ? [] : this.config.devices.map((d) => d.name); }
+
   /** Meldet jeden Start des Brokers. Der hat dann alles vergessen, und `endpoint()` ist neu. */
   onUp(cb: () => void): void { this.listeners.push(cb); }
 

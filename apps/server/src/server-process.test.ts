@@ -10,6 +10,7 @@ import { Z21Simulator } from "@openstellwerk/simulator";
 import { Station } from "./station.js";
 import { EMPTY_SCENERY } from "@openstellwerk/scenery";
 import { WledSimulator } from "./wled-simulator.js";
+import { VisionSimulator } from "./vision-simulator.js";
 
 /* Der ganze Server als eigener Prozess an einer simulierten Zentrale: was nur im Zusammenspiel stimmt. */
 const dir = mkdtempSync(path.join(tmpdir(), "openstellwerk-prozess-"));
@@ -288,18 +289,34 @@ it("startet, fährt und beendet sich auch, wenn der fremde MQTT-Broker nicht ant
   silent.close();
 }, 60_000);
 
-it("beendet sich auch mit eingeschaltetem eigenem MQTT-Broker zügig", async () => {
+it("macht Kamerazonen zu Meldern, auch ohne Zentrale, und beendet sich mit eingeschaltetem MQTT-Broker zügig", async () => {
   await boot(path.join(dir, "d"));
   await until(async () => (await call("GET", "/api/version").catch(() => undefined))?.status === 200, 40_000);
   const port = await freePort();
   expect((await call("PUT", "/api/mqtt", { mode: "local", port })).json).toMatchObject({ running: true });
   expect(await listens(port)).toBe(true);
-  await new Promise((r) => setTimeout(r, 500)); // der Client des Servers meldet sich an
+  const state = async () => (await call("GET", "/api/state")).json;
+  expect(await state()).not.toHaveProperty("cameraZones");
+  const camera = (await call("POST", "/api/cameras", { name: "Decke", kind: "mjpeg", url: "http://127.0.0.1:9/" })).json;
+  expect((await call("POST", "/api/zones", { id: "gleis1", name: "Gleis 1", cameraId: camera.id, mode: "occupancy", polygon: [[0, 0], [1, 0], [1, 1]] })).status).toBe(200);
+  expect((await state()).cameraZones).toEqual([{ id: "gleis1", mode: "occupancy", locos: [] }]);
+  await call("POST", "/api/connect", { host: "127.0.0.1", port: SIM_PORT });
+  await call("POST", "/api/power", { on: true });
+  await call("POST", "/api/loco/8/drive", { speed: 12, forward: true });
+  const { password } = (await call("POST", "/api/mqtt/devices", { name: "decke" })).json;
+  const cam = new VisionSimulator({ url: `mqtt://127.0.0.1:${port}`, username: "decke", password });
+  await until(() => cam.drives.flat().some((l) => l.address === 8 && l.speed === 12));
+  await until(async () => (await state()).cameraZones[0].occupied === false);
+  cam.set("gleis1", "occupied", 8);
+  await until(async () => (await state()).cameraZones[0].locos[0]?.address === 8);
+  await call("POST", "/api/disconnect");
+  expect(await state()).toMatchObject({ connected: false, cameraZones: [{ occupied: true }], visionSources: [{ name: "decke", online: true }] });
   const start = performance.now();
   child.kill("SIGTERM");
   expect(await exited()).toBe(0);
   expect(performance.now() - start).toBeLessThan(3000);
   expect(await listens(port)).toBe(false);
+  await cam.close();
 }, 60_000);
 
 it("startet mit beschädigter users.json nicht, statt die Anmeldung abzuschalten", async () => {
