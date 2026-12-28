@@ -37,10 +37,11 @@ function link(...args: ConstructorParameters<typeof MqttLink>) {
   const [target, o] = args;
   const l = new MqttLink(target, { retryMs: [50], stableMs: 50, ...o });
   links.push(l);
-  const got: string[] = [], changes: boolean[] = [];
+  const got: string[] = [], changes: boolean[] = [], dropped: string[] = [];
+  l.onDropped((t) => dropped.push(t.replace("openstellwerk/vision/", "")));
   l.onMessage((t, p, retained) => got.push(`${t.replace("openstellwerk/vision/", "")}=${p.toString()}${retained ? " (gespeichert)" : ""}`));
   l.onChange((c) => changes.push(c));
-  return { l, got, changes };
+  return { l, got, changes, dropped };
 }
 const up = (l: MqttLink) => vi.waitFor(() => expect(l.connected).toBe(true), 8000);
 async function connect(b: MqttBroker, username: string, password: string) {
@@ -131,6 +132,47 @@ it("hängt der Worker schon vor der Anmeldung, gilt dasselbe", async () => {
   const { port } = silent.address() as net.AddressInfo;
   link(b, { connectMs: 200 });
   await vi.waitFor(() => expect(b.restartHung).toHaveBeenCalledWith("p"), 3000);
+});
+
+it("bringt eine Abmeldung durch Broker und Client, auch wenn sich davor alles staute", async () => {
+  const b = await running();
+  for (const name of ["letzter-wille", "geordnet"]) {
+    const { password } = b.add(name, "vision"), topic = T(`${name}/status`);
+    const { l, got, dropped } = link(b);
+    await up(l);
+    const offline = '{"type":"status","online":false}';
+    const c = mqtt.connect({ host: "127.0.0.1", port: b.view().port, username: name, password, reconnectPeriod: 0, will: { topic, payload: Buffer.from(offline), qos: 1, retain: true } });
+    clients.push(c);
+    await new Promise<void>((resolve) => c.once("connect", () => resolve()));
+    // Rückstau im Hauptprozess: Alles, was der Broker durchließ, kommt danach in einem Zug an.
+    const inner = l as unknown as { receive: (...a: unknown[]) => void }, real = inner.receive.bind(l), waiting: unknown[][] = [];
+    inner.receive = (...a) => { waiting.push(a); };
+    const online = () => c.publishAsync(topic, '{"type":"status","online":true}', { qos: 1 });
+    for (let n = 0; n < 20; n++) void online();
+    for (let n = 0; n < 40; n++) { await online(); await pause(50); }
+    for (let n = 0; n < 40; n++) void online(); // jetzt ist auch die Grenze des Brokers erreicht
+    if (name === "letzter-wille") { await online(); c.stream.destroy(); } else await c.publishAsync(topic, offline, { qos: 1 });
+    await pause(300);
+    await vi.waitFor(() => expect(String(waiting.at(-1)?.[1])).toBe(offline), 5000);
+    expect(waiting.length).toBeGreaterThan(51);
+    for (const a of waiting) real(...a);
+    expect(got.at(-1)).toBe(`${name}/status=${offline}`);
+    expect(got.length).toBeLessThanOrEqual(1 + 50 + 1); // davor der gespeicherte Status des anderen
+    expect(dropped).toEqual([`${name}/status`]);
+    await l.close();
+    await c.endAsync(true).catch(() => {});
+  }
+}, 20_000);
+
+it("lässt wiederholte Abmeldungen nur im Rahmen der Grenze durch", async () => {
+  const b = await running();
+  const { l, got, dropped } = link(foreign(b));
+  await up(l);
+  const server = await connect(b, b.endpoint()!.username, b.endpoint()!.password); // für ihn gilt keine Grenze des Brokers
+  await Promise.all(Array.from({ length: 200 }, () => server.publishAsync(T("decke/status"), '{"online":false}', { qos: 1 })));
+  await vi.waitFor(() => expect(dropped.length).toBeGreaterThan(0));
+  await pause(100);
+  expect(got.length).toBeLessThan(200);
 });
 
 it("wirft nie: ohne Verbindung, bei unbrauchbarem Inhalt, bei Fehlern in Zuhörern", async () => {

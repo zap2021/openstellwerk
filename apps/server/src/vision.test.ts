@@ -50,6 +50,7 @@ function fake(o: Parameters<typeof service>[1] = {}) {
   const sent: { topic: string; m: Json; retain?: boolean }[] = [];
   let onMessage: (topic: string, payload: Buffer, retained: boolean) => void = () => {};
   let onChange: (c: boolean) => void = () => {};
+  let onDropped: (topic: string) => void = () => {};
   const link = {
     connected: true,
     /** true: Gesendetes kommt nirgends an. */
@@ -57,6 +58,7 @@ function fake(o: Parameters<typeof service>[1] = {}) {
     publish: (topic: string, value: object, p: { retain?: boolean } = {}) => { if (!link.lossy) sent.push({ topic, m: JSON.parse(JSON.stringify(value)), retain: p.retain }); },
     onMessage: (cb: typeof onMessage) => { onMessage = cb; },
     onChange: (cb: typeof onChange) => { onChange = cb; },
+    onDropped: (cb: typeof onDropped) => { onDropped = cb; },
   };
   const x = service(link, o);
   const say = (topic: string, m: unknown, retained = false) => onMessage(T(topic), Buffer.from(typeof m === "string" ? m : JSON.stringify(m)), retained);
@@ -71,7 +73,8 @@ function fake(o: Parameters<typeof service>[1] = {}) {
   /** Reports alle 500 ms. */
   const run = (ms: number, state?: string) => { for (let t = 0; t < ms; t += 500) { report(state); vi.advanceTimersByTime(500); } };
   const online = (c: boolean) => { link.connected = c; onChange(c); };
-  return { ...x, link, sent, say, last, count, status, report, run, online };
+  const drop = (topic: string) => onDropped(T(topic));
+  return { ...x, link, sent, say, last, count, status, report, run, online, drop };
 }
 
 describe("Dienst mit nachgestellter Verbindung", () => {
@@ -387,6 +390,26 @@ describe("Dienst mit nachgestellter Verbindung", () => {
     expect(new Interlocking({ ...oneBlock, routes: [{ id: "r", name: "R", to: "b1", steps: [] }] }).request("r", live, 0)).toMatchObject({ ok: false });
     vi.advanceTimersByTime(250);
     expect(x.notified()).toBeGreaterThan(before);
+  });
+
+  it("lässt nichts frei, wenn die Verbindung eine Meldung der Quelle verwarf", () => {
+    for (const what of ["report", "status"]) {
+      const x = fake({ changed: () => {} });
+      const publish = () => { x.s.published(x.s.view()); return x.occupied(); };
+      x.status();
+      x.run(2000);
+      expect(x.occupied()).toBe(false);
+      x.drop(`tor/${what}`);
+      x.drop("decke/config/x");
+      expect(x.occupied()).toBe(false);
+      x.drop(`decke/${what}`);
+      expect(x.occupied()).toBeUndefined();
+      x.report("free");
+      expect(publish()).toBeUndefined();
+      expect(publish()).toBeUndefined();
+      x.run(7000);
+      expect(publish()).toBe(false);
+    }
   });
 
   it("zeigt eine kurz unbekannte Zone so lange unbekannt, bis eine Zustandsmeldung damit hinausging", () => {

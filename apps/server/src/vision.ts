@@ -12,7 +12,7 @@ import type { Zone, ZoneStore } from "./zones.js";
  */
 
 export interface VisionDeps {
-  link: Pick<MqttLink, "connected" | "publish" | "onMessage" | "onChange">;
+  link: Pick<MqttLink, "connected" | "publish" | "onMessage" | "onDropped" | "onChange">;
   zones: Pick<ZoneStore, "list" | "onSaved">;
   locos: () => { address: number; name?: string }[];
   layout: () => Layout;
@@ -83,6 +83,8 @@ export class VisionService {
     this.vision = new VisionEval(Math.max(Date.now(), Number.isSafeInteger(saved) ? saved! : 0));
     d.zones.onSaved(() => { this.work(() => { this.syncConfig(); this.sendConfigs(); }); this.report(false); });
     d.link.onMessage((t, payload, retained) => this.receive(t, payload, retained));
+    // Verworfen wurde vielleicht „belegt“ oder eine neue Sitzung: Bis zu einem neuen Nachweis gilt nichts mehr.
+    d.link.onDropped((t) => { const name = TOPIC.exec(t)?.[1]; if (name) { this.work(() => this.vision.fail(name)); this.report(false); } });
     d.link.onChange((connected) => { if (connected) this.work(() => { this.vision.renew(); this.sendConfigs(); }); });
     this.timer = setInterval(() => this.tick(), TICK_MS).unref();
     this.tick();

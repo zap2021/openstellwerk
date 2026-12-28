@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import net from "node:net";
 import { parentPort, receiveMessageOnPort, workerData } from "node:worker_threads";
 import { Aedes, type Client } from "aedes";
-import { hashOf, MAX_PER_SECOND, mayRead, mayRetain, maySubscribe, mayWrite, plainAddress, ROOT, topicsOf, type Account, type Denied, type FromWorker, type Mark, type ToWorker, type WorkerSetup } from "./mqtt-access.js";
+import { hashOf, isOffline, MAX_PER_SECOND, mayRead, mayRetain, maySubscribe, mayWrite, plainAddress, ROOT, topicsOf, type Account, type Denied, type FromWorker, type Mark, type ToWorker, type WorkerSetup } from "./mqtt-access.js";
 import { isLocal } from "./wled.js";
 
 /*
@@ -36,6 +36,8 @@ const online = new Map<string, Map<Client, { address: string; since: number }>>(
 const seen = new Map<string, { last?: Mark; refused?: Mark }>();
 /** Was ein Zugang gerade noch senden darf, je Thema. */
 const budgets = new Map<string, Map<string, { left: number; at: number }>>();
+/** Zugänge, deren letzter weitergegebener Status eine Abmeldung war. */
+const signedOff = new Set<string>();
 const sockets = new Set<net.Socket>();
 let denied: Denied | undefined;
 let received = 0;
@@ -64,10 +66,6 @@ function withinBudget(name: string, topic: string): boolean {
   return ok;
 }
 
-function isOffline(status: string | Buffer): boolean {
-  try { return JSON.parse(String(status))?.online === false; } catch { return false; }
-}
-
 function receive(m: ToWorker): void {
   received++;
   if (m.type === "kick") kick(m.name);
@@ -86,6 +84,7 @@ function drop({ name, kind }: Account): void {
   online.delete(name);
   seen.delete(name);
   budgets.delete(name);
+  signedOff.delete(name);
   for (const topic of topicsOf(kind, name)) forget(topic);
 }
 const forget = (topic: string) => aedes.publish({ cmd: "publish", topic, payload: "", qos: 0, retain: true, dup: false }, () => {});
@@ -128,8 +127,11 @@ const aedes = await Aedes.createBroker({
     if (login?.kind) {
       const { name } = login, tooBig = packet.payload.length > MAX_DEVICE_PAYLOAD;
       const allowed = !tooBig && mayWrite(login.kind, name, packet.topic);
-      // Geschlossen heißt: der letzte Wille. „Offline“ muss durch, sonst hielte sich nach einer Flut die letzte Freimeldung.
-      ok = allowed && ((client!.closed && isOffline(packet.payload)) || withinBudget(name, packet.topic));
+      // Eine Abmeldung geht immer durch, ihre Wiederholung nur im Rahmen der Grenze.
+      const off = allowed && isOffline(packet.topic, packet.payload);
+      ok = allowed && ((off && !signedOff.has(name)) || withinBudget(name, packet.topic));
+      if (off) signedOff.add(name);
+      else if (ok && packet.topic.endsWith("/status")) signedOff.delete(name);
       mark(name, ok ? "last" : "refused", packet.topic, tooBig ? "tooBig" : allowed ? (ok ? undefined : "tooFast") : undefined);
       if (!mayRetain(packet.topic)) packet.retain = false;
     }

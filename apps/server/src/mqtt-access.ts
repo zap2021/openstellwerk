@@ -18,6 +18,12 @@ export const maySubscribe = (kind: AccessKind, name: string, filter: string): bo
 export const mayRetain = (topic: string): boolean => topic.endsWith("/status");
 export const topicsOf = (kind: AccessKind, name: string): string[] => [...ACCESS[kind].write, ...ACCESS[kind].read].map((t) => base(kind, name) + t);
 
+/** Abmeldung, auch als letzter Wille. Sie muss durch jede Grenze je Sekunde: Sonst gälte weiter, was die Software zuletzt gemeldet hat. */
+export function isOffline(topic: string, payload: string | Buffer): boolean {
+  if (!topic.endsWith("/status")) return false;
+  try { return JSON.parse(String(payload))?.online === false; } catch { return false; }
+}
+
 /** IPv4 in IPv6-Schreibweise (`::ffff:1.2.3.4`) als IPv4. */
 export const plainAddress = (address: string | undefined) => (address ?? "").replace(/^::ffff:/, "");
 

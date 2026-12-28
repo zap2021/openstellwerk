@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { MqttClient } from "mqtt";
-import { ROOT } from "./mqtt-access.js";
+import { isOffline, ROOT } from "./mqtt-access.js";
 import type { ExternalView, MqttBroker } from "./mqtt-broker.js";
 
 /*
@@ -72,9 +72,11 @@ export class MqttLink {
   private downSince?: number = performance.now();
   private downLogged = false;
   private tooBig = new Set<string>();
-  private counted = { since: 0, topics: new Map<string, number>() };
+  /** `signedOff`: Themen, deren letzte Meldung in dieser Sekunde eine Abmeldung war; `dropped`: aus denen etwas verworfen wurde. */
+  private counted = { since: 0, topics: new Map<string, number>(), signedOff: new Set<string>(), dropped: new Set<string>() };
   private messageListeners: ((topic: string, payload: Buffer, retained: boolean) => void)[] = [];
   private changeListeners: ((connected: boolean) => void)[] = [];
+  private dropListeners: ((topic: string) => void)[] = [];
 
   /** Die Zeiten nur für Tests. */
   constructor(target: Own | Foreign, private o: { log?: (text: string, ok: boolean) => void; retryMs?: number[]; stableMs?: number; keepaliveS?: number; connectMs?: number; downMs?: number } = {}) {
@@ -108,6 +110,8 @@ export class MqttLink {
     });
   }
   onMessage(cb: (topic: string, payload: Buffer, retained: boolean) => void): void { this.messageListeners.push(cb); }
+  /** Unter diesem Thema wurde hier etwas verworfen, gemeldet einmal je Sekunde: Wer davon abhängt, weiß jetzt nichts mehr. */
+  onDropped(cb: (topic: string) => void): void { this.dropListeners.push(cb); }
   /** Meldet nur Wechsel; den Stand davor nennt `connected`. */
   onChange(cb: (connected: boolean) => void): void { this.changeListeners.push(cb); }
 
@@ -116,6 +120,7 @@ export class MqttLink {
     this.closed = true;
     this.changeListeners = [];
     this.messageListeners = [];
+    this.dropListeners = [];
     const { client } = this;
     const ended = client && new Promise<void>((resolve) => { client.once("close", () => resolve()); setTimeout(resolve, CLOSE_MS).unref(); });
     this.drop();
@@ -166,12 +171,21 @@ export class MqttLink {
   }
 
   private receive(topic: string, payload: Buffer, retained: boolean): void {
-    if (payload.length > MAX_PAYLOAD) return;
     const now = performance.now();
-    if (now - this.counted.since >= 1000) this.counted = { since: now, topics: new Map() };
-    const count = (this.counted.topics.get(topic) ?? 0) + 1;
-    this.counted.topics.set(topic, count);
-    if (count > MAX_PER_SECOND) return;
+    if (now - this.counted.since >= 1000) this.counted = { since: now, topics: new Map(), signedOff: new Set(), dropped: new Set() };
+    const { topics, signedOff, dropped } = this.counted, tooBig = payload.length > MAX_PAYLOAD;
+    // Eine Abmeldung zählt nicht mit und kommt immer durch, ihre Wiederholung nur im Rahmen der Grenze.
+    const off = !tooBig && isOffline(topic, payload);
+    if (!off || signedOff.has(topic)) {
+      const count = (topics.get(topic) ?? 0) + 1;
+      topics.set(topic, count);
+      if (tooBig || count > MAX_PER_SECOND) {
+        if (!dropped.has(topic)) for (const cb of this.dropListeners) safely(() => cb(topic));
+        dropped.add(topic);
+        return;
+      }
+    }
+    if (off) signedOff.add(topic); else signedOff.delete(topic);
     for (const cb of this.messageListeners) safely(() => cb(topic, payload, retained));
   }
 
