@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Fastify from "fastify";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BackupService, registerBackupRoutes } from "./backup.js";
 import { CameraStore } from "./cameras.js";
 import { Garage } from "./garage.js";
@@ -18,6 +18,7 @@ import { UserStore } from "./users.js";
 import { SceneryStore } from "./scenery.js";
 import { CvProfileStore } from "./cv-profiles.js";
 import { DeviceStore } from "./lighting.js";
+import { ZoneStore } from "./zones.js";
 import { EMPTY_SCENERY } from "@openstellwerk/scenery";
 
 const dir = mkdtempSync(path.join(tmpdir(), "backup-"));
@@ -34,6 +35,7 @@ const users = new UserStore();
 const layoutRules = new LayoutRuleStore();
 const scenery = new SceneryStore();
 const lighting = new DeviceStore();
+const zones = new ZoneStore(undefined, { cameraExists: (id) => !!cameras.get(id), busyReason: () => box.busyReason() });
 const cvProfiles = new CvProfileStore();
 const app = Fastify();
 
@@ -44,7 +46,7 @@ const layout = {
 };
 
 beforeAll(async () => {
-  registerBackupRoutes(app, new BackupService(garage, box, cameras, trains, runner, images, () => station.notify(), { automations, achievements, users, layoutRules, scenery, lighting, cvProfiles }));
+  registerBackupRoutes(app, new BackupService(garage, box, cameras, trains, runner, images, () => station.notify(), { automations, achievements, users, layoutRules, scenery, lighting, cvProfiles, zones }));
   await app.ready();
   garage.upsert(3, { name: "V 200", functionNames: { 0: "Licht", 2: "Horn" }, source: "manual" });
   garage.upsert(1000, { name: "Dampflok" });
@@ -83,7 +85,7 @@ it("restores everything into a fresh state and keeps the camera password without
 
   const res = await restore({ backup });
   expect(res.statusCode).toBe(200);
-  expect(res.json()).toEqual({ restored: { garage: 2, layout: 2, cameras: 1, trains: 0, timetable: 0, automations: 0, layoutRules: 0, achievements: 0, scenery: 0, lighting: 0, cvProfiles: 0 } });
+  expect(res.json()).toEqual({ restored: { garage: 2, layout: 2, cameras: 1, trains: 0, timetable: 0, automations: 0, layoutRules: 0, achievements: 0, scenery: 0, lighting: 0, cvProfiles: 0, zones: 0 } });
   expect(garage.list().map((l) => l.address)).toEqual([3, 1000]);
   expect(garage.get(3)?.functionNames).toEqual({ 0: "Licht", 2: "Horn" });
   expect(box.get().blocks).toHaveLength(1);
@@ -124,7 +126,7 @@ it("rejects broken files and changes nothing, even when another part is fine", a
   await bad((b) => { b.garage = [{ address: 5 }, { address: 5 }]; }, /doppelt/);
   await bad((b) => { (b.layout as { cols: number }).cols = 1; }, /Spaltenzahl/); // garage is valid, layout is not
   await bad((b) => { (b.cameras as { url: string }[])[0]!.url = "rtsp://cam"; }, /Kamera 1.*RTSP/);
-  await bad((b) => { delete b.garage; delete b.layout; delete b.cameras; delete b.trains; delete b.timetable; delete b.automations; delete b.layoutRules; delete b.achievements; delete b.scenery; delete b.lighting; delete b.cvProfiles; }, /nichts/);
+  await bad((b) => { delete b.garage; delete b.layout; delete b.cameras; delete b.trains; delete b.timetable; delete b.automations; delete b.layoutRules; delete b.achievements; delete b.scenery; delete b.lighting; delete b.cvProfiles; delete b.zones; }, /nichts/);
   expect((await restore({ backup: null })).statusCode).toBe(400);
   expect((await restore({ backup: good, parts: "garage" } as never)).statusCode).toBe(400);
 });
@@ -158,7 +160,7 @@ it("round-trips trains (without location) and the timetable", async () => {
   const expected = trainsOf();
   trains.replaceAll([]); runner.replaceAll({ trips: [], lateLimit: 5 });
   const res = await restore({ backup: b });
-  expect(res.json()).toEqual({ restored: { garage: expect.any(Number), layout: 2, cameras: 1, trains: 1, timetable: 1, automations: expect.any(Number), layoutRules: 0, achievements: expect.any(Number), scenery: 0, lighting: 0, cvProfiles: 0 } });
+  expect(res.json()).toEqual({ restored: { garage: expect.any(Number), layout: 2, cameras: 1, trains: 1, timetable: 1, automations: expect.any(Number), layoutRules: 0, achievements: expect.any(Number), scenery: 0, lighting: 0, cvProfiles: 0, zones: 0 } });
   expect(trainsOf()).toEqual(expected);
   expect(runner.get().trips).toEqual(b.timetable.trips);
   expect(runner.get().lateLimit).toBe(7);
@@ -406,4 +408,76 @@ it("carries the saved CV values, keeps them for an old file and changes nothing 
   expect(cvProfiles.get(24)!.values[3]).toBe(99);
   expect((await restore({ backup: b, parts: ["cvProfiles"] })).json().restored).toEqual({ cvProfiles: 1 });
   expect(cvProfiles.get(24)!.values).toEqual({ 3: 20, 8: 145 });
+});
+
+const square: [number, number][] = [[0.1, 0.1], [0.4, 0.1], [0.4, 0.4], [0.1, 0.4]];
+
+describe("Kamerazonen", () => {
+  let camId: string;
+  beforeEach(() => { zones.replaceAll([]); cameras.replaceAll([{ id: "cam1", name: "Bahnhof", kind: "snapshot", url: "http://cam.local/snap.jpg" }]); camId = "cam1"; });
+
+  it("sichert die Zonen und bringt sie zurück", async () => {
+    const z = zones.save({ name: "Gleis 1", cameraId: camId, mode: "occupancy", polygon: square });
+    const backup = await get();
+    expect(backup.zones).toEqual([z]);
+    zones.remove(z.id);
+    expect((await restore({ backup, parts: ["zones"] })).json()).toEqual({ restored: { zones: 1 } });
+    expect(zones.list()).toEqual([z]);
+  });
+
+  it("lehnt eine Zone ohne Kamera vor jeder Änderung ab", async () => {
+    const backup = await get();
+    const lonely = { id: "z1", name: "Gleis 9", cameraId: "weg", mode: "occupancy", polygon: square };
+    const res = await restore({ backup: { ...backup, garage: [{ address: 77, name: "Neu" }], zones: [lonely] }, parts: ["garage", "zones"] });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().message).toMatch(/Gleis 9/);
+    expect(garage.get(77)).toBeUndefined();
+    expect(zones.list()).toEqual([]);
+  });
+
+  it("prüft die Zonen gegen die Kameras aus der Datei, wenn sie mit zurückkommen", async () => {
+    const backup = await get();
+    const z = { id: "z1", name: "Gleis 1", cameraId: "neu1", mode: "occupancy", polygon: square };
+    const cams = [{ id: "neu1", name: "Neu", kind: "mjpeg", url: "http://x.local/" }];
+    expect((await restore({ backup: { ...backup, cameras: cams, zones: [z] }, parts: ["cameras", "zones"] })).statusCode).toBe(200);
+    expect(zones.list().map((x) => x.id)).toEqual(["z1"]);
+    cameras.replaceAll([{ id: "cam1", name: "Bahnhof", kind: "snapshot", url: "http://cam.local/snap.jpg" }]);
+    zones.replaceAll([]);
+    expect((await restore({ backup: { ...backup, zones: [z] }, parts: ["zones"] })).statusCode).toBe(400); // neu1 gibt es nicht mehr
+  });
+
+  it("lehnt Kameras ab, wenn eine bestehende Zone ihre Kamera verlöre", async () => {
+    zones.save({ name: "Gleis 1", cameraId: camId, mode: "occupancy", polygon: square });
+    const backup = await get();
+    const res = await restore({ backup: { ...backup, cameras: [] }, parts: ["cameras"] });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().message).toMatch(/Gleis 1/);
+    expect(cameras.list()).toHaveLength(1);
+    expect((await restore({ backup: { ...backup, cameras: [] }, parts: ["cameras", "zones"], })).statusCode).toBe(400); // Zonen der Datei ebenfalls ohne Kamera
+    expect((await restore({ backup: { ...backup, cameras: [], zones: [] }, parts: ["cameras", "zones"] })).statusCode).toBe(200);
+  });
+
+  it("lässt alte Sicherungen ohne Zonen die Zonen unverändert", async () => {
+    const z = zones.save({ name: "Gleis 1", cameraId: camId, mode: "occupancy", polygon: square });
+    const { zones: _z, ...old } = await get();
+    expect((await restore({ backup: old })).statusCode).toBe(200);
+    expect(zones.list()).toEqual([z]);
+  });
+
+  it("erlaubt ein Gleisbild, das eine unbekannte Zone nennt", async () => {
+    runner.replaceAll({ trips: [], lateLimit: 5 });
+    const backup = await get();
+    const tiles = [{ id: "g1", x: 0, y: 0, kind: "straight", rot: 0, feedback: { bus: "camera", zone: "gibtsnicht" } }];
+    const res = await restore({ backup: { ...backup, layout: { ...layout, tiles, blocks: [{ id: "b1", name: "Gleis 1", tileIds: ["g1"] }] } }, parts: ["layout"] });
+    expect(res.statusCode).toBe(200);
+    box.save(layout);
+  });
+
+  it("lehnt Zonen bei angeforderter Fahrstraße ab", async () => {
+    const backup = await get();
+    const spy = vi.spyOn(box, "busyReason").mockReturnValue("Es sind noch Fahrstraßen angefordert; zuerst auflösen");
+    const res = await restore({ backup: { ...backup, zones: [] }, parts: ["zones"] });
+    spy.mockRestore();
+    expect(res.statusCode).toBe(409);
+  });
 });

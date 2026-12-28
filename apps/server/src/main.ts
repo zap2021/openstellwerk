@@ -26,6 +26,7 @@ import { MqttLink } from "./mqtt-link.js";
 import { assertNotLamp, checkLampAddresses, Z21LampDriver } from "./z21-lamps.js";
 import { LayoutRuleEngine, LayoutRuleStore, locosInBlock, registerLayoutRuleRoutes } from "./layout-rules.js";
 import { CameraStore, registerCameraRoutes } from "./cameras.js";
+import { fieldsUsingZone, registerZoneRoutes, ZoneStore } from "./zones.js";
 import { discover } from "./z21-client.js";
 import { setting } from "./env.js";
 import { exposureProblem, registerAuth } from "./auth.js";
@@ -421,7 +422,13 @@ registerMqttRoutes(app, mqttBroker);
 
 /* ---------- cameras ---------- */
 const cameraStore = new CameraStore(path.join(dataDir, "cameras.json"));
-registerCameraRoutes(app, cameraStore);
+const zoneStore = new ZoneStore(path.join(dataDir, "zones.json"), {
+  cameraExists: (id) => !!cameraStore.get(id),
+  usedBy: (id) => fieldsUsingZone(box.get(), id),
+  busyReason: () => box.busyReason(),
+});
+registerCameraRoutes(app, cameraStore, { zonesOf: (id) => zoneStore.list().filter((z) => z.cameraId === id).map((z) => z.name) });
+registerZoneRoutes(app, zoneStore);
 
 /* ---------- loco pictures ---------- */
 const locoImages = new LocoImageStore(path.join(dataDir, "loco-images"));
@@ -429,7 +436,7 @@ syncGarageImages(station.garage, locoImages, true);
 registerLocoImageRoutes(app, station.garage, locoImages, () => station.notify());
 
 /* ---------- backup: everything the user maintains that the Z21 does not store ---------- */
-registerBackupRoutes(app, new BackupService(station.garage, box, cameraStore, trains, runner, locoImages, () => station.notify(), { automations: automationStore, achievements, users, layoutRules: ruleStore, cvProfiles, calibration: calibrationStore, scenery: sceneryStore, lighting: lightDevices, holdLamps: (f) => lamps.hold(f) }));
+registerBackupRoutes(app, new BackupService(station.garage, box, cameraStore, trains, runner, locoImages, () => station.notify(), { automations: automationStore, achievements, users, layoutRules: ruleStore, cvProfiles, calibration: calibrationStore, scenery: sceneryStore, lighting: lightDevices, zones: zoneStore, holdLamps: (f) => lamps.hold(f) }));
 
 // Erst hier haben alle Speicher ihre Datei gelesen.
 for (const f of JsonFile.damagedFiles) history.add("system", `${f} war beschädigt und wurde nicht geladen; das Original bleibt als Kopie im Datenordner`, false);

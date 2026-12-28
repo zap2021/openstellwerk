@@ -118,3 +118,17 @@ it("zeigt Benutzern ohne Admin-Rolle weder Adresse noch Benutzername der Kameras
   for (role of ["admin", undefined]) expect((await a.inject("/api/cameras")).json()[0]).toMatchObject({ username: "chef", hasPassword: true });
   await a.close();
 });
+
+it("löscht keine Kamera, an der Zonen hängen, und nennt die Zonen", async () => {
+  const store = new CameraStore();
+  const cam = store.save({ name: "Hof", kind: "snapshot", url: "http://10.0.0.5/snap" });
+  const a = Fastify();
+  registerCameraRoutes(a, store, { zonesOf: (id) => (id === cam.id ? ["Gleis 1", "Gleis 2"] : []) });
+  const res = await a.inject({ method: "DELETE", url: `/api/cameras/${cam.id}` });
+  expect(res.statusCode).toBe(409);
+  expect(res.json().message).toMatch(/Gleis 1.*Gleis 2/);
+  expect(store.get(cam.id)).toBeDefined();
+  const other = store.save({ name: "Frei", kind: "snapshot", url: "http://10.0.0.6/snap" });
+  expect((await a.inject({ method: "DELETE", url: `/api/cameras/${other.id}` })).statusCode).toBe(200);
+  await a.close();
+});

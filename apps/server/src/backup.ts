@@ -16,6 +16,7 @@ import { parseAchievements, type AchievementStore } from "./achievements.js";
 import { validateScenery, type Scenery } from "@openstellwerk/scenery";
 import type { SceneryStore } from "./scenery.js";
 import { DeviceStore } from "./lighting.js";
+import { ZoneStore, type Zone } from "./zones.js";
 import type { Device } from "./wled.js";
 import { parseUsers, type User, type UserStore } from "./users.js";
 
@@ -29,6 +30,7 @@ import { parseUsers, type User, type UserStore } from "./users.js";
  *  - layoutRules: rules of the layout (a detector triggers turnouts, signals, routes or a loco stop)
  *  - scenery: plan of the layout (houses, tracks, lights)
  *  - lighting: light devices (ESP); what is switched on is not part of it
+ *  - zones: camera zones (polygon in the picture of a camera); they need their camera, so the check runs against the cameras after the restore
  *  - calibration: measured speed tables of the locos
  *  - cvProfiles: CV values the user has read from a decoder and saved
  *  - achievements: score and counters of the layout and of each user
@@ -38,7 +40,7 @@ import { parseUsers, type User, type UserStore } from "./users.js";
 export const BACKUP_FORMAT = "openstellwerk-backup";
 /** Sicherungen aus der Zeit, als das Projekt noch „z21-web“ hieß, bleiben lesbar. */
 export const LEGACY_BACKUP_FORMAT = "z21-web-backup";
-export const BACKUP_PARTS = ["garage", "layout", "cameras", "trains", "timetable", "locoImages", "automations", "layoutRules", "calibration", "cvProfiles", "achievements", "users", "scenery", "lighting"] as const;
+export const BACKUP_PARTS = ["garage", "layout", "cameras", "trains", "timetable", "locoImages", "automations", "layoutRules", "calibration", "cvProfiles", "achievements", "users", "scenery", "lighting", "zones"] as const;
 export type BackupPart = (typeof BACKUP_PARTS)[number];
 
 export interface Backup {
@@ -63,12 +65,13 @@ export interface Backup {
   users?: User[];
   scenery?: Scenery;
   lighting?: { devices: Device[] };
+  zones?: Zone[];
 }
 
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 
 export class BackupService {
-  constructor(private garage: Garage, private box: SignalBox, private cameras: CameraStore, private trains: TrainStore, private timetable: TimetableRunner, private images: LocoImageStore, private changed: () => void = () => {}, private extras: { automations?: AutomationStore; achievements?: AchievementStore; users?: UserStore; layoutRules?: LayoutRuleStore; calibration?: CalibrationStore; cvProfiles?: CvProfileStore; scenery?: SceneryStore; lighting?: DeviceStore; holdLamps?: <T>(f: () => T) => T } = {}) {}
+  constructor(private garage: Garage, private box: SignalBox, private cameras: CameraStore, private trains: TrainStore, private timetable: TimetableRunner, private images: LocoImageStore, private changed: () => void = () => {}, private extras: { automations?: AutomationStore; achievements?: AchievementStore; users?: UserStore; layoutRules?: LayoutRuleStore; calibration?: CalibrationStore; cvProfiles?: CvProfileStore; scenery?: SceneryStore; lighting?: DeviceStore; zones?: ZoneStore; holdLamps?: <T>(f: () => T) => T } = {}) {}
 
   create(opts: { passwords?: boolean; images?: boolean } = {}): Backup {
     const locoImages: Record<string, string> = {};
@@ -91,6 +94,7 @@ export class BackupService {
       ...(this.extras.achievements ? { achievements: this.extras.achievements.export() } : {}),
       ...(this.extras.scenery ? { scenery: this.extras.scenery.get() } : {}),
       ...(this.extras.lighting ? { lighting: { devices: this.extras.lighting.list() } } : {}),
+      ...(this.extras.zones ? { zones: this.extras.zones.list() } : {}),
       ...(this.extras.users && this.extras.users.count() ? { users: this.extras.users.all() } : {}),
     };
   }
@@ -116,8 +120,13 @@ export class BackupService {
     const garage = chosen.includes("garage") ? (check(() => parseGarage(b.garage)) as GarageLoco[]) : undefined;
     const layout = chosen.includes("layout") ? (check(() => validateLayout(b.layout)) as Layout) : undefined;
     const cameras = chosen.includes("cameras") ? b.cameras : undefined;
-    if (cameras !== undefined) this.cameras.check(cameras);
-    const busy = layout && this.box.busyReason();
+    const camerasAfter = cameras !== undefined ? this.cameras.check(cameras) : undefined;
+    const zones = chosen.includes("zones") && this.extras.zones ? (check(() => ZoneStore.parse(b.zones)) as Zone[]) : undefined;
+    // Zonen und Kameras gehören zusammen: geprüft wird immer der Stand nach der Wiederherstellung.
+    const cameraIds = new Set((camerasAfter ?? this.cameras.list()).map((c) => c.id));
+    if (zones) check(() => ZoneStore.checkCameras(zones, cameraIds));
+    else if (camerasAfter && this.extras.zones) check(() => ZoneStore.checkCameras(this.extras.zones!.list(), cameraIds));
+    const busy = (layout || zones) && this.box.busyReason();
     if (busy) throw httpError(409, busy);
 
     const t = (b.timetable ?? {}) as Record<string, unknown>;
@@ -178,6 +187,7 @@ export class BackupService {
     }
     if (layout) { this.box.save(layout); restored.layout = layout.tiles.length; }
     if (cameras !== undefined) restored.cameras = this.cameras.replaceAll(cameras).length;
+    if (zones) { this.extras.zones!.replaceAll(zones); restored.zones = zones.length; }
     if (trains) { this.trains.replaceAll(trains); restored.trains = trains.length; }
     if (timetable) { this.timetable.replaceAll(timetable); restored.timetable = timetable.trips.length; }
     if (automations) { this.extras.automations!.replaceAll(automations); restored.automations = [...automations.values()].reduce((n, l) => n + l.length, 0); }

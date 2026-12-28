@@ -71,8 +71,8 @@ export class CameraStore {
     return this.list();
   }
 
-  /** Dry run of replaceAll: throws on the first bad entry, stores nothing. */
-  check(list: unknown): void { this.build(list); }
+  /** Dry run of replaceAll: throws on the first bad entry, stores nothing. Returns what replaceAll would store (ids included). */
+  check(list: unknown): Camera[] { return [...this.build(list).values()]; }
 
   private build(list: unknown): Map<string, Camera> {
     if (!Array.isArray(list)) throw bad("Kameras: Liste erwartet");
@@ -128,11 +128,15 @@ export const toViewer = (c: Camera) => ({ id: c.id, name: c.name, kind: c.kind, 
  * Routes for configuring cameras and for the image proxy. Only cameras the user configured can be fetched,
  * and only image data is passed on, so the proxy cannot be used to read arbitrary pages through this server.
  */
-export function registerCameraRoutes(app: FastifyInstance, store: CameraStore, opts: { connectTimeoutMs?: number } = {}) {
+export function registerCameraRoutes(app: FastifyInstance, store: CameraStore, opts: { connectTimeoutMs?: number; /** Namen der Zonen, die an dieser Kamera hängen */ zonesOf?: (cameraId: string) => string[] } = {}) {
   app.get("/api/cameras", async (req) => (req.user && req.user.role !== "admin" ? store.list().map(toViewer) : store.publicList()));
   app.post<{ Body: Partial<Camera> }>("/api/cameras", async (req) => toPublic(store.save({ ...req.body, id: undefined })));
   app.put<{ Params: { id: string }; Body: Partial<Camera> }>("/api/cameras/:id", async (req) => toPublic(store.save({ ...req.body, id: req.params.id })));
-  app.delete<{ Params: { id: string } }>("/api/cameras/:id", async (req) => ({ removed: store.remove(req.params.id) }));
+  app.delete<{ Params: { id: string } }>("/api/cameras/:id", async (req) => {
+    const zones = opts.zonesOf?.(req.params.id) ?? [];
+    if (zones.length) throw Object.assign(new Error(`An dieser Kamera hängen Zonen (${zones.map((z) => `„${z}“`).join(", ")}); zuerst die Zonen entfernen`), { statusCode: 409 });
+    return { removed: store.remove(req.params.id) };
+  });
 
   app.get<{ Params: { id: string } }>("/api/camera/:id/feed", async (req, reply) => {
     const cam = store.get(req.params.id);

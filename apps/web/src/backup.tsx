@@ -3,9 +3,9 @@ import { api } from "./api";
 import { sure } from "./confirm";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
-type Part = "garage" | "layout" | "cameras" | "trains" | "timetable" | "locoImages" | "automations" | "layoutRules" | "calibration" | "cvProfiles" | "achievements" | "users" | "scenery" | "lighting";
+type Part = "garage" | "layout" | "cameras" | "trains" | "timetable" | "locoImages" | "automations" | "layoutRules" | "calibration" | "cvProfiles" | "achievements" | "users" | "scenery" | "lighting" | "zones";
 
-const LABEL: Record<Part, string> = { garage: "Loks (Namen, Funktionsbezeichnungen, von Hand ergänzte Loks)", layout: "Gleisbild mit Blöcken und Fahrstraßen", cameras: "Kameras", trains: "Züge (ohne Standort)", timetable: "Fahrplan", locoImages: "Lok-Bilder", automations: "Automatismen der Loks", layoutRules: "Regeln der Anlage", calibration: "Kennlinien der Loks (Einmessen)", cvProfiles: "Gesicherte CV-Werte der Loks", achievements: "Erfolge und Zähler", users: "Benutzer (mit Passwort-Hashes)", scenery: "Plan der Anlage (Licht)", lighting: "Lichtgeräte" };
+const LABEL: Record<Part, string> = { garage: "Loks (Namen, Funktionsbezeichnungen, von Hand ergänzte Loks)", layout: "Gleisbild mit Blöcken und Fahrstraßen", cameras: "Kameras", trains: "Züge (ohne Standort)", timetable: "Fahrplan", locoImages: "Lok-Bilder", automations: "Automatismen der Loks", layoutRules: "Regeln der Anlage", calibration: "Kennlinien der Loks (Einmessen)", cvProfiles: "Gesicherte CV-Werte der Loks", achievements: "Erfolge und Zähler", users: "Benutzer (mit Passwort-Hashes)", scenery: "Plan der Anlage (Licht)", lighting: "Lichtgeräte", zones: "Kamerazonen" };
 const countOf = (b: Record<string, unknown>, p: Part) =>
   p === "layout" ? (b.layout as { tiles?: unknown[] } | undefined)?.tiles?.length
   : p === "timetable" ? (b.timetable as { trips?: unknown[] } | undefined)?.trips?.length
