@@ -4,7 +4,6 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-// @ts-expect-error ws ships no types and @types/ws is not a dependency; only the tests use it
 import { WebSocket } from "ws";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { Z21Simulator } from "@openstellwerk/simulator";

@@ -5,7 +5,6 @@ import https from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-// @ts-expect-error ws ships no types and @types/ws is not a dependency; only the test uses it
 import { WebSocket } from "ws";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import websocket from "@fastify/websocket";
