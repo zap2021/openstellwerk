@@ -47,9 +47,9 @@ export function inOrder() {
 }
 
 /** Beim Warten nicht `disabled`: Der Knopf verlöre den Fokus, und mit der Tastatur begänne man wieder oben. */
-const waiting = (yes: boolean) => ({ "aria-disabled": yes || undefined });
+export const waiting = (yes: boolean) => ({ "aria-disabled": yes || undefined });
 /** Rückfrage; kehrt erst zurück, wenn der Dialog den Fokus zurückgegeben hat, sonst nähme er ihn danach dem Kasten weg. */
-const agreed = async (message: string) => { const yes = await sure(message); await new Promise((r) => setTimeout(r, 50)); return yes; };
+export const agreed = async (message: string) => { const yes = await sure(message); await new Promise((r) => setTimeout(r, 50)); return yes; };
 
 /** Feld zum Abschreiben und Kopieren; ohne HTTPS gibt es `navigator.clipboard` nicht, dann kopiert der Browser die Auswahl. */
 function CopyField({ label, value }: { label: string; value: string }) {

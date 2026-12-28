@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type LocoNetLine, type MonitorKind, type StationState } from "./api";
 import { client } from "./command";
 import { sure } from "./confirm";
+import { VisionStatus } from "./zones";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 
@@ -178,6 +179,8 @@ export function DetectorsTab({ state, run }: { state: StationState; run: Run }) 
           </div>
         </div>
       ))}
+
+      <VisionStatus state={state} />
     </section>
   );
 }

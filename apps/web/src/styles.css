@@ -685,3 +685,20 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
 .mqtt-secret .form label { flex: 1 1 120px; min-width: 0; } .mqtt-secret .form > :last-child label { flex-basis: 220px; }
 /* Zum Abschreiben: l und I, 0 und O müssen sich unterscheiden. */
 .mqtt-secret input { width: 100%; font-family: ui-monospace, monospace; }
+
+/* ---- Kamerazonen ---- */
+/* Auf dem Foto gelten eigene Farben, Tag wie Nacht gleich; den Zustand sagt immer auch das Wort. */
+.zone-stage { display: block; width: 100%; max-height: 66vh; background: #18222c; border-radius: var(--radius); user-select: none; -webkit-user-select: none; }
+.zone-stage.editing { touch-action: none; cursor: crosshair; }
+.zone-stage :is(polygon, polyline, circle) { vector-effect: non-scaling-stroke; }
+.zone { --zone: #dbe4eb; } .zone.busy { --zone: #ff6b63; } .zone.free { --zone: #4cc77a; }
+.zone polygon { fill: color-mix(in srgb, var(--zone) 25%, transparent); stroke: var(--zone); stroke-width: 2.5; } .zone.unknown polygon { stroke-dasharray: 6 5; }
+.zone-stage:not(.editing) .zone { cursor: pointer; } .editing .zone { opacity: .6; pointer-events: none; }
+.zone text { fill: #fff; stroke: #0a1016; stroke-linejoin: round; paint-order: stroke; font-weight: 600; text-anchor: middle; pointer-events: none; }
+.zone-draft polygon { fill: rgba(255,184,28,.2); stroke: #ffb81c; stroke-width: 2.5; } .zone-draft.bad polygon { fill: rgba(227,38,45,.2); stroke: #ff6b63; stroke-dasharray: 3 4; }
+/* hier kommt die nächste Ecke hinein */
+.zone-draft .next { fill: none; stroke: #fff; stroke-width: 2.5; stroke-dasharray: 2 6; }
+.corner { outline: none; } .corner .reach { fill: transparent; } .corner .dot { fill: #ffb81c; stroke: #0a1016; stroke-width: 2; } .corner.selected .dot { fill: #fff; }
+.corner:focus-visible .reach { stroke: #fff; stroke-width: 2; }
+.editor > .zone-board { margin: 0; scroll-margin-top: 8px; } .zone-board :is(button, select) { min-height: 44px; }
+.inspector .loco-list .cell { justify-content: center; }

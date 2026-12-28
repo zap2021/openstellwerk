@@ -20,6 +20,7 @@ import { LocoSearch } from "./drive";
 import { TrainsPage } from "./trains";
 import type { Route } from "./route";
 import { UiIcon, type IconName } from "./ui-icon";
+import { ZonesPage } from "./zones";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 const post = (url: string, body?: unknown) => api("POST", url, body);
@@ -36,12 +37,12 @@ const LightDevicesPage = lazy(() => import("./light-devices").then((m) => ({ def
 
 export type AdminPage =
   | "station" | "network" | "update" | "history" | "layout" | "scenery" | "lightDevices" | "rules" | "trains" | "locos" | "timetable" | "cameras" | "users" | "achievements" | "backup" | "cv" | "calibration" | "rmbus" | "clock" | "boosters" | "device"
-  | "railcom" | "loconet" | "detectors" | "monitor" | "system" | "mqtt";
+  | "railcom" | "loconet" | "detectors" | "monitor" | "system" | "mqtt" | "zones";
 
 /** The administration area, grouped; the order here is the order in the navigation. */
 export const ADMIN_GROUPS: { title: string; icon: IconName; pages: [AdminPage, string][] }[] = [
   { title: "Verbindung", icon: "connection", pages: [["station", "Zentrale und Demo"], ["network", "Netzwerk"], ["mqtt", "MQTT-Zugänge"], ["update", "Update"], ["system", "Systemstatus"]] },
-  { title: "Anlage", icon: "layout", pages: [["layout", "Gleisbild bearbeiten"], ["rules", "Regeln"], ["trains", "Züge"], ["locos", "Loks suchen"], ["timetable", "Fahrplan"], ["cameras", "Kameras einrichten"], ["users", "Benutzer"], ["achievements", "Erfolge"], ["backup", "Datensicherung"]] },
+  { title: "Anlage", icon: "layout", pages: [["layout", "Gleisbild bearbeiten"], ["rules", "Regeln"], ["trains", "Züge"], ["locos", "Loks suchen"], ["timetable", "Fahrplan"], ["cameras", "Kameras einrichten"], ["zones", "Kamerazonen"], ["users", "Benutzer"], ["achievements", "Erfolge"], ["backup", "Datensicherung"]] },
   { title: "Licht", icon: "light", pages: [["scenery", "Plan bearbeiten"], ["lightDevices", "Lichtgeräte"]] },
   { title: "Programmieren", icon: "program", pages: [["cv", "CV-Programmierung"], ["calibration", "Einmessen"]] },
   { title: "Hardware", icon: "hardware", pages: [["rmbus", "R-BUS"], ["clock", "Modellbahn-Uhr"], ["boosters", "Booster"], ["device", "Gerät"]] },
@@ -57,7 +58,7 @@ const HAS_OWN_HEADING: AdminPage[] = ["station", "update", "history", "layout", 
 /** A Z21 offers everything; zLink boosters/decoders (behind a 10838 Z21 pro LINK) only a small part of the protocol. */
 export function adminPages(state?: StationState): AdminPage[] {
   const kind = state?.hw?.kind;
-  const always: AdminPage[] = ["station", "update", "system", "history", "cameras", "users", "achievements", "backup", "monitor", "scenery", "lightDevices", "mqtt"];
+  const always: AdminPage[] = ["station", "update", "system", "history", "cameras", "users", "achievements", "backup", "monitor", "scenery", "lightDevices", "mqtt", "zones"];
   if (!state?.connected) return [...always, ...(state ? (["layout", "rules", "trains", "timetable"] as AdminPage[]) : [])];
   if (kind === "booster") return [...always, "device"];
   if (kind === "decoder") return [...always, "device", "cv"];
@@ -311,6 +312,7 @@ export function AdminView({ me, state, wire, watchWire, loconet, clearWire, clea
           {!HAS_OWN_HEADING.includes(current) && <h2 className="pagetitle">{label}</h2>}
           {current === "station" && <StationTab state={state} run={run} />}
           {current === "cameras" && <CamerasTab cameras={cameras} reload={reloadCameras} run={run} />}
+          {current === "zones" && <ZonesPage state={state} run={run} toPage={(id) => go({ area: "admin", page: id })} />}
           {current === "update" && <UpdatePage run={run} />}
           {current === "system" && <SystemStatusPage />}
           {current === "mqtt" && <MqttPage run={run} />}
@@ -319,7 +321,7 @@ export function AdminView({ me, state, wire, watchWire, loconet, clearWire, clea
           {current === "achievements" && <AchievementsPanel view={state?.achievements} run={run} />}
           {current === "backup" && <BackupPanel run={run} />}
           {current === "monitor" && <Monitor wire={wire} clear={clearWire} watch={watchWire} />}
-          {current === "layout" && state && <LayoutEditorPage state={state} run={run} fresh={fresh} done={() => go({ area: "admin", page: "station" })} />}
+          {current === "layout" && state && <LayoutEditorPage state={state} run={run} fresh={fresh} done={() => go({ area: "admin", page: "station" })} toZones={() => go({ area: "admin", page: "zones" })} />}
           {current === "scenery" && state && (
             <Suspense fallback={<p className="hint" role="status">Plan wird geladen …</p>}>
               <SceneryEditorPage state={state} user={me?.id ?? ""} run={run} fresh={fresh} toLight={() => go({ area: "operate", page: "light" })} />

@@ -12,6 +12,7 @@ import { DepartureBoard, formatHMS } from "./timetable";
 import { MOVING_W, SIGN_H, signWidth, TILE, trainMarks, trainsText, VEC, type TrainMark } from "./train-marks";
 import { sure } from "./confirm";
 import { UiIcon } from "./ui-icon";
+import { detectors, ZonePicker } from "./zones";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 type Tool = "select" | "erase" | TileKind;
@@ -229,9 +230,9 @@ export function LayoutTab({ state, run, toAdmin, fresh }: { state: StationState;
   return <Operate layout={state.layout ?? EMPTY_LAYOUT} state={state} run={run} toAdmin={toAdmin} fresh={fresh} />;
 }
 
-/** Administration page: edit the track diagram, its blocks and routes. `done` leaves the page. */
-export function LayoutEditorPage({ state, run, done, fresh }: { state: StationState; run: Run; done: () => void; fresh: boolean }) {
-  return <Editor saved={state.layout ?? EMPTY_LAYOUT} state={state} run={run} close={done} fresh={fresh} />;
+/** Administration page: edit the track diagram, its blocks and routes. `done` leaves the page, `toZones` opens the camera zones. */
+export function LayoutEditorPage({ state, run, done, toZones, fresh }: { state: StationState; run: Run; done: () => void; toZones?: () => void; fresh: boolean }) {
+  return <Editor saved={state.layout ?? EMPTY_LAYOUT} state={state} run={run} close={done} toZones={toZones} fresh={fresh} />;
 }
 
 const STATUS: Record<string, string> = { setting: "wird gestellt …", set: "Fahrt frei", running: "befahren", fault: "Störung" };
@@ -370,7 +371,7 @@ function Num({ label, value, set, min, max, optional }: { label: string; value?:
   );
 }
 
-function Editor({ saved, state, run, close, fresh }: { saved: Layout; state: StationState; run: Run; close: () => void; fresh: boolean }) {
+function Editor({ saved, state, run, close, toZones, fresh }: { saved: Layout; state: StationState; run: Run; close: () => void; toZones?: () => void; fresh: boolean }) {
   const commandSession = useRef<AbortController>();
   const connection = stationKey(state);
   useLayoutEffect(() => {
@@ -452,7 +453,15 @@ function Editor({ saved, state, run, close, fresh }: { saved: Layout; state: Sta
     return () => window.removeEventListener("keydown", key);
   });
 
-  const save = () => run(saveOver<Layout>("/api/layout", base, draft, "Das Gleisbild").then((l) => { if (l) { setDraft(structuredClone(l)); setBase(l); setDirty(false); } }));
+  const save = () => {
+    const open = draft.tiles.find((t) => t.feedback?.bus === "camera" && !t.feedback.zone);
+    if (open) {
+      setRouteId(undefined); setBlockId(undefined); setSelected(open.id);
+      void run(Promise.reject(new Error("Nicht gespeichert: Wähle für das markierte Feld eine Kamerazone oder einen anderen Meldertyp.")));
+      return;
+    }
+    void run(saveOver<Layout>("/api/layout", base, draft, "Das Gleisbild").then((l) => { if (l) { setDraft(structuredClone(l)); setBase(l); setDirty(false); } }));
+  };
   const resize = (cols: number, rows: number) => change((l) => {
     l.cols = Math.max(4, Math.min(80, cols || 4));
     l.rows = Math.max(4, Math.min(50, rows || 4));
@@ -477,6 +486,14 @@ function Editor({ saved, state, run, close, fresh }: { saved: Layout; state: Sta
   })());
   const setFeedback = (f?: FeedbackRef) => patch({ feedback: f });
   const fb = tile?.feedback;
+  /** Angaben je Feld und Meldertyp: Wer den Typ wechselt und zurückkehrt, findet sie wieder. */
+  const earlier = useRef(new Map<string, FeedbackRef>());
+  const setBus = (bus: string) => {
+    if (fb) earlier.current.set(`${tile!.id} ${fb.bus}`, fb);
+    const fresh: Record<string, FeedbackRef> = { rbus: { bus: "rbus", module: 1, input: 1 }, loconet: { bus: "loconet", feedbackAddress: 1 }, can: { bus: "can", nid: 0, port: 0 }, camera: { bus: "camera", zone: "" } };
+    setFeedback(earlier.current.get(`${tile!.id} ${bus}`) ?? fresh[bus]);
+  };
+  const lokOnly = (draft.blocks ?? []).filter((b) => detectors(draft, b, state) === "identity");
 
   return (
     <section>
@@ -569,13 +586,13 @@ function Editor({ saved, state, run, close, fresh }: { saved: Layout; state: Sta
                     <label>Typ
                       <select
                         value={fb?.bus ?? ""}
-                        onChange={(e) => setFeedback(e.target.value === "rbus" ? { bus: "rbus", module: 1, input: 1 } : e.target.value === "loconet" ? { bus: "loconet", feedbackAddress: 1 } : e.target.value === "can" ? { bus: "can", nid: 0, port: 0 } : undefined)}
+                        onChange={(e) => setBus(e.target.value)}
                       >
                         <option value="">keiner</option>
                         <option value="rbus">R-BUS</option>
                         <option value="loconet">LocoNet</option>
                         <option value="can">CAN</option>
-                        {fb?.bus === "camera" && <option value="camera">Kamera</option>}
+                        <option value="camera">Kamera</option>
                       </select>
                     </label>
                     {fb?.bus === "rbus" && (
@@ -585,7 +602,7 @@ function Editor({ saved, state, run, close, fresh }: { saved: Layout; state: Sta
                       </>
                     )}
                     {fb?.bus === "loconet" && <Num label="Melderadresse" value={fb.feedbackAddress} set={(n) => setFeedback({ ...fb, feedbackAddress: n ?? 0 })} min={0} max={65535} />}
-                    {fb?.bus === "camera" && <p className="hint">Kamerazone „{fb.zone}“ (Auswahl folgt)</p>}
+                    {fb?.bus === "camera" && <ZonePicker zone={fb.zone} tile={tile} layout={draft} state={state} set={(zone) => setFeedback({ bus: "camera", zone })} toZones={toZones} />}
                     {fb?.bus === "can" && (
                       <>
                         <Num label="Netzwerk-ID" value={fb.nid} set={(n) => setFeedback({ ...fb, nid: n ?? 0 })} min={0} max={65535} />
@@ -608,12 +625,13 @@ function Editor({ saved, state, run, close, fresh }: { saved: Layout; state: Sta
                 <li key={b.id}>
                   {blockId === b.id
                     ? <input className="grow" value={b.name} maxLength={40} autoFocus onChange={(e) => change((l) => { l.blocks!.find((q) => q.id === b.id)!.name = e.target.value; })} />
-                    : <button className="loco-item" onClick={() => { setBlockId(b.id); setRouteId(undefined); setSelected(undefined); }}><span className="meta"><strong>{b.name}</strong><small>{b.tileIds.length} Felder, {b.tileIds.some((id) => draft.tiles.find((t) => t.id === id)?.feedback) ? "mit Melder" : "ohne Melder"}</small></span></button>}
+                    : <button className="loco-item" onClick={() => { setBlockId(b.id); setRouteId(undefined); setSelected(undefined); }}><span className="meta"><strong>{b.name}</strong><small>{b.tileIds.length} Felder, {{ some: "mit Melder", identity: "ohne Melder, nur Lok-Erkennung", none: "ohne Melder" }[detectors(draft, b, state)]}</small></span></button>}
                   {blockId === b.id && <button onClick={() => setBlockId(undefined)}>Fertig</button>}
                   <button className="x" title="Block löschen" onClick={() => { change((l) => { l.blocks = l.blocks!.filter((q) => q.id !== b.id); for (const r of l.routes) { if (r.from === b.id) delete r.from; if (r.to === b.id) delete r.to; if (r.blocks) { r.blocks = r.blocks.filter((x) => x !== b.id); if (!r.blocks.length) delete r.blocks; } } if (!l.blocks.length) delete l.blocks; }); if (blockId === b.id) setBlockId(undefined); }}>×</button>
                 </li>
               ))}
             </ul>
+            {lokOnly.length > 0 && <p className="hint warn">{lokOnly.map((b) => `„${b.name}“`).join(", ")} {lokOnly.length === 1 ? "wird" : "werden"} nie frei: Die Kamera erkennt dort nur die Lok. Gib einem Feld im Block einen Melder für belegt und frei.</p>}
             <button onClick={() => { const id = newId(); change((l) => { l.blocks = [...(l.blocks ?? []), { id, name: `Block ${(l.blocks?.length ?? 0) + 1}`, tileIds: [] }]; }); setBlockId(id); setRouteId(undefined); }}>+ Neuer Block</button>
           </div>
 
