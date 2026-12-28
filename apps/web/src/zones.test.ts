@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import type { Layout } from "@openstellwerk/protocol/layout";
 import type { StationState, VisionSource } from "./api";
 import { ADMIN_GROUPS, adminPages } from "./admin";
-import { cameraNote, detectors, fieldsOf, locoNames, zoneChoices, zoneWord, type Zone } from "./zones";
+import { cameraNote, detectors, fieldsOf, locoNames, sameZone, zoneChoices, zoneWord, type Zone } from "./zones";
 
 const source = (over: Partial<VisionSource> = {}): VisionSource => ({ name: "decke", online: true, cameras: [{ id: "k1", ok: true, ageMs: 100 }], ...over });
 
@@ -59,6 +59,7 @@ it("zoneChoices nennt die Kamera nur, wenn es mehrere sind", () => {
   const zone = (id: string, cameraId: string): Zone => ({ id, name: `Gleis ${id}`, cameraId, mode: "occupancy", polygon: [] });
   const cameras = [{ id: "k1", name: "Decke" }, { id: "k2", name: "Wand" }];
   expect(zoneChoices([zone("1", "k1"), zone("2", "k1")], cameras).map((z) => z.label)).toEqual(["Gleis 1", "Gleis 2"]);
+  expect(zoneChoices([zone("1", "k1"), zone("2", "k2")], undefined).map((z) => z.label)).toEqual(["Gleis 1", "Gleis 2"]); // Kameras noch nicht geladen
   expect(zoneChoices([zone("1", "k1"), zone("2", "k2")], cameras).map((z) => z.label)).toEqual(["Gleis 1 (Decke)", "Gleis 2 (Wand)"]);
 });
 
@@ -66,4 +67,10 @@ it("locoNames: Name mit Adresse, sonst „Lok 7“", () => {
   const garage = [{ address: 23, name: "BR 218" }] as StationState["garage"];
   expect(locoNames([{ address: 23 }, { address: 7 }], garage)).toBe("BR 218 (23), Lok 7");
   expect(locoNames([], garage)).toBe("");
+});
+
+it("sameZone vergleicht den Inhalt, nicht die Reihenfolge der Felder", () => {
+  const a: Zone = { id: "1", name: "Gleis 1", cameraId: "k", mode: "occupancy", polygon: [[0, 0], [1, 0], [1, 1]] };
+  expect(sameZone(a, { polygon: [[0, 0], [1, 0], [1, 1]], mode: "occupancy", cameraId: "k", name: "Gleis 1" })).toBe(true);
+  for (const other of [{ name: "x" }, { cameraId: "x" }, { mode: "identity" as const }, { polygon: [[0, 0], [1, 0], [1, 0.9]] as Zone["polygon"] }]) expect(sameZone(a, { ...a, ...other })).toBe(false);
 });

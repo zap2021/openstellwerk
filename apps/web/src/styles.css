@@ -185,7 +185,7 @@ header .push { margin-left: auto; }
 .editor { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; }
 .editor .inspector .panel { margin: 0 0 12px; } .editor .form { grid-template-columns: 1fr; }
 .editor textarea { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 8px; }
-@media (max-width: 900px) { .editor { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .editor { grid-template-columns: minmax(0, 1fr); } }
 .form label.check { flex-direction: row; align-items: center; gap: 6px; }
 
 /* ---- Stellwerk: gesicherte Fahrstraßen ---- */
@@ -688,12 +688,13 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
 
 /* ---- Kamerazonen ---- */
 /* Auf dem Foto gelten eigene Farben, Tag wie Nacht gleich; den Zustand sagt immer auch das Wort. */
-.zone-stage { display: block; width: 100%; max-height: 66vh; background: #18222c; border-radius: var(--radius); user-select: none; -webkit-user-select: none; }
-.zone-stage.editing { touch-action: none; cursor: crosshair; }
+.zone-frame { max-height: 66vh; overflow: hidden; background: #18222c; border-radius: var(--radius); touch-action: pan-y; scrollbar-color: #8fa1b0 transparent; }
+.zone-frame.zoomed { overflow: auto; cursor: grab; } .zone-frame.editing { cursor: crosshair; } .zone-frame:is(.zoomed, .editing) { touch-action: none; }
+.zone-stage { display: block; max-width: none; margin: 0 auto; touch-action: inherit; user-select: none; -webkit-user-select: none; }
 .zone-stage :is(polygon, polyline, circle) { vector-effect: non-scaling-stroke; }
 .zone { --zone: #dbe4eb; } .zone.busy { --zone: #ff6b63; } .zone.free { --zone: #4cc77a; }
 .zone polygon { fill: color-mix(in srgb, var(--zone) 25%, transparent); stroke: var(--zone); stroke-width: 2.5; } .zone.unknown polygon { stroke-dasharray: 6 5; }
-.zone-stage:not(.editing) .zone { cursor: pointer; } .editing .zone { opacity: .6; pointer-events: none; }
+.zone-frame:not(.editing) .zone { cursor: pointer; } .editing .zone { pointer-events: none; } .editing .zone polygon { opacity: .6; }
 .zone text { fill: #fff; stroke: #0a1016; stroke-linejoin: round; paint-order: stroke; font-weight: 600; text-anchor: middle; pointer-events: none; }
 .zone-draft polygon { fill: rgba(255,184,28,.2); stroke: #ffb81c; stroke-width: 2.5; } .zone-draft.bad polygon { fill: rgba(227,38,45,.2); stroke: #ff6b63; stroke-dasharray: 3 4; }
 /* hier kommt die nächste Ecke hinein */

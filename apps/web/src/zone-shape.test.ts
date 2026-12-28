@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ZoneStore } from "../../server/src/zones.js";
-import { crosses, fitRect, hitPoint, insertAfter, shapeProblem, toRelative, type P } from "./zone-shape";
+import { crosses, fitRect, hitPoint, insertAfter, reveal, scrollFor, shapeProblem, toRelative, zoneLabel, type P } from "./zone-shape";
 
 const rect = { left: 100, top: 50, width: 400, height: 200 };
 
@@ -73,4 +73,27 @@ it("insertAfter setzt die neue Ecke hinter die gewählte, sonst ans Ende", () =>
   expect(insertAfter(points, 0, [0.5, 0.1])).toEqual({ points: [[0, 0], [0.5, 0.1], [1, 0], [1, 1]], at: 1 });
   expect(insertAfter(points, undefined, [0, 1])).toEqual({ points: [...points, [0, 1]], at: 3 });
   expect(insertAfter([], undefined, [0, 1])).toEqual({ points: [[0, 1]], at: 0 });
+});
+
+describe("Zoom", () => {
+  it("toRelative bleibt richtig, wenn das vergrößerte Bild verschoben ist", () => {
+    // Bild 400 x 200 auf 800 %, um 1200 und 640 gerollt
+    expect(toRelative({ x: 300, y: 210 }, { left: 100 - 1200, top: 50 - 640, width: 3200, height: 1600 })).toEqual([0.4375, 0.5]);
+  });
+  it("scrollFor hält die Stelle des Bildes unter dem Finger fest", () => {
+    expect(scrollFor(0.5, 3200, 400, 100)).toBe(1500);
+    // Bild schmaler als der Rahmen: Es steht in der Mitte, zu rollen gibt es nichts
+    expect(scrollFor(0.5, 200, 400, 200)).toBe(0);
+  });
+  it("reveal rollt nur so weit wie nötig", () => {
+    expect(reveal(200, 0, 400, 30)).toBe(0);
+    expect(reveal(390, 0, 400, 30)).toBe(20);
+    expect(reveal(100, 300, 400, 30)).toBe(70);
+  });
+  it("zoneLabel kürzt nach Platz", () => {
+    expect(zoneLabel("Gleis 1", "frei", 200, 20)).toBe("Gleis 1: frei");
+    expect(zoneLabel("Gleis 1", "frei", 60, 20)).toBe("frei");
+    expect(zoneLabel("Gleis 1", "frei", 200, 9)).toBe("");
+    expect(zoneLabel("Gleis 1", "unbekannt", 30, 20)).toBe("");
+  });
 });

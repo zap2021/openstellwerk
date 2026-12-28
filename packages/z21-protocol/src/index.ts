@@ -5,3 +5,4 @@ export * from "./loconet.js";
 export * from "./devices.js";
 export * from "./maintenance.js";
 export * from "./layout.js";
+export * from "./zone-shape.js";

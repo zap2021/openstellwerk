@@ -13,9 +13,10 @@ const store = {
 export function useCameras() {
   const [cameras, setCameras] = useState<Camera[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const reload = useCallback(() => api<Camera[]>("GET", "/api/cameras").then((c) => { setCameras(c); setLoaded(true); }).catch(() => undefined), []);
+  const [error, setError] = useState<string>();
+  const reload = useCallback(() => api<Camera[]>("GET", "/api/cameras").then((c) => { setCameras(c); setLoaded(true); setError(undefined); }).catch((e: Error) => setError(e.message)), []);
   useEffect(() => { void reload(); }, [reload]);
-  return { cameras, loaded, reload };
+  return { cameras, loaded, error, reload };
 }
 
 const SHOW_KEY = "openstellwerk.showCam";

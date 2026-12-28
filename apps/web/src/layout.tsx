@@ -11,8 +11,8 @@ import { useModelTime } from "./model-time";
 import { DepartureBoard, formatHMS } from "./timetable";
 import { MOVING_W, SIGN_H, signWidth, TILE, trainMarks, trainsText, VEC, type TrainMark } from "./train-marks";
 import { sure } from "./confirm";
-import { UiIcon } from "./ui-icon";
 import { detectors, ZonePicker } from "./zones";
+import { ZoomBar } from "./zoom-bar";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 type Tool = "select" | "erase" | TileKind;
@@ -101,7 +101,7 @@ function useTrainMarks(layout: Layout, live: StationState, on: boolean): TrainMa
     trains.map((t) => {
       const block = layout.blocks?.find((b) => b.id === t.location!.blockId);
       const loco = live.locos.find((l) => l.address === t.address);
-      return [t.id, t.name, t.number, t.location!.blockId, t.location!.uncertain, block && blockOccupied(layout, block, live) === false, !!loco && loco.speed > 0 && !loco.emergencyStop];
+      return [t.id, t.name, t.number, t.location!.blockId, t.location!.since, t.location!.uncertain, block && blockOccupied(layout, block, live) === false, !!loco && loco.speed > 0 && !loco.emergencyStop];
     }),
   ]);
   return useMemo(() => (signature ? trainMarks(layout, live) : []), [signature]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -169,10 +169,6 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
     setZoomState(z);
     try { localStorage.setItem("os.zoom2", String(z)); } catch { /* optional */ }
   };
-  const step = (d: 1 | -1) => {
-    const next = d > 0 ? ZOOMS.find((z) => z > shown * 1.02) : [...ZOOMS].reverse().find((z) => z < shown * 0.98);
-    if (next !== undefined) setZoom(next);
-  };
   const zoomStyle: React.CSSProperties = !zoomable || zoom === "auto" ? {}
     : zoom === "fit" ? { width: "100%", minWidth: 0, maxWidth: `${natural * 2}px` }
     : { width: natural * zoom, minWidth: 0, maxWidth: "none" };
@@ -185,15 +181,7 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
   };
   return (
     <div className="diagramwrap">
-    {zoomable && (
-      <div className="zoombar" role="group" aria-label="Zoom">
-        <button type="button" className={`icon-button${zoom === "fit" ? " active" : ""}`} aria-label="Gleisbild einpassen" title="Gleisbild einpassen"
-          aria-pressed={zoom === "fit"} onClick={() => setZoom(zoom === "fit" ? "auto" : "fit")}><UiIcon name="fit" /></button>
-        <button type="button" className="icon-button" aria-label="Verkleinern" title="Verkleinern" disabled={shown <= ZOOMS[0]! * 1.02} onClick={() => step(-1)}>−</button>
-        <span>{Math.round(shown * 100)} %</span>
-        <button type="button" className="icon-button" aria-label="Vergrößern" title="Vergrößern" disabled={shown >= ZOOMS[ZOOMS.length - 1]! * 0.98} onClick={() => step(1)}>+</button>
-      </div>
-    )}
+    {zoomable && <ZoomBar steps={ZOOMS} shown={shown} set={setZoom} fit={() => setZoom(zoom === "fit" ? "auto" : "fit")} fitting={zoom === "fit"} what="Gleisbild" />}
     <div className="diagram">
       <svg ref={ref} width={layout.cols * S} height={layout.rows * S} style={{ "--natural": `${natural}px`, ...zoomStyle } as React.CSSProperties}
         viewBox={`0 0 ${layout.cols * S} ${layout.rows * S}`} onClick={onCell ? click : undefined}

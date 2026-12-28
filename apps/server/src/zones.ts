@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import type { Layout } from "@openstellwerk/protocol";
+import { MAX_CORNERS, MIN_CORNERS, outlineFault, roundCorner, type Layout, type ZonePoint } from "@openstellwerk/protocol";
 import { JsonFile } from "./json-file.js";
 import type { Zone } from "./vision-eval.js";
 
@@ -15,53 +15,20 @@ export type { Zone };
 const ID = /^[A-Za-z0-9_-]{1,24}$/;
 const MAX_ZONES = 100;
 const MAX_NAME = 40;
-const MIN_POINTS = 3;
-const MAX_POINTS = 20;
-/** Vier Nachkommastellen; als ganze Zahlen gerechnet, damit die Prüfung auf Kreuzungen exakt bleibt. */
-const SCALE = 10_000;
 
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 const bad = (message: string) => httpError(400, message);
 
-/* ---------- Geometrie ---------- */
-
-type P = [number, number];
-const cross = (o: P, a: P, b: P) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-const onSegment = (a: P, b: P, p: P) => Math.min(a[0], b[0]) <= p[0] && p[0] <= Math.max(a[0], b[0]) && Math.min(a[1], b[1]) <= p[1] && p[1] <= Math.max(a[1], b[1]);
-
-/** Haben die Strecken a-b und c-d einen gemeinsamen Punkt (auch Berühren oder Überdecken)? */
-function touch(a: P, b: P, c: P, d: P): boolean {
-  const d1 = cross(a, b, c), d2 = cross(a, b, d), d3 = cross(c, d, a), d4 = cross(c, d, b);
-  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
-  return (d1 === 0 && onSegment(a, b, c)) || (d2 === 0 && onSegment(a, b, d)) || (d3 === 0 && onSegment(c, d, a)) || (d4 === 0 && onSegment(c, d, b));
-}
-
-function parsePolygon(raw: unknown): [number, number][] {
-  if (!Array.isArray(raw) || raw.length < MIN_POINTS || raw.length > MAX_POINTS) throw bad(`Vieleck: ${MIN_POINTS} bis ${MAX_POINTS} Ecken erwartet`);
-  const points = raw.map((p, i): [number, number] => {
+function parsePolygon(raw: unknown): ZonePoint[] {
+  if (!Array.isArray(raw) || raw.length < MIN_CORNERS || raw.length > MAX_CORNERS) throw bad(`Vieleck: ${MIN_CORNERS} bis ${MAX_CORNERS} Ecken erwartet`);
+  const points = raw.map((p, i): ZonePoint => {
     const ok = Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1);
     if (!ok) throw bad(`Punkt ${i + 1}: zwei Zahlen von 0 bis 1 erwartet`);
-    return [Math.round((p as number[])[0]! * SCALE) / SCALE, Math.round((p as number[])[1]! * SCALE) / SCALE];
+    return [roundCorner((p as number[])[0]!), roundCorner((p as number[])[1]!)];
   });
-  const q = points.map(([x, y]): P => [Math.round(x * SCALE), Math.round(y * SCALE)]);
-  const n = q.length;
-  let area2 = 0;
-  for (let i = 0; i < n; i++) {
-    const a = q[i]!, b = q[(i + 1) % n]!;
-    if (a[0] === b[0] && a[1] === b[1]) throw bad(`Vieleck: Punkt ${i + 1} und ${((i + 1) % n) + 1} liegen aufeinander`);
-    area2 += a[0] * b[1] - b[0] * a[1];
-  }
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
-      const a = q[i]!, b = q[(i + 1) % n]!, c = q[j]!, d = q[(j + 1) % n]!;
-      if (j === i + 1 || (i === 0 && j === n - 1)) {
-        // Nachbarkanten teilen eine Ecke; schlimm ist nur, wenn die eine auf der anderen zurückläuft
-        const [o, p, r] = j === i + 1 ? [a, b, d] : [b, a, c];
-        if (cross(o, p, r) === 0 && (p[0] - o[0]) * (r[0] - p[0]) + (p[1] - o[1]) * (r[1] - p[1]) < 0) throw bad("Vieleck: kreuzt sich selbst");
-      } else if (touch(a, b, c, d)) throw bad("Vieleck: kreuzt sich selbst");
-    }
-  }
-  if (area2 === 0) throw bad("Vieleck: hat keine Fläche");
+  const fault = outlineFault(points);
+  if (fault?.kind === "same") throw bad(`Vieleck: Punkt ${fault.at + 1} und ${((fault.at + 1) % points.length) + 1} liegen aufeinander`);
+  if (fault) throw bad(fault.kind === "crosses" ? "Vieleck: kreuzt sich selbst" : "Vieleck: hat keine Fläche");
   return points;
 }
 
