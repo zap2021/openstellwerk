@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { setFlagsFromString } from "node:v8";
 import { Worker } from "node:worker_threads";
 import type { FastifyInstance } from "fastify";
 import { JsonFile } from "./json-file.js";
@@ -203,8 +204,14 @@ export class MqttBroker {
     this.config = config;
     this.store.write(() => this.config);
   }
+  /** Erst wenn es gespeichert ist, gilt es: Sonst wäre nach einem Absturz ein widerrufenes Passwort wieder gültig. */
   private saveDevices(devices: Account[]): void {
-    this.save({ ...this.config, devices });
+    const before = this.config;
+    this.save({ ...before, devices });
+    try { this.store.flush(); } catch (e) {
+      this.save(before);
+      throw httpError(500, `Die Änderung wurde nicht gespeichert, es bleibt beim Alten (${(e as Error).message})`);
+    }
     this.send({ type: "accounts", list: devices });
   }
   private send(m: ToWorker): void {
@@ -240,6 +247,8 @@ export class MqttBroker {
     if (mode === "off" || this.closed || this.o.external) { this.crashes = 0; return; }
     const password = newPassword();
     const workerData: WorkerSetup = { host: HOST[mode], port, server: { name: SERVER, hash: hashOf(password) }, accounts: devices };
+    // Ein --max-old-space-size aus NODE_OPTIONS (Dienst auf dem Pi) hebt sonst die Grenze des Workers auf. Der Hauptprozess hat seine beim Start übernommen und behält sie.
+    setFlagsFromString("--max-old-space-size=0");
     let worker: Worker;
     try { worker = this.worker = new Worker(this.o.boot ?? new URL("./mqtt-worker-boot.mjs", import.meta.url), { workerData, resourceLimits: { maxOldGenerationSizeMb: 64 } }); } catch (e) {
       console.error("MQTT-Broker:", e); // das System gibt gerade keinen Thread her

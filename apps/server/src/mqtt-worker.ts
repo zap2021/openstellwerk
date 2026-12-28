@@ -14,7 +14,8 @@ const MAX_DEVICE_CONNECTIONS = 50;
 /** Darüber hinaus frei gehalten, damit der Server selbst immer hereinkommt. */
 const SPARE_CONNECTIONS = 10;
 const MAX_PACKET = 256 * 1024;
-const MAX_DEVICE_PACKET = 64 * 1024;
+/** Nutzdaten, ohne Thema; so zählt auch mqtt-link.ts. */
+const MAX_DEVICE_PAYLOAD = 64 * 1024;
 const MAX_SUBSCRIPTIONS = 50;
 const REPORT_MS = 500;
 /** Hierhin gehen verworfene Meldungen: Abonnieren kann das niemand. Ablehnen hieße für Aedes die Verbindung trennen. */
@@ -61,6 +62,10 @@ function withinBudget(name: string, topic: string): boolean {
   const ok = have >= 1;
   budgets.set(name, budget.set(topic, { left: ok ? have - 1 : have, at: now }));
   return ok;
+}
+
+function isOffline(status: string | Buffer): boolean {
+  try { return JSON.parse(String(status))?.online === false; } catch { return false; }
 }
 
 function receive(m: ToWorker): void {
@@ -121,9 +126,10 @@ const aedes = await Aedes.createBroker({
     const login = client ? logins.get(client) : undefined;
     let ok = !!login && packet.topic.startsWith(ROOT);
     if (login?.kind) {
-      const { name } = login, tooBig = ((packet as { length?: number }).length ?? packet.payload.length) > MAX_DEVICE_PACKET;
+      const { name } = login, tooBig = packet.payload.length > MAX_DEVICE_PAYLOAD;
       const allowed = !tooBig && mayWrite(login.kind, name, packet.topic);
-      ok = allowed && withinBudget(name, packet.topic);
+      // Geschlossen heißt: der letzte Wille. „Offline“ muss durch, sonst hielte sich nach einer Flut die letzte Freimeldung.
+      ok = allowed && ((client!.closed && isOffline(packet.payload)) || withinBudget(name, packet.topic));
       mark(name, ok ? "last" : "refused", packet.topic, tooBig ? "tooBig" : allowed ? (ok ? undefined : "tooFast") : undefined);
       if (!mayRetain(packet.topic)) packet.retain = false;
     }
@@ -158,7 +164,7 @@ function accept(socket: net.Socket): void {
   // Muss vor dem Leser von Aedes stehen: Wer sich nicht angemeldet hat, darf hier keinen Speicher füllen.
   const guard = () => {
     if (logins.has(client)) socket.off("readable", guard);
-    else if (socket.bytesRead > MAX_DEVICE_PACKET) socket.destroy();
+    else if (socket.bytesRead > MAX_DEVICE_PAYLOAD) socket.destroy();
   };
   socket.on("readable", guard);
   const client = aedes.handle(socket);

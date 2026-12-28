@@ -1,7 +1,10 @@
+import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import Fastify from "fastify";
 import mqtt, { type IClientOptions, type MqttClient } from "mqtt";
 import { afterEach, expect, it, vi } from "vitest";
@@ -229,6 +232,51 @@ it("letzter Wille: im eigenen Thema kommt er an, in einem fremden nicht", async 
   expect(got).toEqual(["a/status=weg"]);
 });
 
+it("letzter Wille mit online: false geht auch nach einer Flut von Statusmeldungen durch, anderes nicht", async () => {
+  const { b, port } = await running();
+  const { password } = b.add("a", "vision");
+  const server = await own(b);
+  const got = inbox(server);
+  await server.subscribeAsync("openstellwerk/#");
+  const flood = async (will: string) => {
+    const a = await connect(port, "a", password, { will: { topic: T("a/status"), payload: Buffer.from(will), qos: 1, retain: true } });
+    for (let n = 0; n < 30; n++) void a.publishAsync(T("a/status"), "da", { qos: 1 }).catch(() => {});
+    await a.publishAsync(T("a/report"), "Ende", { qos: 1 });
+    a.stream.destroy();
+    await pause(300);
+  };
+  await flood('{"online":true}');
+  expect(got.filter((m) => m.includes("online"))).toEqual([]);
+  await flood('{"type":"status","online":false,"version":1,"session":"s"}');
+  expect(got.at(-1)).toMatch(/^a\/status=.*"online":false/);
+  const later = await own(b), kept = inbox(later); // und es bleibt gespeichert
+  await later.subscribeAsync("openstellwerk/#");
+  await vi.waitFor(() => expect(kept).toHaveLength(1));
+});
+
+it("hält die Speichergrenze des Workers auch mit den Startoptionen des Pi-Dienstes ein", async () => {
+  const unit = readFileSync(new URL("../../../deploy/openstellwerk.service", import.meta.url), "utf8");
+  const options = /^Environment=NODE_OPTIONS=(.*)$/m.exec(unit)![1]!;
+  expect(options).toBe("--max-old-space-size=256");
+  const script = `
+    import v8 from "node:v8";
+    import { MqttBroker } from ${JSON.stringify(new URL("./mqtt-broker.ts", import.meta.url).href)};
+    const main = () => v8.getHeapStatistics().heap_size_limit / 1048576;
+    const before = main(), b = new MqttBroker({ addresses: () => [] });
+    await b.configure({ mode: "local", port: ${await freePort()} });
+    const worker = (await b.worker.getHeapStatistics()).heap_size_limit / 1048576;
+    console.log(JSON.stringify({ before, after: main(), worker, running: b.view().running }));
+    await b.close();`;
+  const file = path.join(mkdtempSync(path.join(tmpdir(), "mqtt-")), "messen.mjs");
+  writeFileSync(file, script);
+  const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", file], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, NODE_OPTIONS: options } });
+  const m = JSON.parse(stdout) as { before: number; after: number; worker: number; running: boolean };
+  expect(m.running).toBe(true);
+  expect(m.worker).toBeLessThanOrEqual(128); // 64 MB alte Generation und die junge
+  expect(m.after).toBe(m.before); // der Server selbst behält seine 256 MB
+  expect(m.before).toBeGreaterThanOrEqual(256);
+}, 30_000);
+
 it("begrenzt Meldungen: Geräte 64 kB, Server 256 kB", async () => {
   const { b, port } = await running();
   const a = await connect(port, "a", b.add("a", "vision").password);
@@ -236,12 +284,12 @@ it("begrenzt Meldungen: Geräte 64 kB, Server 256 kB", async () => {
   const sizes: number[] = [];
   server.on("message", (_t, p) => sizes.push(p.length));
   await server.subscribeAsync("openstellwerk/#");
-  await a.publishAsync(T("a/report"), Buffer.alloc(60_000), { qos: 1 });
-  await a.publishAsync(T("a/report"), Buffer.alloc(70_000), { qos: 1 });
+  await a.publishAsync(T("a/report"), Buffer.alloc(65_536), { qos: 1 }); // gezählt werden nur die Nutzdaten
+  await a.publishAsync(T("a/report"), Buffer.alloc(65_537), { qos: 1 });
   await vi.waitFor(() => expect(device(b, "a").refused).toMatchObject({ topic: T("a/report"), tooBig: true }));
   expect(a.connected).toBe(true);
   await server.publishAsync(T("a/config"), Buffer.alloc(250_000), { qos: 1 });
-  await vi.waitFor(() => expect(sizes).toEqual([60_000, 250_000]));
+  await vi.waitFor(() => expect(sizes).toEqual([65_536, 250_000]));
   const closed = gone(a);
   a.publish(T("a/report"), Buffer.alloc(300_000));
   await closed;
@@ -496,6 +544,38 @@ it("speichert ohne Klartext und nur für den Dienst lesbar; startet beim nächst
   await again.ready;
   expect((await connect(port, "schranke", password)).connected).toBe(true);
   expect(JSON.stringify(again.view())).not.toMatch(/hash|sha256/);
+});
+
+it("bestätigt neue Passwörter, Zugänge und Löschen erst, wenn sie gespeichert sind", async () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), "mqtt-")), "mqtt.json");
+  const port = await freePort(), b = broker({ file });
+  await b.configure({ mode: "local", port });
+  const stored = () => (JSON.parse(readFileSync(file, "utf8")) as { devices: { name: string; hash: string }[] }).devices;
+  const { password } = b.add("a", "vision");
+  expect(stored()).toHaveLength(1);
+  const c = await connect(port, "a", password);
+  const app = Fastify();
+  registerMqttRoutes(app, b);
+  const before = readFileSync(file, "utf8");
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const flush = vi.spyOn(JsonFile.prototype, "flush").mockImplementation(() => { throw new Error("ENOSPC"); });
+  for (const [method, url, payload] of [["POST", "/devices", { name: "neu" }], ["POST", "/devices/a/password", undefined], ["DELETE", "/devices/a", undefined]] as const) {
+    const res = await app.inject({ method, url: `/api/mqtt${url}`, payload });
+    expect([url, res.statusCode, res.json().message]).toEqual([url, 500, expect.stringMatching(/nicht gespeichert/)]);
+  }
+  await pause();
+  expect(c.connected).toBe(true); // der alte Stand gilt weiter, auch im Worker
+  expect((await connect(port, "a", password)).connected).toBe(true);
+  expect(b.names()).toEqual(["a"]);
+  flush.mockRestore();
+  JsonFile.flushPending();
+  expect(readFileSync(file, "utf8")).toBe(before);
+  const hash = stored()[0]!.hash;
+  b.renew("a");
+  expect(stored()[0]!.hash).not.toBe(hash);
+  b.remove("a");
+  expect(stored()).toEqual([]);
+  await app.close();
 });
 
 it("prüft mqtt.json streng: Bei einem Fehler bleibt der Broker aus", async () => {
