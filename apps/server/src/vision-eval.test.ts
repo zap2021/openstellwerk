@@ -367,6 +367,14 @@ describe("Ausfall der Quelle", () => {
   });
 });
 
+it("entfernt eine Quelle ganz: Zonen unbekannt, nichts mehr in der Ansicht", () => {
+  const { ev } = settled("free");
+  ev.remove(ev.sources(0)[0]!.name);
+  expect(occ(ev)).toBeUndefined();
+  expect(ev.sources(0)).toEqual([]);
+  ev.remove("gibtsnicht");
+});
+
 describe("Lokadressen", () => {
   it("nur ab 0,8 und aus der Lokliste, sonst belegt ohne Adresse", () => {
     const { ev, dev } = setup();

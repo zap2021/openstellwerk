@@ -46,7 +46,9 @@ function fake(o: Parameters<typeof service>[1] = {}) {
   let onChange: (c: boolean) => void = () => {};
   const link = {
     connected: true,
-    publish: (topic: string, value: object, p: { retain?: boolean } = {}) => { sent.push({ topic, m: JSON.parse(JSON.stringify(value)), retain: p.retain }); },
+    /** true: Gesendetes kommt nirgends an. */
+    lossy: false,
+    publish: (topic: string, value: object, p: { retain?: boolean } = {}) => { if (!link.lossy) sent.push({ topic, m: JSON.parse(JSON.stringify(value)), retain: p.retain }); },
     onMessage: (cb: typeof onMessage) => { onMessage = cb; },
     onChange: (cb: typeof onChange) => { onChange = cb; },
   };
@@ -94,9 +96,44 @@ describe("Dienst mit nachgestellter Verbindung", () => {
     x.zones.save({ id: "gleis1", polygon: [[0, 0], [1, 0], [1, 1]] });
     expect(x.occupied()).toBeUndefined(); // sofort, nicht erst im nächsten Takt
     x.locos.push({ address: 77 });
-    vi.advanceTimersByTime(250);
+    vi.advanceTimersByTime(1250);
     expect(x.last("config")!.locos).toContainEqual({ address: 77 });
     expect(x.count("config")).toBe(4);
+  });
+
+  it("sammelt Änderungen der Lokliste eine Sekunde lang, eine geänderte Zone wartet nicht", () => {
+    const x = fake();
+    x.status();
+    for (let n = 0; n < 40; n++) { x.locos.push({ address: 100 + n }); vi.advanceTimersByTime(250); } // Lok-Suche, 10 s
+    vi.advanceTimersByTime(1250);
+    expect(x.count("config")).toBeGreaterThan(5);
+    expect(x.count("config")).toBeLessThanOrEqual(1 + 10);
+    expect(x.last("config")!.locos).toHaveLength(42);
+    const before = x.count("config");
+    x.locos.push({ address: 500 });
+    vi.advanceTimersByTime(250);
+    x.zones.save({ id: "gleis1", name: "neu" });
+    expect(x.count("config")).toBe(before + 1);
+    expect(x.last("config")!.locos).toContainEqual({ address: 500 });
+    vi.advanceTimersByTime(3000);
+    expect(x.count("config")).toBe(before + 1);
+  });
+
+  it("wird unbekannt und heilt von selbst, wenn eine config verloren geht", () => {
+    const x = fake();
+    x.status();
+    x.run(2000);
+    expect(x.occupied()).toBe(false);
+    x.link.lossy = true;
+    x.zones.save({ id: "gleis1", name: "neu" });
+    x.link.lossy = false;
+    const { revision } = x.last("config")!; // die Software kennt nur die alte
+    x.run(3500);
+    expect(x.occupied()).toBeUndefined();
+    x.run(6000);
+    expect(x.last("config")!.revision).toBeGreaterThan(revision + 1);
+    expect(x.last("config")!.zones[0].name).toBe("neu");
+    expect(x.occupied()).toBe(false);
   });
 
   it("vergibt keine revision zweimal, auch wenn der Server neu startet und die Uhr zurückspringt", () => {
@@ -145,7 +182,7 @@ describe("Dienst mit nachgestellter Verbindung", () => {
     vi.advanceTimersByTime(250);
     expect(x.last("drive")!.locos).toEqual([{ address: 23, speed: 0, forward: true }]);
     x.locos.push({ address: 9 }); // neue config
-    vi.advanceTimersByTime(500);
+    vi.advanceTimersByTime(1500);
     expect(x.last("drive")!.locos).toHaveLength(2);
   });
 
@@ -253,6 +290,21 @@ describe("Dienst mit nachgestellter Verbindung", () => {
     expect(x.count("config")).toBe(2);
   });
 
+  it("vergisst bei einem fremden Broker eine Quelle, deren Status gelöscht wurde", () => {
+    const x = fake();
+    x.status();
+    x.run(2000);
+    x.say("decke/status", "");
+    expect(x.occupied()).toBeUndefined();
+    expect(x.s.view().visionSources).toBeUndefined();
+    vi.advanceTimersByTime(5000);
+    expect(x.log).toEqual([]);
+    x.status();
+    x.run(2000);
+    expect(x.count("config")).toBe(2);
+    expect(x.occupied()).toBe(false);
+  });
+
   it("rechnet die Zeit des letzten Reports in Uhrzeit um", () => {
     const x = fake();
     x.status();
@@ -277,10 +329,36 @@ describe("Dienst mit nachgestellter Verbindung", () => {
     x.run(1000);
     expect(x.occupied()).toBeUndefined();
     expect(x.s.view().cameraZones).toEqual([{ id: "gleis1", mode: "occupancy", locos: [] }]);
-    expect(x.log.filter((l) => l.includes("Fehler"))).toHaveLength(1);
+    expect(x.log.filter((l) => l.includes("Fehler"))).toEqual(["- Fehler in der Auswertung, die Zonen sind so lange unbekannt (kaputt)"]);
     broken = false;
     x.run(7000); // nach einem Fehler braucht es einen neuen Nachweis der Pünktlichkeit
     expect(x.occupied()).toBe(false);
+  });
+
+  it("meldet eine zweite Störung wieder: sofort mit anderem Text, sonst nach einer Stunde", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let fault = "";
+    const x = fake({ accounts: () => { if (fault) throw new Error(fault); return ["decke"]; } });
+    const during = (text: string) => { fault = text; vi.advanceTimersByTime(1000); fault = ""; vi.advanceTimersByTime(1000); return x.log.length; };
+    expect(during("Meldung 1")).toBe(1);
+    expect(during("Meldung 2")).toBe(1); // nur die Zahl ist anders
+    expect(during("anders")).toBe(2);
+    expect(during("Meldung 3")).toBe(2);
+    vi.advanceTimersByTime(3_600_000);
+    expect(during("Meldung 4")).toBe(3);
+  });
+
+  it("wirft auch bei einer Zuordnung nie und sendet nach dem Schließen nichts mehr", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let layout = (): Layout => { throw new Error("kaputt"); };
+    const x = fake({ layout: () => layout() });
+    x.status(); x.report();
+    x.s.assign(23, "b1");
+    expect(x.log).toHaveLength(1);
+    layout = () => ({ cols: 1, rows: 1, routes: [], tiles: [{ id: "a", x: 0, y: 0, kind: "straight", rot: 0, feedback: { bus: "camera", zone: "gleis1" } }], blocks: [{ id: "b1", name: "B", tileIds: ["a"] }] });
+    x.s.close();
+    x.s.assign(23, "b1");
+    expect(x.count("assign")).toBe(0);
   });
 
   it("schickt eine Zuordnung mit allen Zonen des Blocks an die Quelle, die sie hält", () => {

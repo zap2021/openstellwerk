@@ -185,9 +185,10 @@ export class BackupService {
       this.rollbackGarageAndImages(garageBefore, imagesBefore);
       throw e;
     }
-    if (layout) { this.box.save(layout); restored.layout = layout.tiles.length; }
+    // Vor dem Gleisbild: Sonst gälte es kurz mit den alten Zonenzuständen, und eine Regel könnte darauf auslösen.
     if (cameras !== undefined) restored.cameras = this.cameras.replaceAll(cameras).length;
     if (zones) { this.extras.zones!.replaceAll(zones); restored.zones = zones.length; }
+    if (layout) { this.box.save(layout); restored.layout = layout.tiles.length; }
     if (trains) { this.trains.replaceAll(trains); restored.trains = trains.length; }
     if (timetable) { this.timetable.replaceAll(timetable); restored.timetable = timetable.trips.length; }
     if (automations) { this.extras.automations!.replaceAll(automations); restored.automations = [...automations.values()].reduce((n, l) => n + l.length, 0); }

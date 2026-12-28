@@ -473,6 +473,27 @@ describe("Kamerazonen", () => {
     box.save(layout);
   });
 
+  it("spielt Kameras und Zonen vor dem Gleisbild ein, das sie nennt", async () => {
+    runner.replaceAll({ trips: [], lateLimit: 5 });
+    const using = (zone: string) => ({ ...layout, tiles: [{ id: "g1", x: 0, y: 0, kind: "straight", rot: 0, feedback: { bus: "camera", zone } }] });
+    zones.save({ name: "Alt", cameraId: camId, mode: "occupancy", polygon: square });
+    const [old] = zones.list();
+    box.save(using(old!.id));
+    const backup = await get();
+    const z = { id: "neu", name: "Gleis 1", cameraId: "neu1", mode: "occupancy", polygon: square };
+    const cams = [{ id: "neu1", name: "Neu", kind: "mjpeg", url: "http://x.local/" }];
+    // Jeder Zustand, den Regeln und Sicherung unterwegs sehen, kennt zum neuen Gleisbild auch die neuen Zonen.
+    const seen: string[] = [];
+    const onState = () => seen.push(`${(box.get().tiles[0]!.feedback as { zone: string }).zone} ${zones.list().map((x) => x.id)} ${cameras.list().map((c) => c.id)}`);
+    station.on("state", onState);
+    const res = await restore({ backup: { ...backup, layout: using("neu"), cameras: cams, zones: [z] }, parts: ["layout", "cameras", "zones"] });
+    station.off("state", onState);
+    expect(res.json()).toEqual({ restored: { layout: 1, cameras: 1, zones: 1 } });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(new Set(seen)).toEqual(new Set(["neu neu neu1"]));
+    box.save(layout);
+  });
+
   it("lehnt Zonen bei angeforderter Fahrstraße ab", async () => {
     const backup = await get();
     const spy = vi.spyOn(box, "busyReason").mockReturnValue("Es sind noch Fahrstraßen angefordert; zuerst auflösen");

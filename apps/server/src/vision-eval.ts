@@ -278,12 +278,21 @@ export class VisionEval {
     return errors;
   }
 
-  /** Letzter Wille, Zugang gelöscht oder Verbindung zum Broker weg. Die Sitzung bleibt bekannt, falls sie weitergeht. */
+  /** Letzter Wille oder Verbindung zum Broker weg. Die Sitzung bleibt bekannt, falls sie weitergeht. */
   gone(name: string): void {
     const s = this.bySource.get(name);
     if (!s) return;
     s.online = false;
     this.drop(s);
+  }
+
+  /** Zugang oder gespeicherter Status gelöscht: Von der Quelle bleibt nichts, auch nicht ihr Anspruch auf Kameras. */
+  remove(name: string): void {
+    const s = this.bySource.get(name);
+    if (!s) return;
+    this.drop(s);
+    for (const [id, o] of this.owners) if (o.source === name) this.owners.delete(id);
+    this.bySource.delete(name);
   }
 
   /** Mehrmals je Sekunde aufrufen: Schweigen und Unsicheres wirken auch ohne neue Meldung. */
@@ -416,9 +425,7 @@ export class VisionEval {
     if (this.bySource.size >= MAX_SOURCES) {
       const quiet = [...this.bySource.values()].reduce((a, b) => (b.heardAt < a.heardAt ? b : a));
       if (now - quiet.heardAt < this.limits.timeoutMs) return undefined;
-      this.drop(quiet);
-      for (const [id, o] of this.owners) if (o.source === quiet.name) this.owners.delete(id);
-      this.bySource.delete(quiet.name);
+      this.remove(quiet.name);
     }
     const s: Source = { name, online: false, seq: -1, uptimeMs: 0, cameras: new Map(), heardAt: now, sentAt: now, answered: false, retryMs: this.limits.proofMs, proven: false, baseAt: now, errorAt: new Map() };
     this.bySource.set(name, s);

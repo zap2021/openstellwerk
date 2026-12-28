@@ -32,6 +32,11 @@ const AHEAD = 1000;
 /** Die Verbindung verwirft über 200 kB. */
 const MAX_CONFIG = 190 * 1024;
 const LOG_MS = 60_000;
+/** Die Lok-Suche ändert die Lokliste mehrmals je Sekunde; jede Änderung kostete eine config. */
+const LOCOS_MS = 1000;
+/** Dieselbe Störung steht höchstens einmal je Stunde im Verlauf. */
+const FAULT_MS = 3_600_000;
+const MAX_FAULTS = 20;
 
 type Loco = Pick<LocoInfo, "address" | "speed" | "forward" | "emergencyStop">;
 interface Drive { address: number; speed: number; forward: boolean }
@@ -50,6 +55,8 @@ export class VisionService {
   /** Stand, den die Auswertung kennt. */
   private zones?: Zone[];
   private locoKey?: string;
+  /** Seit wann eine geänderte Lokliste wartet. */
+  private locosSince?: number;
   private config: { zones: Zone[]; locos: { address: number; name?: string }[] } = { zones: [], locos: [] };
   /** Letzter Stand der Zentrale. */
   private locos = new Map<number, Drive>();
@@ -57,7 +64,8 @@ export class VisionService {
   private due = new Map<string, Set<number>>();
   private watched = new Map<string, Watch>();
   private failed = false;
-  private reported = false;
+  /** Fehlertext (ohne Zahlen) und wann er gemeldet wurde. */
+  private faults = new Map<string, number>();
   private zoneKey = "";
   private sourceKey = "";
   private readonly timer: NodeJS.Timeout;
@@ -86,15 +94,17 @@ export class VisionService {
 
   /** Nennt der Kamera-Software die Lok im Block: an jede Quelle die Zonen, die sie hält. */
   assign(address: number, blockId: string): void {
-    const layout = this.d.layout(), tiles = new Set(layout.blocks?.find((b) => b.id === blockId)?.tileIds);
-    const ids = new Set(layout.tiles.flatMap((t) => (tiles.has(t.id) && t.feedback?.bus === "camera" ? [t.feedback.zone] : [])));
-    const zones = this.d.zones.list().filter((z) => ids.has(z.id));
-    for (const s of this.sources()) {
-      // `ok` fehlt auch der Quelle, der eine andere die Kamera weggenommen hat.
-      const cameras = new Set(s.online ? s.cameras.filter((c) => c.ok).map((c) => c.id) : []);
-      const own = zones.filter((z) => cameras.has(z.cameraId)).map((z) => z.id);
-      if (own.length) this.d.link.publish(topic(s.name, "assign"), { type: "assign", address, zones: own }, { qos: 1 });
-    }
+    this.work(() => {
+      const layout = this.d.layout(), tiles = new Set(layout.blocks?.find((b) => b.id === blockId)?.tileIds);
+      const ids = new Set(layout.tiles.flatMap((t) => (tiles.has(t.id) && t.feedback?.bus === "camera" ? [t.feedback.zone] : [])));
+      const zones = this.d.zones.list().filter((z) => ids.has(z.id));
+      for (const s of this.sources()) {
+        // `ok` fehlt auch der Quelle, der eine andere die Kamera weggenommen hat.
+        const cameras = new Set(s.online ? s.cameras.filter((c) => c.ok).map((c) => c.id) : []);
+        const own = zones.filter((z) => cameras.has(z.cameraId)).map((z) => z.id);
+        if (own.length) this.d.link.publish(topic(s.name, "assign"), { type: "assign", address, zones: own }, { qos: 1 });
+      }
+    });
   }
 
   /** Stand einer Lok laut Zentrale; hinaus geht er im nächsten Takt. */
@@ -133,7 +143,7 @@ export class VisionService {
       if (!this.known(name)) return;
       if (this.d.accounts && !this.accounts.has(name)) { this.syncAccounts(); this.syncConfig(); } // eben erst angelegt
       const now = performance.now();
-      if (what === "status" && !payload.length) { this.vision.gone(name); return; } // gespeicherter Status gelöscht
+      if (what === "status" && !payload.length) { this.vision.remove(name); return; } // gespeicherter Status gelöscht
       let m: unknown;
       try { m = JSON.parse(payload.toString()); } catch { /* die Auswertung beanstandet es */ }
       for (const e of what === "status" ? this.vision.status(name, m, now) : this.vision.report(name, m, retained, now)) {
@@ -163,18 +173,24 @@ export class VisionService {
   private syncAccounts(): void {
     if (!this.d.accounts) return;
     const next = new Set(this.d.accounts());
-    for (const name of this.accounts) if (!next.has(name)) { this.vision.gone(name); this.due.delete(name); this.watched.delete(name); }
-    // Mit dem alten Zugang hat der Broker auch die gespeicherte config gelöscht.
-    const back = this.vision.sources(performance.now()).some((s) => next.has(s.name) && !this.accounts.has(s.name));
+    for (const name of this.accounts) if (!next.has(name)) { this.vision.remove(name); this.due.delete(name); }
     this.accounts = next;
-    if (back) this.vision.renew();
   }
 
   private syncConfig(): void {
     const zones = this.d.zones.list(), idle = this.d.accounts && !this.accounts.size;
-    const locos = idle ? this.config.locos : this.d.locos().map(({ address, name }) => ({ address, ...(name && { name }) }));
-    const locoKey = idle ? this.locoKey : JSON.stringify(locos);
-    if (zones === this.zones && locoKey === this.locoKey) return;
+    let { locos } = this.config, locoKey: string | undefined; // ohne Zugänge liest niemand die Lokliste
+    if (!idle) {
+      locos = this.d.locos().map(({ address, name }) => ({ address, ...(name && { name }) }));
+      locoKey = JSON.stringify(locos);
+    }
+    if (zones === this.zones) {
+      if (idle) { this.locoKey = undefined; return; }
+      if (locoKey === this.locoKey) { this.locosSince = undefined; return; }
+      const now = performance.now();
+      if (this.locoKey !== undefined && now - (this.locosSince ??= now) < LOCOS_MS) return;
+    }
+    this.locosSince = undefined;
     this.vision.setConfig(zones, new Set(locos.map((l) => l.address)));
     this.zones = zones;
     this.locoKey = locoKey;
@@ -255,13 +271,18 @@ export class VisionService {
     if (this.closed) return true;
     try { run(); return true; } catch (e) {
       this.failed = true;
-      if (!this.reported) {
-        this.reported = true;
-        console.error("Kamera:", e);
-        this.log("Fehler in der Auswertung, die Zonen sind so lange unbekannt", false);
-      }
+      this.fault(e);
       return false;
     }
+  }
+
+  private fault(e: unknown): void {
+    const text = e instanceof Error ? e.message : String(e), key = text.replace(/\d+/g, "0"), now = performance.now();
+    for (const [k, at] of this.faults) if (now - at >= FAULT_MS) this.faults.delete(k);
+    if (this.faults.has(key) || this.faults.size >= MAX_FAULTS) return;
+    this.faults.set(key, now);
+    console.error("Kamera:", e);
+    this.log(`Fehler in der Auswertung, die Zonen sind so lange unbekannt (${text})`, false);
   }
 
   private log(text: string, ok: boolean): void { try { this.d.log?.(text, ok); } catch { /* der Verlauf ist hier zweitrangig */ } }
