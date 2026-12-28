@@ -510,3 +510,23 @@ it("REST: anlegen zeigt das Passwort genau einmal", async () => {
   expect((await app.inject({ method: "PUT", url: "/api/mqtt", payload: { mode: "local", port } })).json()).toMatchObject({ mode: "local", running: true, port });
   await app.close();
 });
+
+it("fremder Broker eingestellt: Der eigene startet nicht und lässt sich nicht ändern", async () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), "openstellwerk-mqtt-")), "mqtt.json");
+  const port = await freePort(), stored = JSON.stringify({ mode: "lan", port, devices: [{ name: "decke", kind: "vision", hash: `sha256$${"0".repeat(64)}` }] });
+  writeFileSync(file, stored);
+  const external = { url: "mqtt://10.0.0.1", connected: false, problem: "nicht erreichbar" };
+  const b = broker({ file, external: () => external });
+  await b.ready;
+  const app = Fastify();
+  registerMqttRoutes(app, b);
+  expect((await app.inject("/api/mqtt")).json()).toMatchObject({ running: false, addresses: [], external });
+  for (const [method, url, payload] of [["PUT", "", { mode: "local" }], ["POST", "/devices", { name: "neu" }], ["POST", "/devices/decke/password", {}], ["DELETE", "/devices/decke", undefined]] as const) {
+    const res = await app.inject({ method, url: `/api/mqtt${url}`, payload });
+    expect([url, res.statusCode, res.json().message]).toEqual([url, 409, expect.stringMatching(/OPENSTELLWERK_MQTT_URL/)]);
+  }
+  await JsonFile.flushPending();
+  expect(readFileSync(file, "utf8")).toBe(stored);
+  await expect(connect(port)).rejects.toThrow();
+  await app.close();
+});

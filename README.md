@@ -2,7 +2,7 @@
 
 Projektseite: <https://openstellwerk.de> · Quellcode, Releases und Issues: <https://github.com/zap2021/openstellwerk> · Kontakt: <mail@openstellwerk.de>
 
-Freie Modellbahnsteuerung im Browser für Zentralen mit Z21-LAN-Protokoll: Fahren, Stellwerk mit gesicherten Fahrstraßen, Fahrplan und Verwaltung. Ersetzt außerdem die meisten Funktionen der `Z21_Maintenance.exe` (Windows/Delphi). Läuft auf macOS, Linux und Windows mit Node.js ≥ 22.
+Freie Modellbahnsteuerung im Browser für Zentralen mit Z21-LAN-Protokoll: Fahren, Stellwerk mit gesicherten Fahrstraßen, Fahrplan und Verwaltung. Ersetzt außerdem die meisten Funktionen der `Z21_Maintenance.exe` (Windows/Delphi). Läuft auf macOS, Linux und Windows mit Node.js ab 22.19.
 
 OpenStellwerk ist ein privates Projekt und kein Produkt von Roco, Fleischmann oder der Modelleisenbahn GmbH und wird von ihnen nicht unterstützt. „Z21“ ist eine Marke ihres Inhabers und steht hier nur für das Gerät und sein öffentlich dokumentiertes LAN-Protokoll. Bis Version 0.4.1 hieß das Projekt „z21-web“.
 
@@ -56,6 +56,8 @@ Ein einziger Node-Prozess liefert Oberfläche, API und WebSocket auf Port 3001 a
 | `TLS_CERT`, `TLS_KEY` | Pfade zu Zertifikat und Schlüssel: der Server spricht dann selbst HTTPS und lädt erneuerte Dateien ohne Neustart nach |
 | `TRUST_PROXY=1` | Hinter einem Proxy (Caddy, nginx): `X-Forwarded-*` auswerten |
 | `OPENSTELLWERK_REQUIRE_HTTPS=1` | Anmeldung über unverschlüsseltes HTTP ablehnen |
+| `OPENSTELLWERK_MQTT_URL` | Fremder MQTT-Broker, `mqtt://host:1883` oder `mqtts://host:8883`, ohne Name und Passwort. Der eingebaute Broker bleibt dann aus. |
+| `OPENSTELLWERK_MQTT_USER`, `OPENSTELLWERK_MQTT_PASSWORD` | Zugang zum fremden Broker, falls er einen verlangt |
 
 Installationen aus der Zeit vor der Umbenennung (bis 0.4.1) laufen weiter: Wo eine Variable `OPENSTELLWERK_…` fehlt, gilt die gleichnamige mit dem alten Präfix `Z21_…`. Sicherungsdateien aus dieser Zeit lassen sich weiter einspielen.
 

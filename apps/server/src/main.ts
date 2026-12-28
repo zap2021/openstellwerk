@@ -21,6 +21,8 @@ import { SystemInfoService, registerSystemRoutes } from "./system-info.js";
 import { registerSceneryRoutes, SceneryStore } from "./scenery.js";
 import { DeviceStore, LightEngine, registerLightingRoutes } from "./lighting.js";
 import { WledDriver } from "./wled.js";
+import { MqttBroker, registerMqttRoutes } from "./mqtt-broker.js";
+import { MqttLink } from "./mqtt-link.js";
 import { assertNotLamp, checkLampAddresses, Z21LampDriver } from "./z21-lamps.js";
 import { LayoutRuleEngine, LayoutRuleStore, locosInBlock, registerLayoutRuleRoutes } from "./layout-rules.js";
 import { CameraStore, registerCameraRoutes } from "./cameras.js";
@@ -406,6 +408,17 @@ lighting.apply(); // nach einem Neustart gilt der gespeicherte Zustand weiter
 registerLightingRoutes(app, lighting, lightDevices, wled);
 station.addExtra(() => ({ lightRev: lighting.rev }));
 
+/* ---------- MQTT: eigener oder fremder Broker; niemand wartet darauf ---------- */
+const mqttLog = (text: string, ok: boolean) => history.add("mqtt", text, ok);
+const mqttUrl = setting("MQTT_URL");
+const foreignLink = mqttUrl ? new MqttLink({ url: mqttUrl, username: setting("MQTT_USER") || undefined, password: setting("MQTT_PASSWORD") || undefined }, { log: mqttLog }) : undefined;
+const mqttBroker = new MqttBroker({
+  file: path.join(dataDir, "mqtt.json"), log: mqttLog, ...(foreignLink ? { external: () => foreignLink.external() } : {}),
+  addresses: () => accessUrls({ host: "0.0.0.0", port: 80, https: false, interfaces: networkInterfaces() }).map((u) => new URL(u).hostname),
+});
+const mqttLink = foreignLink ?? new MqttLink(mqttBroker);
+registerMqttRoutes(app, mqttBroker);
+
 /* ---------- cameras ---------- */
 const cameraStore = new CameraStore(path.join(dataDir, "cameras.json"));
 registerCameraRoutes(app, cameraStore);
@@ -622,6 +635,7 @@ async function shutdown(code: number) {
   try { await haltEverything("Server beendet"); station.client.disconnect(); } catch (e) { console.error("Anhalten beim Beenden:", (e as Error).message); }
   lighting.close();
   try { JsonFile.flushPending(); } catch (e) { console.error((e as Error).message); }
+  try { await mqttLink.close(); await mqttBroker.close(); } catch (e) { console.error("MQTT beim Beenden:", (e as Error).message); }
   await new Promise((r) => setTimeout(r, 100)); // the last datagrams leave the socket
   clearTimeout(giveUp);
   process.exit(code);

@@ -17,9 +17,7 @@
     "@openstellwerk/timetable": "*",
     "aedes": "^2.2.1",
     "fastify": "^5.2.0",
+    "mqtt": "^5.18.1",
     "tsx": "^4.19.0"
-  },
-  "devDependencies": {
-    "mqtt": "^5.18.1"
   }
 }

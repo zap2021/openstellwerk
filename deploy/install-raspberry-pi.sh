@@ -44,9 +44,10 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y ca-certificates curl rsync xz-utils
 
-# Ein systemweit installiertes Node.js ab Version 22 kann weiterverwendet werden.
+# Ein systemweit installiertes Node.js kann ab dieser Version weiterverwendet werden (wie "engines" in package.json).
+NODE_MIN=v22.19.0
 NODE_BIN=$(command -v node || true)
-if [[ -n $NODE_BIN ]] && (( $("$NODE_BIN" -p 'Number(process.versions.node.split(".")[0])') >= 22 )) && command -v npm >/dev/null; then
+if [[ -n $NODE_BIN ]] && [[ $(printf '%s\n' "$NODE_MIN" "$("$NODE_BIN" --version)" | sort -V | head -n 1) == "$NODE_MIN" ]] && command -v npm >/dev/null; then
   NODE_BIN=$(readlink -f "$NODE_BIN")
   NODE_PATH="$(dirname -- "$NODE_BIN"):$(dirname -- "$(command -v npm)")"
 else

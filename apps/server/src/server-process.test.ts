@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,8 @@ const SIM_PORT = 21591;
 let child: ChildProcess;
 let base = "";
 let log = "";
+const listens = (port: number) => new Promise<boolean>((r) => { const s = connect(port, "127.0.0.1", () => { s.destroy(); r(true); }); s.on("error", () => r(false)); });
+let mqttBefore = false;
 
 const freePort = () => new Promise<number>((resolve) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const { port } = s.address() as { port: number }; s.close(() => resolve(port)); }); });
 const until = async (cond: () => boolean | Promise<boolean>, ms = 15_000) => {
@@ -49,6 +51,7 @@ beforeAll(async () => {
   writeFileSync(path.join(data, "garage.json"), '[{"address":3,"name":"Wert');
   writeFileSync(path.join(data, "loco-images", "3.jpg"), "bild");
   writeFileSync(path.join(data, "scenery.json"), '{"rev":7,"board":');
+  mqttBefore = await listens(1883);
   await boot(data);
   await until(async () => (await call("GET", "/api/version").catch(() => undefined))?.status === 200, 40_000);
   await call("POST", "/api/connect", { host: "127.0.0.1", port: SIM_PORT });
@@ -60,6 +63,12 @@ afterAll(async () => { child.kill("SIGKILL"); other.client.disconnect(); sim.clo
 it("behält Lokbilder und Original, wenn garage.json beschädigt ist, und sagt es im Verlauf", async () => {
   expect(readdirSync(path.join(dir, "a", "loco-images"))).toEqual(["3.jpg"]);
   expect(JSON.stringify((await call("GET", "/api/history")).json)).toContain("garage.json war beschädigt");
+});
+
+it("startet ohne mqtt.json und ohne offenen MQTT-Port", async () => {
+  expect((await call("GET", "/api/mqtt")).json).toEqual({ mode: "off", port: 1883, running: false, addresses: [], devices: [] });
+  expect(await listens(1883)).toBe(mqttBefore); // auf diesem Rechner kann ein anderer Broker laufen
+  expect(readdirSync(path.join(dir, "a"))).not.toContain("mqtt.json");
 });
 
 it("meldet auch Dateien im Verlauf, die erst später gelesen werden", async () => {
@@ -264,6 +273,20 @@ it("hält beim Beenden alle selbst gefahrenen Loks an und speichert, was noch wa
   expect(readFileSync(path.join(dir, "a", "garage.json"), "utf8")).toContain("Kurz vor Schluss");
   expect(saved.some((f) => f.startsWith("garage.json.invalid-"))).toBe(true);
 });
+
+it("startet, fährt und beendet sich auch, wenn der fremde MQTT-Broker nicht antwortet", async () => {
+  const silent = createServer((s) => { s.on("error", () => {}); });
+  await new Promise<void>((r) => silent.listen(0, "127.0.0.1", r));
+  const { port } = silent.address() as { port: number };
+  await boot(path.join(dir, "c"), { OPENSTELLWERK_MQTT_URL: `mqtt://127.0.0.1:${port}` });
+  await until(async () => (await call("GET", "/api/version").catch(() => undefined))?.status === 200, 40_000);
+  expect((await call("GET", "/api/mqtt")).json.external).toEqual({ url: `mqtt://127.0.0.1:${port}`, connected: false });
+  expect((await call("PUT", "/api/mqtt", { mode: "local" })).status).toBe(409);
+  await until(() => new Promise<boolean>((r) => silent.getConnections((_e, n) => r(n > 0))));
+  child.kill("SIGTERM");
+  expect(await exited()).toBe(0);
+  silent.close();
+}, 60_000);
 
 it("startet mit beschädigter users.json nicht, statt die Anmeldung abzuschalten", async () => {
   const data = path.join(dir, "b");

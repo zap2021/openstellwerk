@@ -17,12 +17,16 @@ export interface MqttDeviceView {
   /** Letzte angenommene und letzte verworfene Meldung, seit der Server läuft. */
   last?: Mark; refused?: Mark;
 }
+/** Fremder Broker laut OPENSTELLWERK_MQTT_URL; die Adresse ohne Zugangsdaten, leer, wenn sie unbrauchbar ist. */
+export interface ExternalView { url: string; connected: boolean; problem?: string }
 export interface MqttView {
   /** aus, nur dieser Rechner, Heimnetz */
   mode: Mode; port: number; running: boolean; problem?: string;
   /** Adressen, die man am Gerät als Broker einträgt; leer, solange der Broker nicht im Heimnetz lauscht. */
   addresses: string[];
   denied?: Denied;
+  /** Gesetzt: Der eigene Broker bleibt aus. */
+  external?: ExternalView;
   devices: MqttDeviceView[];
 }
 
@@ -98,8 +102,8 @@ export class MqttBroker {
   /** Erledigt, sobald der gespeicherte Zustand hergestellt ist; scheitert nie. */
   readonly ready: Promise<void>;
 
-  /** `boot` und die Zeiten nur für Tests. */
-  constructor(private o: { addresses: () => string[]; file?: string; log?: (text: string, ok: boolean) => void; boot?: URL; startMs?: number; restartMs?: number[]; stableMs?: number }) {
+  /** `external`: Ein fremder Broker ist eingestellt, dieser hier startet nie. `boot` und die Zeiten nur für Tests. */
+  constructor(private o: { addresses: () => string[]; external?: () => ExternalView | undefined; file?: string; log?: (text: string, ok: boolean) => void; boot?: URL; startMs?: number; restartMs?: number[]; stableMs?: number }) {
     this.store = new JsonFile(o.file, { mode: 0o600 });
     const raw = this.store.read();
     if (raw !== undefined) {
@@ -109,9 +113,10 @@ export class MqttBroker {
   }
 
   view(): MqttView {
-    const { mode, port, devices } = this.config;
+    const { mode, port, devices } = this.config, external = this.o.external?.();
     return {
-      mode, port, running: !!this.password, addresses: mode === "lan" ? this.o.addresses() : [],
+      mode, port, running: !!this.password, addresses: mode === "lan" && !this.o.external ? this.o.addresses() : [],
+      ...(external ? { external } : {}),
       ...(this.problem ? { problem: this.problem } : {}),
       ...(this.denied ? { denied: this.denied } : {}),
       devices: devices.map(({ name, kind }) => {
@@ -129,7 +134,15 @@ export class MqttBroker {
   /** Meldet jeden Start des Brokers. Der hat dann alles vergessen, und `endpoint()` ist neu. */
   onUp(cb: () => void): void { this.listeners.push(cb); }
 
+  /** Für den eigenen Client: Der Worker lebt, antwortet aber nicht. Weiter wie nach einem Absturz, mit denselben Pausen. `password` nennt den gemeinten Start. */
+  restartHung(password: string): void {
+    if (password !== this.password) return;
+    if (!this.crashes) console.error("MQTT-Broker: antwortet nicht mehr");
+    void this.worker?.terminate();
+  }
+
   async configure(patch: { mode?: unknown; port?: unknown }): Promise<void> {
+    this.checkOwn();
     const mode = patch.mode === undefined ? this.config.mode : parseMode(patch.mode);
     const port = patch.port === undefined ? this.config.port : parsePort(patch.port);
     // Nach einem Fehlschlag ist auch eine unveränderte Einstellung ein neuer Versuch.
@@ -140,6 +153,7 @@ export class MqttBroker {
 
   /** @returns das Passwort; danach kennt der Server nur noch den Hash. */
   add(n: unknown, k: unknown): { name: string; password: string } {
+    this.checkOwn();
     const name = parseName(n), kind = parseKind(k);
     if (this.config.devices.some((d) => d.name === name)) throw httpError(400, `Einen Zugang „${name}“ gibt es schon`);
     if (this.config.devices.length >= MAX_DEVICES) throw httpError(400, `Höchstens ${MAX_DEVICES} Zugänge erlaubt`);
@@ -173,7 +187,11 @@ export class MqttBroker {
   /** Nur für Tests: beendet den Worker, als wäre er abgestürzt. */
   crashForTest(): void { void this.worker?.terminate(); }
 
+  private checkOwn(): void {
+    if (this.o.external) throw httpError(409, "OpenStellwerk nutzt einen fremden MQTT-Broker (OPENSTELLWERK_MQTT_URL). Der eigene lässt sich erst ändern, wenn diese Einstellung entfernt und der Server neu gestartet ist.");
+  }
   private check(name: string): void {
+    this.checkOwn();
     if (!this.config.devices.some((d) => d.name === name)) throw httpError(404, "Zugang nicht gefunden");
   }
   private save(config: MqttConfig): void {
@@ -214,7 +232,7 @@ export class MqttBroker {
   /** Kehrt zurück, sobald der Broker lauscht oder feststeht, dass er es nicht tut. */
   private async start(): Promise<void> {
     const { mode, port, devices } = this.config;
-    if (mode === "off" || this.closed) { this.crashes = 0; return; }
+    if (mode === "off" || this.closed || this.o.external) { this.crashes = 0; return; }
     const password = newPassword();
     const workerData: WorkerSetup = { host: HOST[mode], port, server: { name: SERVER, hash: hashOf(password) }, accounts: devices };
     let worker: Worker;
