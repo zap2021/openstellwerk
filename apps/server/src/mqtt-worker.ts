@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import net from "node:net";
 import { parentPort, receiveMessageOnPort, workerData } from "node:worker_threads";
 import { Aedes, type Client } from "aedes";
-import { hashOf, mayRead, mayRetain, maySubscribe, mayWrite, ROOT, topicsOf, type Account, type Denied, type FromWorker, type Mark, type ToWorker, type WorkerSetup } from "./mqtt-access.js";
+import { hashOf, MAX_PER_SECOND, mayRead, mayRetain, maySubscribe, mayWrite, plainAddress, ROOT, topicsOf, type Account, type Denied, type FromWorker, type Mark, type ToWorker, type WorkerSetup } from "./mqtt-access.js";
 import { isLocal } from "./wled.js";
 
 /*
@@ -27,12 +27,14 @@ const port = parentPort!;
 const setup = workerData as WorkerSetup;
 const post = (m: FromWorker) => port.postMessage(m);
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-const remote = (socket: net.Socket) => (socket.remoteAddress ?? "").replace(/^::ffff:/, "");
+const remote = (socket: net.Socket) => plainAddress(socket.remoteAddress);
 
 let accounts = new Map(setup.accounts.map((a) => [a.name, a]));
 const logins = new WeakMap<Client, Login>();
 const online = new Map<string, Map<Client, string>>();
 const seen = new Map<string, { last?: Mark; refused?: Mark }>();
+/** Was ein Zugang gerade noch senden darf, je Thema. */
+const budgets = new Map<string, Map<string, { left: number; at: number }>>();
 const sockets = new Set<net.Socket>();
 let denied: Denied | undefined;
 let received = 0;
@@ -46,9 +48,19 @@ function changed(): void {
     post({ type: "seen", received, denied, devices: [...names].map((name) => ({ name, address: [...(online.get(name)?.values() ?? [])].at(-1), ...seen.get(name) })) });
   }, REPORT_MS);
 }
-function mark(name: string, what: "last" | "refused", topic: string, tooBig = false): void {
-  seen.set(name, { ...seen.get(name), [what]: { topic: topic.slice(0, 200), at: Date.now(), ...(tooBig ? { tooBig } : {}) } });
+function mark(name: string, what: "last" | "refused", topic: string, why?: "tooBig" | "tooFast"): void {
+  seen.set(name, { ...seen.get(name), [what]: { topic: topic.slice(0, 200), at: Date.now(), ...(why ? { [why]: true } : {}) } });
   changed();
+}
+
+/** Füllt sich laufend auf, bis höchstens zur Menge einer Sekunde. */
+function withinBudget(name: string, topic: string): boolean {
+  const now = performance.now(), budget = budgets.get(name) ?? new Map<string, { left: number; at: number }>();
+  const { left, at } = budget.get(topic) ?? { left: MAX_PER_SECOND, at: now };
+  const have = Math.min(MAX_PER_SECOND, left + ((now - at) / 1000) * MAX_PER_SECOND);
+  const ok = have >= 1;
+  budgets.set(name, budget.set(topic, { left: ok ? have - 1 : have, at: now }));
+  return ok;
 }
 
 function receive(m: ToWorker): void {
@@ -68,6 +80,7 @@ function drop({ name, kind }: Account): void {
   kick(name);
   online.delete(name);
   seen.delete(name);
+  budgets.delete(name);
   for (const topic of topicsOf(kind, name)) forget(topic);
 }
 const forget = (topic: string) => aedes.publish({ cmd: "publish", topic, payload: "", qos: 0, retain: true, dup: false }, () => {});
@@ -105,10 +118,12 @@ const aedes = await Aedes.createBroker({
   // Gilt auch für den letzten Willen. Ohne Anmeldung (gelöschter Zugang) ist nichts mehr erlaubt.
   authorizePublish: (client, packet, done) => {
     const login = client ? logins.get(client) : undefined;
-    const tooBig = !!login?.kind && ((packet as { length?: number }).length ?? packet.payload.length) > MAX_DEVICE_PACKET;
-    const ok = login?.kind ? !tooBig && mayWrite(login.kind, login.name, packet.topic) : !!login && packet.topic.startsWith(ROOT);
+    let ok = !!login && packet.topic.startsWith(ROOT);
     if (login?.kind) {
-      mark(login.name, ok ? "last" : "refused", packet.topic, tooBig);
+      const { name } = login, tooBig = ((packet as { length?: number }).length ?? packet.payload.length) > MAX_DEVICE_PACKET;
+      const allowed = !tooBig && mayWrite(login.kind, name, packet.topic);
+      ok = allowed && withinBudget(name, packet.topic);
+      mark(name, ok ? "last" : "refused", packet.topic, tooBig ? "tooBig" : allowed ? (ok ? undefined : "tooFast") : undefined);
       if (!mayRetain(packet.topic)) packet.retain = false;
     }
     if (!ok) Object.assign(packet, { topic: NOWHERE, payload: Buffer.alloc(0), retain: false });
@@ -127,7 +142,7 @@ const aedes = await Aedes.createBroker({
 });
 aedes.on("clientError", (client, error) => {
   const login = logins.get(client);
-  if (login?.kind && "maximumPacketSize" in error) mark(login.name, "refused", "", true);
+  if (login?.kind && "maximumPacketSize" in error) mark(login.name, "refused", "", "tooBig");
 });
 // War die Meldung beim Löschen des Zugangs schon unterwegs, bliebe sie sonst liegen.
 aedes.on("publish", (packet, client) => { if (client && packet.retain && !logins.has(client)) forget(packet.topic); });

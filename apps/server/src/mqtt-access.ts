@@ -18,13 +18,21 @@ export const maySubscribe = (kind: AccessKind, name: string, filter: string): bo
 export const mayRetain = (topic: string): boolean => topic.endsWith("/status");
 export const topicsOf = (kind: AccessKind, name: string): string[] => [...ACCESS[kind].write, ...ACCESS[kind].read].map((t) => base(kind, name) + t);
 
+/** IPv4 in IPv6-Schreibweise (`::ffff:1.2.3.4`) als IPv4. */
+export const plainAddress = (address: string | undefined) => (address ?? "").replace(/^::ffff:/, "");
+
 /** Reicht für Zufallspasswörter; scrypt hielte bei jeder Anmeldung den Broker an. */
 export const hashOf = (password: string | Buffer) => `sha256$${createHash("sha256").update(password).digest("hex")}`;
 
 /** `hash`: `sha256$<hex>` */
 export interface Account { name: string; kind: AccessKind; hash: string }
-/** `tooBig`: verworfen wegen der Größe, nicht wegen des Themas; ohne Thema, wenn schon der Broker die Meldung abbrach. */
-export interface Mark { topic: string; at: number; tooBig?: true }
+/** Je Zugang und Sekunde, für Reports und Status getrennt. */
+export const MAX_PER_SECOND = 20;
+/**
+ * `tooBig`, `tooFast`: verworfen wegen der Größe oder der Menge, nicht wegen des Themas.
+ * Ohne Thema, wenn schon Aedes die Meldung wegen ihrer Größe abbrach.
+ */
+export interface Mark { topic: string; at: number; tooBig?: true; tooFast?: true }
 export interface Denied { name: string; address: string; at: number }
 
 export interface WorkerSetup { host: string; port: number; server: { name: string; hash: string }; accounts: Account[] }

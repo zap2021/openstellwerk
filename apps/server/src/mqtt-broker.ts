@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import type { FastifyInstance } from "fastify";
 import { JsonFile } from "./json-file.js";
-import { ACCESS, hashOf, type AccessKind, type Account, type Denied, type FromWorker, type Mark, type Seen, type ToWorker, type WorkerSetup } from "./mqtt-access.js";
+import { ACCESS, hashOf, MAX_PER_SECOND, type AccessKind, type Account, type Denied, type FromWorker, type Mark, type Seen, type ToWorker, type WorkerSetup } from "./mqtt-access.js";
 
 /*
  * Eigener MQTT-Broker für Module an der Anlage. Aus, bis ihn jemand einschaltet. Er läuft in einem Worker (mqtt-worker.ts);
@@ -268,11 +268,13 @@ export class MqttBroker {
     }
   }
 
-  private logRefused(name: string, { topic, tooBig }: Mark): void {
+  private logRefused(name: string, { topic, tooBig, tooFast }: Mark): void {
     const now = performance.now(), before = this.refusedLogged.get(name);
     if (before !== undefined && now - before < REFUSED_LOG_MS) return;
     this.refusedLogged.set(name, now);
-    this.log(`MQTT-Zugang „${name}“: ${tooBig ? "Meldung verworfen, sie ist größer als 64 kB" : `Thema „${topic}“ ist ihm nicht erlaubt`}`, false);
+    const why = tooBig ? "Meldung verworfen, sie ist größer als 64 kB"
+      : tooFast ? `Meldungen verworfen, es sind mehr als ${MAX_PER_SECOND} in der Sekunde` : `Thema „${topic}“ ist ihm nicht erlaubt`;
+    this.log(`MQTT-Zugang „${name}“: ${why}`, false);
   }
 }
 

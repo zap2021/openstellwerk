@@ -6,8 +6,9 @@ import Fastify from "fastify";
 import mqtt, { type IClientOptions, type MqttClient } from "mqtt";
 import { afterEach, expect, it, vi } from "vitest";
 import { JsonFile } from "./json-file.js";
-import { maySubscribe, mayWrite } from "./mqtt-access.js";
+import { maySubscribe, mayWrite, plainAddress } from "./mqtt-access.js";
 import { MqttBroker, registerMqttRoutes } from "./mqtt-broker.js";
+import { isLocal } from "./wled.js";
 
 const open: MqttBroker[] = [];
 const clients: MqttClient[] = [];
@@ -50,6 +51,11 @@ it("Rechte: schreiben und lesen nur die eigenen, festen Themen", () => {
   for (const t of [T("decke/config"), T("tunnel/report"), "decke/report", "$SYS/x", T("decke/report/x"), T("decke")]) expect(mayWrite("vision", "decke", t)).toBe(false);
   for (const t of ["config", "drive", "assign", "error", "#"]) expect(maySubscribe("vision", "decke", T(`decke/${t}`))).toBe(true);
   for (const t of ["#", T("#"), T("+/config"), T("tunnel/config"), T("decke/report"), T("decke/+"), `$share/x/${T("decke/config")}`]) expect(maySubscribe("vision", "decke", t)).toBe(false);
+});
+
+it("lässt nur Absender aus dem Heimnetz zu, auch in IPv6-Schreibweise", () => {
+  for (const a of ["127.0.0.1", "192.168.1.20", "::ffff:192.168.1.20", "10.0.0.3", "::1", "fe80::1", "fd00::5"]) expect([a, isLocal(plainAddress(a))]).toEqual([a, true]);
+  for (const a of ["8.8.8.8", "::ffff:8.8.8.8", "172.32.0.1", "2001:4860:4860::8888", "", undefined]) expect([a, isLocal(plainAddress(a))]).toEqual([a, false]);
 });
 
 it("ist aus, bis man ihn einschaltet, und lässt sich wieder ausschalten", async () => {
@@ -223,6 +229,37 @@ it("begrenzt Meldungen: Geräte 64 kB, Server 256 kB", async () => {
   a.publish(T("a/report"), Buffer.alloc(300_000));
   await closed;
   await vi.waitFor(() => expect(device(b, "a").refused).toMatchObject({ topic: "", tooBig: true }));
+});
+
+it("begrenzt Meldungen je Sekunde und Zugang, ohne zu trennen", async () => {
+  const log = vi.fn();
+  const { b, port } = await running({ log });
+  const { password } = b.add("a", "vision");
+  const [a, a2] = [await connect(port, "a", password), await connect(port, "a", password)];
+  const c = await connect(port, "c", b.add("c", "vision").password);
+  const server = await own(b);
+  const got = inbox(server);
+  const from = (topic: string) => got.filter((m) => m.startsWith(`${topic}=`)).length;
+  await server.subscribeAsync("openstellwerk/#");
+  // Über zwei Verbindungen: Die Grenze gilt für den Zugang.
+  await Promise.all(Array.from({ length: 100 }, (_, n) => (n % 2 ? a : a2).publishAsync(T("a/report"), "1", { qos: 1 })));
+  await a.publishAsync(T("a/status"), "da", { qos: 1, retain: true }); // zählt nicht zu den Reports
+  await c.publishAsync(T("c/report"), "1", { qos: 1 });
+  await vi.waitFor(() => expect([from("a/status"), from("c/report")]).toEqual([1, 1]));
+  expect(from("a/report")).toBeGreaterThanOrEqual(20);
+  expect(from("a/report")).toBeLessThanOrEqual(25);
+  expect(a.connected && a2.connected).toBe(true);
+  await vi.waitFor(() => expect(device(b, "a").refused).toMatchObject({ topic: T("a/report"), tooFast: true }));
+  expect(device(b, "c").refused).toBeUndefined();
+  expect(log.mock.calls).toEqual([[expect.stringMatching(/„a“.*20 .*Sekunde/), false]]);
+  await pause(1100);
+  await a.publishAsync(T("a/report"), "wieder", { qos: 1 });
+  await vi.waitFor(() => expect(got).toContain("a/report=wieder"));
+  // Auch der Status darf nicht zur Flut werden.
+  await Promise.all(Array.from({ length: 100 }, () => a.publishAsync(T("a/status"), "da", { qos: 1 })));
+  await c.publishAsync(T("c/report"), "2", { qos: 1 });
+  await vi.waitFor(() => expect(got).toContain("c/report=2"));
+  expect(from("a/status")).toBeLessThanOrEqual(26);
 });
 
 it("begrenzt Verbindungen der Geräte; der Server kommt trotzdem herein", async () => {
