@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -6,170 +6,288 @@ import Fastify from "fastify";
 import mqtt, { type IClientOptions, type MqttClient } from "mqtt";
 import { afterEach, expect, it, vi } from "vitest";
 import { JsonFile } from "./json-file.js";
+import { maySubscribe, mayWrite } from "./mqtt-access.js";
 import { MqttBroker, registerMqttRoutes } from "./mqtt-broker.js";
 
 const open: MqttBroker[] = [];
 const clients: MqttClient[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const c of clients.splice(0)) await c.endAsync(true).catch(() => {});
   for (const b of open.splice(0)) await b.close();
 });
 
 const freePort = () => new Promise<number>((resolve) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address() as net.AddressInfo; s.close(() => resolve(port)); }); });
-function broker(o: { file?: string; log?: (text: string, ok: boolean) => void } = {}) {
-  const b = new MqttBroker({ host: "127.0.0.1", addresses: () => [], ...o });
+type Options = Partial<ConstructorParameters<typeof MqttBroker>[0]>;
+function broker(o: Options = {}) {
+  const b = new MqttBroker({ addresses: () => ["192.168.1.5"], ...o });
   open.push(b);
   return b;
 }
-async function running() {
-  const b = broker();
+async function running(o: Options = {}) {
+  const b = broker(o);
   const port = await freePort();
-  await b.configure({ enabled: true, port });
+  await b.configure({ mode: "local", port });
   expect(b.view().running).toBe(true);
   return { b, port };
 }
-function connect(port: number, username?: string, password?: string, o: IClientOptions = {}): Promise<MqttClient> {
-  const c = mqtt.connect({ host: "127.0.0.1", port, username, password, reconnectPeriod: 0, connectTimeout: 3000, ...o });
+function connect(port: number, username?: string, password?: string, o: IClientOptions = {}, stream = () => net.connect(port, "127.0.0.1")): Promise<MqttClient> {
+  const c = new mqtt.MqttClient(stream, { username, password, reconnectPeriod: 0, connectTimeout: 3000, ...o });
   clients.push(c);
   return new Promise((resolve, reject) => { c.once("connect", () => resolve(c)); c.once("error", reject); c.once("close", () => reject(new Error("closed"))); });
 }
-const inbox = (c: MqttClient) => { const got: string[] = []; c.on("message", (t, p) => got.push(`${t}=${p.toString()}`)); return got; };
+/** Der Server selbst, über seinen internen Zugang. */
+const own = (b: MqttBroker) => { const e = b.endpoint()!; return connect(e.port, e.username, e.password); };
+const inbox = (c: MqttClient) => { const got: string[] = []; c.on("message", (t, p) => got.push(`${t.replace("openstellwerk/vision/", "")}=${p.toString()}`)); return got; };
+const gone = (c: MqttClient) => new Promise<void>((r) => c.once("close", () => r()));
 const pause = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 const device = (b: MqttBroker, name: string) => b.view().devices.find((d) => d.name === name)!;
+const T = (rest: string) => `openstellwerk/vision/${rest}`;
+
+it("Rechte: schreiben und lesen nur die eigenen, festen Themen", () => {
+  expect(mayWrite("vision", "decke", T("decke/report"))).toBe(true);
+  expect(mayWrite("vision", "decke", T("decke/status"))).toBe(true);
+  for (const t of [T("decke/config"), T("tunnel/report"), "decke/report", "$SYS/x", T("decke/report/x"), T("decke")]) expect(mayWrite("vision", "decke", t)).toBe(false);
+  for (const t of ["config", "drive", "assign", "error", "#"]) expect(maySubscribe("vision", "decke", T(`decke/${t}`))).toBe(true);
+  for (const t of ["#", T("#"), T("+/config"), T("tunnel/config"), T("decke/report"), T("decke/+"), `$share/x/${T("decke/config")}`]) expect(maySubscribe("vision", "decke", t)).toBe(false);
+});
 
 it("ist aus, bis man ihn einschaltet, und lässt sich wieder ausschalten", async () => {
   const b = broker();
   await b.ready;
-  expect(b.view()).toMatchObject({ enabled: false, port: 1883, running: false, devices: [] });
+  expect(b.view()).toMatchObject({ mode: "off", port: 1883, running: false, addresses: [], devices: [] });
+  expect(b.endpoint()).toBeUndefined();
   const port = await freePort();
-  await b.configure({ enabled: true, port });
-  const { password } = b.add("schranke");
+  await b.configure({ mode: "local", port });
+  const { password } = b.add("schranke", "vision");
   const c = await connect(port, "schranke", password);
-  const closed = new Promise<void>((r) => c.once("close", () => r()));
-  await b.configure({ enabled: false });
+  const closed = gone(c);
+  await b.configure({ mode: "off" });
   await closed;
-  expect(b.view()).toMatchObject({ enabled: false, running: false });
+  expect(b.view()).toMatchObject({ mode: "off", running: false });
   expect(device(b, "schranke").online).toBe(false);
   await expect(connect(port, "schranke", password)).rejects.toThrow();
 });
 
+it("lauscht je nach Einstellung nur auf diesem Rechner oder im Heimnetz", async () => {
+  const { b, port } = await running();
+  const reach = (host: string) => new Promise<boolean>((r) => { const s = net.connect(port, host, () => { s.destroy(); r(true); }); s.on("error", () => r(false)); });
+  expect(b.view().addresses).toEqual([]);
+  expect(await reach("127.0.0.1")).toBe(true);
+  expect(await reach("127.0.0.2")).toBe(false); // antwortet nur, wenn der Broker auf allen Adressen lauscht
+  await b.configure({ mode: "lan" });
+  expect(b.view().addresses).toEqual(["192.168.1.5"]);
+  expect(await reach("127.0.0.2")).toBe(true);
+});
+
+it("interner Zugang: nur für den Server, nur von diesem Rechner, je Start neu", async () => {
+  const { b } = await running();
+  await b.configure({ mode: "lan" });
+  const e = b.endpoint()!;
+  const server = await own(b);
+  expect(server.connected).toBe(true);
+  expect(() => b.add(e.username, "vision")).toThrow(/Name/);
+  expect(JSON.stringify(b.view())).not.toContain(e.username);
+  expect(JSON.stringify(b.view())).not.toContain(e.password);
+  const other = () => net.connect({ port: e.port, host: "127.0.0.2", localAddress: "127.0.0.2" });
+  await expect(connect(e.port, e.username, e.password, {}, other)).rejects.toThrow(/authorized/i);
+  await vi.waitFor(() => expect(b.view().denied?.address).toBe("127.0.0.2"));
+  expect((await connect(e.port, "a", b.add("a", "vision").password, {}, other)).connected).toBe(true);
+  const up = vi.fn();
+  b.onUp(up);
+  await b.configure({ mode: "local" });
+  expect(up).toHaveBeenCalledTimes(1);
+  expect(b.endpoint()!.password).not.toBe(e.password);
+  await expect(connect(e.port, e.username, e.password)).rejects.toThrow();
+});
+
 it("lässt nur bekannte Geräte mit richtigem Passwort herein und merkt sich die letzte Abweisung", async () => {
   const { b, port } = await running();
-  const { password } = b.add("schranke");
+  const { password } = b.add("schranke", "vision");
   await expect(connect(port)).rejects.toThrow();
   await expect(connect(port, "schranke", "falsch")).rejects.toThrow(/authorized|password/i);
   await expect(connect(port, "fremd", password)).rejects.toThrow();
-  expect(b.view().denied).toMatchObject({ name: "fremd", address: "127.0.0.1" });
+  await vi.waitFor(() => expect(b.view().denied).toMatchObject({ name: "fremd", address: "127.0.0.1" }));
   await connect(port, "schranke", password);
-  await vi.waitFor(() => expect(device(b, "schranke")).toMatchObject({ online: true, address: "127.0.0.1" }));
+  await vi.waitFor(() => expect(device(b, "schranke")).toMatchObject({ kind: "vision", online: true, address: "127.0.0.1" }));
 });
 
 it.each([4, 5] as const)("hält Geräte in ihren eigenen Themen, ohne sie zu trennen (MQTT %i)", async (protocolVersion) => {
-  const { b, port } = await running();
-  const a = await connect(port, "a", b.add("a").password, { protocolVersion });
-  const c = await connect(port, "c", b.add("c").password, { protocolVersion });
-  const gotA = inbox(a), gotC = inbox(c);
-  await a.subscribeAsync("a/#");
-  for (const t of ["#", "+/x", "c/#", "ab/#", "$SYS/#", "$refused"]) await c.subscribeAsync(t).catch(() => {});
-  await c.subscribeAsync("c/#");
-  await a.publishAsync("a/x", "1", { qos: 1 });
-  await a.publishAsync("c/x", "böse", { qos: 1 }).catch(() => {});
-  await a.publishAsync("homeassistant/sensor/a", "2", { retain: true });
-  await a.publishAsync("a/y", "3", { qos: 1 });
-  await vi.waitFor(() => expect(gotA).toEqual(["a/x=1", "a/y=3"]));
+  const log = vi.fn();
+  const { b, port } = await running({ log });
+  const server = await own(b);
+  const a = await connect(port, "a", b.add("a", "vision").password, { protocolVersion });
+  const c = await connect(port, "c", b.add("c", "vision").password, { protocolVersion });
+  const gotS = inbox(server), gotA = inbox(a), gotC = inbox(c);
+  await server.subscribeAsync("openstellwerk/#");
+  await server.publishAsync(T("a/config"), "echt", { retain: true, qos: 1 });
+  for (const t of ["#", T("+/config"), T("a/#"), T("a/config"), "$SYS/#", "$refused"]) await c.subscribeAsync(t).catch(() => {});
+  await a.subscribeAsync(T("a/#"));
+  await c.subscribeAsync(T("c/#"));
+  await a.publishAsync(T("a/config"), "böse", { retain: true, qos: 1 });
+  await a.publishAsync(T("c/report"), "böse", { qos: 1 });
+  await a.publishAsync(T("a/report"), "1", { qos: 1 });
+  await server.publishAsync(T("a/drive"), "2", { qos: 1 });
+  await vi.waitFor(() => expect(gotS).toEqual(["a/config=echt", "a/report=1", "a/drive=2"]));
+  await vi.waitFor(() => expect(gotA).toEqual(["a/config=echt", "a/drive=2"])); // den eigenen Report bekommt es nicht zurück
   await pause();
   expect(gotC).toEqual([]);
   expect(a.connected && c.connected).toBe(true);
-  expect(device(b, "a")).toMatchObject({ last: { topic: "a/y" }, refused: { topic: "homeassistant/sensor/a" } });
+  await vi.waitFor(() => expect(device(b, "a")).toMatchObject({ last: { topic: T("a/report") }, refused: { topic: T("c/report") } }));
   expect(device(b, "c").refused?.topic).toBe("$refused");
+  const later = await own(b);
+  const got = inbox(later);
+  await later.subscribeAsync("openstellwerk/#");
+  await vi.waitFor(() => expect(got).toEqual(["a/config=echt"]));
+  expect(log.mock.calls.filter(([text]) => text.includes("„a“"))).toHaveLength(1);
+});
+
+it("nennt ein verbotenes Thema höchstens einmal je Stunde im Verlauf", async () => {
+  const log = vi.fn();
+  const { b, port } = await running({ log });
+  const a = await connect(port, "a", b.add("a", "vision").password);
+  const now = vi.spyOn(performance, "now");
+  const refuse = async (topic: string) => { await a.publishAsync(topic, "1", { qos: 1 }); await vi.waitFor(() => expect(device(b, "a").refused?.topic).toBe(topic)); };
+  await refuse("x/1");
+  await refuse("x/2");
+  expect(log.mock.calls).toEqual([[expect.stringMatching(/„a“.*„x\/1“/), false]]);
+  now.mockReturnValue(performance.now() + 3_700_000);
+  await refuse("x/3");
+  expect(log).toHaveBeenCalledTimes(2);
+});
+
+it("speichert Status, aber nie einen Report", async () => {
+  const { b, port } = await running();
+  const a = await connect(port, "a", b.add("a", "vision").password);
+  await a.publishAsync(T("a/status"), "da", { retain: true, qos: 1 });
+  await a.publishAsync(T("a/report"), "1", { retain: true, qos: 1 });
+  const server = await own(b);
+  const got = inbox(server);
+  await server.subscribeAsync("openstellwerk/#");
+  await pause();
+  expect(got).toEqual(["a/status=da"]);
 });
 
 it("gleiche Kennung bei zwei Geräten: Keines wirft das andere hinaus", async () => {
   const { b, port } = await running();
-  const a = await connect(port, "a", b.add("a").password, { clientId: "ESP" });
-  const c = await connect(port, "c", b.add("c").password, { clientId: "ESP" });
+  const a = await connect(port, "a", b.add("a", "vision").password, { clientId: "ESP" });
+  const c = await connect(port, "c", b.add("c", "vision").password, { clientId: "ESP" });
   await pause();
   expect(a.connected && c.connected).toBe(true);
 });
 
 it.each([4, 5] as const)("liefert Verpasstes nicht nach, gemerkte Meldungen schon (MQTT %i)", async (protocolVersion) => {
   const { b, port } = await running();
-  const { password } = b.add("a");
+  const { password } = b.add("a", "vision");
   const session: IClientOptions = { clean: false, clientId: "esp", protocolVersion, ...(protocolVersion === 5 ? { properties: { sessionExpiryInterval: 3600 } } : {}) };
   const first = await connect(port, "a", password, session);
-  await first.subscribeAsync("a/#", { qos: 1 });
+  await first.subscribeAsync(T("a/#"), { qos: 1 });
   await first.endAsync();
-  const other = await connect(port, "a", password);
-  await other.publishAsync("a/auf", "1", { qos: 1 });
-  await other.publishAsync("a/stand", "zu", { qos: 1, retain: true });
+  const server = await own(b);
+  await server.publishAsync(T("a/drive"), "1", { qos: 1 });
+  await server.publishAsync(T("a/config"), "neu", { qos: 1, retain: true });
   const again = await connect(port, "a", password, session);
   const got = inbox(again);
   await pause();
   expect(got).toEqual([]);
-  await again.subscribeAsync("a/#");
-  await vi.waitFor(() => expect(got).toEqual(["a/stand=zu"]));
+  await again.subscribeAsync(T("a/#"));
+  await vi.waitFor(() => expect(got).toEqual(["a/config=neu"]));
 });
 
 it("letzter Wille: im eigenen Thema kommt er an, in einem fremden nicht", async () => {
   const { b, port } = await running();
-  const { password } = b.add("a");
-  const watch = await connect(port, "a", password);
-  const other = await connect(port, "c", b.add("c").password);
-  const got = inbox(watch), foreign = inbox(other);
-  await watch.subscribeAsync("a/#");
-  await other.subscribeAsync("c/#");
-  for (const topic of ["a/status", "c/status"]) (await connect(port, "a", password, { will: { topic, payload: Buffer.from("weg"), qos: 0, retain: false } })).stream.destroy();
-  await vi.waitFor(() => expect(got).toEqual(["a/status=weg"]));
-  await pause();
-  expect(foreign).toEqual([]);
-  expect(device(b, "a").refused?.topic).toBe("c/status");
+  const { password } = b.add("a", "vision");
+  b.add("c", "vision");
+  const server = await own(b);
+  const got = inbox(server);
+  await server.subscribeAsync("openstellwerk/#");
+  for (const topic of [T("a/status"), T("c/status"), T("a/config")]) (await connect(port, "a", password, { will: { topic, payload: Buffer.from("weg"), qos: 1, retain: true } })).stream.destroy();
+  await vi.waitFor(() => expect(device(b, "a").refused?.topic).toBe(T("a/config")));
+  expect(got).toEqual(["a/status=weg"]);
 });
 
-it("begrenzt Paketgröße und gemerkte Themen", async () => {
+it("begrenzt Meldungen: Geräte 64 kB, Server 256 kB", async () => {
   const { b, port } = await running();
-  const { password } = b.add("a");
-  const big = await connect(port, "a", password);
-  const closed = new Promise<void>((r) => big.once("close", () => r()));
-  big.publish("a/x", Buffer.alloc(20_000));
+  const a = await connect(port, "a", b.add("a", "vision").password);
+  const server = await own(b);
+  const sizes: number[] = [];
+  server.on("message", (_t, p) => sizes.push(p.length));
+  await server.subscribeAsync("openstellwerk/#");
+  await a.publishAsync(T("a/report"), Buffer.alloc(60_000), { qos: 1 });
+  await a.publishAsync(T("a/report"), Buffer.alloc(70_000), { qos: 1 });
+  await vi.waitFor(() => expect(device(b, "a").refused).toMatchObject({ topic: T("a/report"), tooBig: true }));
+  expect(a.connected).toBe(true);
+  await server.publishAsync(T("a/config"), Buffer.alloc(250_000), { qos: 1 });
+  await vi.waitFor(() => expect(sizes).toEqual([60_000, 250_000]));
+  const closed = gone(a);
+  a.publish(T("a/report"), Buffer.alloc(300_000));
   await closed;
-  const c = await connect(port, "a", password);
-  for (let n = 0; n < 101; n++) await c.publishAsync(`a/${n}`, "1", { retain: true, qos: 1 });
-  expect(device(b, "a").refused?.topic).toBe("a/100");
-  await c.publishAsync("a/0", "", { retain: true, qos: 1 }); // löschen macht Platz
-  await c.publishAsync("a/neu", "1", { retain: true, qos: 1 });
-  expect(device(b, "a").refused?.topic).toBe("a/100");
-  const got = inbox(c);
-  await c.subscribeAsync("a/#");
-  await vi.waitFor(() => expect(got).toHaveLength(100));
-  expect(got).toContain("a/neu=1");
+  await vi.waitFor(() => expect(device(b, "a").refused).toMatchObject({ topic: "", tooBig: true }));
 });
 
-it("neues Passwort und Löschen trennen das Gerät sofort", async () => {
+it("begrenzt Verbindungen der Geräte; der Server kommt trotzdem herein", async () => {
   const { b, port } = await running();
-  const { password } = b.add("a");
-  const c = await connect(port, "a", password);
-  let closed = new Promise<void>((r) => c.once("close", () => r()));
-  const next = b.renew("a").password;
+  const { password } = b.add("a", "vision");
+  await Promise.all(Array.from({ length: 50 }, () => connect(port, "a", password)));
+  await expect(connect(port, "a", password)).rejects.toThrow(/authorized/i);
+  expect((await own(b)).connected).toBe(true);
+});
+
+it("puffert vor der Anmeldung nur wenig", async () => {
+  const { port } = await running();
+  const s = net.connect(port, "127.0.0.1");
+  s.on("error", () => {});
+  const closed = new Promise<void>((r) => s.once("close", () => r()));
+  s.write(Buffer.concat([Buffer.from([0x10, 0xc0, 0x9a, 0x0c]), Buffer.alloc(100_000)])); // Anmeldung, die 200 000 Byte ankündigt
   await closed;
-  await expect(connect(port, "a", password)).rejects.toThrow();
-  const d = await connect(port, "a", next);
-  closed = new Promise<void>((r) => d.once("close", () => r()));
+});
+
+it("neuer Zugang und neues Passwort gelten für die nächste Anmeldung, Löschen trennt sofort", async () => {
+  const { b, port } = await running();
+  for (let n = 0; n < 20; n++) {
+    // Die Verbindung steht schon, die Anmeldung folgt unmittelbar auf das Anlegen.
+    const socket = net.connect(port, "127.0.0.1");
+    await new Promise<void>((r) => socket.once("connect", r));
+    await connect(port, `a${n}`, b.add(`a${n}`, "vision").password, {}, () => socket);
+  }
+  const c = clients.at(-1)!;
+  let closed = gone(c);
+  const old = b.add("z", "vision").password;
+  const next = b.renew("a19").password;
+  expect(device(b, "a19").online).toBe(false);
+  const d = await connect(port, "a19", next);
+  await closed;
+  b.renew("z");
+  await expect(connect(port, "z", old)).rejects.toThrow();
+  await vi.waitFor(() => expect(device(b, "a19").online).toBe(true));
+  closed = gone(d);
+  b.remove("a19");
+  expect(device(b, "a19")).toBeUndefined();
+  await closed;
+  await expect(connect(port, "a19", next)).rejects.toThrow();
+});
+
+it.each([true, false])("nach dem Löschen findet ein neues Gerät gleichen Namens nichts vor, auch keinen letzten Willen (verbunden: %s)", async (connected) => {
+  const { b, port } = await running();
+  const server = await own(b);
+  const a = await connect(port, "a", b.add("a", "vision").password, { will: { topic: T("a/status"), payload: Buffer.from("weg"), qos: 1, retain: true } });
+  await a.publishAsync(T("a/status"), "da", { retain: true, qos: 1 });
+  await server.publishAsync(T("a/config"), "alt", { retain: true, qos: 1 });
+  await vi.waitFor(() => expect(device(b, "a").last).toBeDefined());
+  const closed = gone(a);
+  if (!connected) await a.endAsync();
   b.remove("a");
+  const { password } = b.add("a", "vision");
+  expect(device(b, "a")).toEqual({ name: "a", kind: "vision", online: false });
   await closed;
-  expect(b.view().devices).toEqual([]);
-  await expect(connect(port, "a", next)).rejects.toThrow();
-});
-
-it("nach dem Löschen sieht ein neues Gerät gleichen Namens keine alten Meldungen", async () => {
-  const { b, port } = await running();
-  const c = await connect(port, "a", b.add("a").password);
-  await c.publishAsync("a/alt", "1", { retain: true, qos: 1 });
-  b.remove("a");
-  const d = await connect(port, "a", b.add("a").password);
-  const got = inbox(d);
-  await d.subscribeAsync("a/#");
+  await pause(700);
+  expect(device(b, "a")).toEqual({ name: "a", kind: "vision", online: false });
+  const d = await connect(port, "a", password);
+  const got = inbox(d), all = inbox(server);
+  await d.subscribeAsync(T("a/#"));
+  await server.subscribeAsync("openstellwerk/#");
   await pause();
-  expect(got).toEqual([]);
+  expect([...got, ...all]).toEqual([]);
 });
 
 it("übersteht unsinnige Daten und stumme Verbindungen", async () => {
@@ -183,10 +301,10 @@ it("übersteht unsinnige Daten und stumme Verbindungen", async () => {
   }
   const silent = net.connect(port, "127.0.0.1");
   silent.on("error", () => {});
-  const c = await connect(port, "a", b.add("a").password);
+  const c = await connect(port, "a", b.add("a", "vision").password);
   expect(c.connected).toBe(true);
   const closed = new Promise<void>((r) => silent.once("close", () => r()));
-  await b.configure({ enabled: false });
+  await b.configure({ mode: "off" });
   await closed;
 });
 
@@ -195,8 +313,8 @@ it("belegter Port: Meldung statt Absturz, danach geht es mit einem anderen", asy
   const taken = net.createServer();
   const port = await new Promise<number>((r) => taken.listen(0, "127.0.0.1", () => r((taken.address() as net.AddressInfo).port)));
   const b = broker({ log });
-  await b.configure({ enabled: true, port });
-  expect(b.view()).toMatchObject({ enabled: true, running: false, problem: expect.stringMatching(/belegt/) });
+  await b.configure({ mode: "local", port });
+  expect(b.view()).toMatchObject({ mode: "local", running: false, problem: expect.stringMatching(/belegt/) });
   expect(log).toHaveBeenCalledWith(expect.stringMatching(/belegt/), false);
   taken.close();
   await b.configure({ port: await freePort() });
@@ -204,26 +322,93 @@ it("belegter Port: Meldung statt Absturz, danach geht es mit einem anderen", asy
   expect(b.view().problem).toBeUndefined();
 });
 
-it.each(["", "Schranke", "a/b", "a+", "a#", "$sys", "ä", "x".repeat(33), 5, undefined])("lehnt den Namen %j ab", (name) => {
-  expect(() => broker().add(name)).toThrow(/Name/);
-});
-it("lehnt doppelte Namen und unbrauchbare Ports ab, ohne etwas zu ändern", async () => {
+it("Absturz des Workers: nach einer Sekunde wieder da, Zugänge gelten weiter", async () => {
+  const { b, port } = await running();
+  const { password } = b.add("a", "vision");
+  const c = await connect(port, "a", password);
+  await vi.waitFor(() => expect(device(b, "a").online).toBe(true));
+  const closed = gone(c), up = vi.fn();
+  b.onUp(() => { throw new Error("Fehler im Zuhörer"); });
+  b.onUp(up);
+  const t = performance.now();
+  b.crashForTest();
+  await vi.waitFor(() => expect(b.view().running).toBe(false));
+  expect(b.view().problem).toMatch(/abgestürzt/);
+  expect(device(b, "a").online).toBe(false);
+  expect(b.endpoint()).toBeUndefined();
+  await closed;
+  await vi.waitFor(() => expect(b.view().running).toBe(true), 8000);
+  expect(performance.now() - t).toBeGreaterThan(990);
+  expect(b.view().problem).toBeUndefined();
+  expect(up).toHaveBeenCalledTimes(1);
+  expect((await connect(port, "a", password)).connected).toBe(true);
+}, 15_000);
+
+it("Absturzserie: ein Eintrag im Verlauf, einer für die Wiederkehr", async () => {
+  const log = vi.fn();
+  const { b } = await running({ log, restartMs: [10], stableMs: 1500 });
+  for (let n = 0; n < 5; n++) {
+    b.crashForTest();
+    await vi.waitFor(() => expect(b.view().running).toBe(false));
+    await vi.waitFor(() => expect(b.view().running).toBe(true), 8000);
+  }
+  expect(log.mock.calls).toEqual([[expect.stringMatching(/abgestürzt/), false]]);
+  await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(2), 4000);
+  expect(log).toHaveBeenLastCalledWith(expect.stringMatching(/läuft wieder/), true);
+}, 40_000);
+
+it("Schließen hängt nie und lässt keinen Worker übrig: beim Start, im Betrieb, in der Pause nach einem Absturz", async () => {
+  const port = await freePort();
+  const free = () => new Promise<boolean>((r) => { const s = net.createServer().once("error", () => r(false)).listen(port, "127.0.0.1", () => s.close(() => r(true))); });
+  for (const ms of [0, 5, 100, 300]) {
+    const b = broker();
+    const started = b.configure({ mode: "local", port });
+    await pause(ms);
+    await b.close();
+    await started;
+    expect(b.view().running).toBe(false);
+    expect(await free()).toBe(true);
+  }
+  const b = broker({ restartMs: [50] });
+  await b.configure({ mode: "local", port });
+  b.crashForTest();
+  await vi.waitFor(() => expect(b.view().running).toBe(false));
+  await b.close();
+  await pause(600);
+  expect(b.view().running).toBe(false);
+  expect(await free()).toBe(true);
+}, 20_000);
+
+it("mehrere Umstellungen kurz nacheinander: die letzte gilt", async () => {
   const b = broker();
-  b.add("a");
-  expect(() => b.add("a")).toThrow(/schon/);
+  const [first, last] = [await freePort(), await freePort()];
+  await Promise.all([b.configure({ mode: "local", port: first }), b.configure({ mode: "off" }), b.configure({ mode: "local", port: last })]);
+  expect(b.view()).toMatchObject({ mode: "local", port: last, running: true });
+  expect((await own(b)).connected).toBe(true);
+});
+
+it.each(["", "Schranke", "a/b", "a+", "a#", "$sys", "ä", "x".repeat(33), 5, undefined])("lehnt den Namen %j ab", (name) => {
+  expect(() => broker().add(name, "vision")).toThrow(/Name/);
+});
+it("lehnt doppelte Namen, unbekannte Arten und unbrauchbare Einstellungen ab, ohne etwas zu ändern", async () => {
+  const b = broker();
+  b.add("a", "vision");
+  expect(() => b.add("a", "vision")).toThrow(/schon/);
+  for (const kind of ["wled", "toString", undefined]) expect(() => b.add("b", kind)).toThrow(/Art/);
   for (const port of [80, 65536, "x", 1883.5]) await expect(b.configure({ port })).rejects.toThrow(/Port/);
-  await expect(b.configure({ enabled: "ja" })).rejects.toThrow();
-  expect(b.view()).toMatchObject({ enabled: false, port: 1883 });
+  for (const mode of ["ja", true, null]) await expect(b.configure({ mode })).rejects.toThrow();
+  expect(b.view()).toMatchObject({ mode: "off", port: 1883, devices: [{ name: "a" }] });
 });
 
 it("speichert ohne Klartext und nur für den Dienst lesbar; startet beim nächsten Mal von selbst", async () => {
   const file = path.join(mkdtempSync(path.join(tmpdir(), "mqtt-")), "mqtt.json");
   const port = await freePort();
   const b = broker({ file });
-  const { password } = b.add("schranke");
-  await b.configure({ enabled: true, port });
+  const { password } = b.add("schranke", "vision");
+  await b.configure({ mode: "local", port });
   JsonFile.flushPending();
   expect(readFileSync(file, "utf8")).not.toContain(password);
+  expect(readFileSync(file, "utf8")).not.toContain(b.endpoint()!.username);
   expect(statSync(file).mode & 0o777).toBe(0o600);
   await b.close();
   const again = broker({ file });
@@ -232,16 +417,15 @@ it("speichert ohne Klartext und nur für den Dienst lesbar; startet beim nächst
   expect(JSON.stringify(again.view())).not.toMatch(/hash|sha256/);
 });
 
-it("Sicherung: prüft streng, bevor etwas ersetzt wird, und trennt danach alle", async () => {
-  const { b, port } = await running();
-  const { password } = b.add("a");
-  const saved = b.export();
-  for (const bad of [null, {}, { ...saved, port: 1 }, { ...saved, devices: [{ name: "A", hash: "x" }] }, { ...saved, devices: [...saved.devices, ...saved.devices] }, { ...saved, devices: [{ name: "b", hash: "klartext" }] }]) expect(() => MqttBroker.parse(bad)).toThrow();
-  b.remove("a");
-  b.add("c");
-  await b.replaceAll(MqttBroker.parse(JSON.parse(JSON.stringify(saved))));
-  expect(b.view().devices.map((d) => d.name)).toEqual(["a"]);
-  expect((await connect(port, "a", password)).connected).toBe(true);
+it("prüft mqtt.json streng: Bei einem Fehler bleibt der Broker aus", async () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), "mqtt-")), "mqtt.json");
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const d = { name: "a", kind: "vision", hash: `sha256$${"0".repeat(64)}` };
+  const good = { mode: "off", port: 2000, devices: [d] };
+  const load = (v: unknown) => { writeFileSync(file, JSON.stringify(v)); return broker({ file }).view(); };
+  expect(load(good)).toMatchObject({ port: 2000, devices: [{ name: "a" }] });
+  for (const bad of [null, {}, { ...good, port: 1 }, { ...good, mode: "an" }, { ...good, devices: [d, d] }, { ...good, devices: [{ ...d, name: "A" }] }, { ...good, devices: [{ ...d, kind: "x" }] }, { ...good, devices: [{ ...d, hash: "klartext" }] }])
+    expect(load(bad)).toMatchObject({ mode: "off", port: 1883, devices: [] });
 });
 
 it("REST: anlegen zeigt das Passwort genau einmal", async () => {
@@ -250,12 +434,15 @@ it("REST: anlegen zeigt das Passwort genau einmal", async () => {
   registerMqttRoutes(app, b);
   const made = await app.inject({ method: "POST", url: "/api/mqtt/devices", payload: { name: "schranke" } });
   expect(made.json()).toEqual({ name: "schranke", password: expect.stringMatching(/^[\w-]{24}$/) });
+  expect(made.headers["cache-control"]).toBe("no-store");
+  expect((await app.inject({ url: "/api/mqtt" })).json()).toMatchObject({ mode: "off", devices: [{ name: "schranke", kind: "vision" }] });
   expect((await app.inject({ url: "/api/mqtt" })).body).not.toContain(made.json().password);
   expect((await app.inject({ method: "POST", url: "/api/mqtt/devices", payload: { name: "schranke" } })).statusCode).toBe(400);
+  expect((await app.inject({ method: "POST", url: "/api/mqtt/devices", payload: { name: "b", kind: "x" } })).statusCode).toBe(400);
   expect((await app.inject({ method: "POST", url: "/api/mqtt/devices/schranke/password" })).json().password).not.toBe(made.json().password);
   expect((await app.inject({ method: "DELETE", url: "/api/mqtt/devices/schranke" })).statusCode).toBe(200);
   expect((await app.inject({ method: "DELETE", url: "/api/mqtt/devices/schranke" })).statusCode).toBe(404);
   const port = await freePort();
-  expect((await app.inject({ method: "PUT", url: "/api/mqtt", payload: { enabled: true, port } })).json()).toMatchObject({ running: true, port });
+  expect((await app.inject({ method: "PUT", url: "/api/mqtt", payload: { mode: "local", port } })).json()).toMatchObject({ mode: "local", running: true, port });
   await app.close();
 });
