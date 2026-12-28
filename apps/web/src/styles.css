@@ -174,6 +174,11 @@ header .push { margin-left: auto; }
 .mast { stroke: var(--muted); stroke-width: 2; }
 .lamp { stroke: var(--bg); stroke-width: 1.5; } .lamp.stop { fill: var(--lamp-red); } .lamp.go { fill: var(--lamp-green); } .lamp.unknown { fill: var(--muted); }
 .lbl { fill: var(--muted); font-size: 12px; text-anchor: middle; pointer-events: none; } .lbl.big { fill: var(--fg); font-size: 16px; } .lbl.sig { text-anchor: start; }
+/* Zugschild: deckender Grund, Zustand über Rand und Zeichen, nie nur über Farbe */
+.train-mark { pointer-events: none; transition: transform .3s ease; }
+.train-mark rect { fill: var(--field); stroke: var(--fg); stroke-width: 1.5; } .train-mark.uncertain rect { stroke-dasharray: 4 3; }
+.train-mark path { fill: none; stroke: var(--fg); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.train-mark text { fill: var(--fg); font: 600 14px var(--narrow); text-anchor: middle; }
 .adr { fill: var(--warn); font-size: 11px; pointer-events: none; } .fb { fill: var(--ok); }
 .sel { fill: color-mix(in srgb, var(--accent) 15%, transparent); stroke: var(--accent); stroke-width: 1.5; }
 .palette .pal { padding: 2px 4px; line-height: 0; } .palette .pal.active .trk { stroke: var(--slot-ink); } .palette .pal.active .lbl { fill: var(--slot-ink); }
@@ -382,7 +387,7 @@ dialog[open]::backdrop { animation: fade-in .2s ease-out; }
 @keyframes dialog-in { from { opacity: 0; transform: translateY(8px); } }
 @keyframes fade-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  button, a.button, .chip, .route, .loco-item, .light-room i, .light-list i, .trk, .lamp, .meter > i { transition: none !important; }
+  button, a.button, .chip, .route, .loco-item, .light-room i, .light-list i, .trk, .lamp, .train-mark, .meter > i { transition: none !important; }
   dialog[open], dialog[open]::backdrop { animation: none !important; }
   .route.setting, .chip.setting, .tile.wanted .trk, .achievement-banner { animation: none; }
   .route.setting { border-left-style: dashed; } .tile.wanted .trk { stroke-dasharray: 6 5; }

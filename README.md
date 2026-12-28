@@ -197,6 +197,8 @@ Im Gleisbild-Editor fasst du Gleisfelder zu **Blöcken** zusammen; ein Block gil
 
 Die Sicherung braucht Belegtmelder. Ohne sie lassen sich Fahrstraßen nicht einstellen (im Simulator über `sim.extras.setRmBus` testen). Auflösung gibt es bisher nur für die ganze Fahrstraße, nicht blockweise; Flankenschutz-Weichen lassen sich über die JSON-Datei (`flank`) eintragen, noch nicht im Editor.
 
+**Züge im Gleisbild:** In „Stellwerk“, „Fahren + Stellwerk“ und auf der Anzeige nennt ein Schild am Block den Zug, der dort steht (Zugnummer, sonst Name). ↔ heißt: Die Lok fährt. Ein gestrichelter Rand mit „?“ heißt: Der Standort ist unsicher, oder der Block meldet frei. Voraussetzung ist ein Standort des Zugs (siehe „Fahrplan und Abfahrtstafel“). Das Schild zoomt mit und nimmt keine Klicks an.
+
 **Anzeige für einen zweiten Bildschirm:** `http://<adresse>:3001/#/anzeige` zeigt die Fahrplanuhr (siehe unten), eingestellte Fahrstraßen und das Gleisbild live, ohne Bedienelemente. Die Seite braucht dieselbe Anmeldung wie die Bedienung (Sitzung bleibt 30 Tage).
 
 ### Fahrplan und Abfahrtstafel

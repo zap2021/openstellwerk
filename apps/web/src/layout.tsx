@@ -1,5 +1,5 @@
 import { saveOver, useUnsaved } from "./unsaved";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   activePaths, blockOccupied, CENTER, EMPTY_LAYOUT, hasTrack, isSafeRoute, isSwitchable, needsSecondAddress, routeIsSet, signalAspects, stateCount, stateName,
   tileCommands, tileOccupied, tilePaths, tileState, validateLayout,
@@ -9,14 +9,14 @@ import { api, stationKey, type StationState } from "./api";
 import { AchievementBanner } from "./achievements";
 import { useModelTime } from "./model-time";
 import { DepartureBoard, formatHMS } from "./timetable";
+import { MOVING_W, SIGN_H, signWidth, TILE, trainMarks, trainsText, VEC, type TrainMark } from "./train-marks";
 import { sure } from "./confirm";
 import { UiIcon } from "./ui-icon";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 type Tool = "select" | "erase" | TileKind;
 
-const S = 44; // tile size in px
-const VEC: [number, number][] = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+const S = TILE; // tile size in px
 const KIND_LABEL: Record<TileKind, string> = {
   straight: "Gerade", curve: "Bogen", curve90: "90° Bogen", turnoutLeft: "Weiche links", turnoutRight: "Weiche rechts", threeWay: "Dreiwegweiche",
   doubleSlip: "Kreuzungsweiche", crossing: "Kreuzung 45°", crossing90: "Kreuzung 90°", bufferStop: "Prellbock", signal: "Signal", text: "Text",
@@ -92,6 +92,39 @@ function TileView({ tile, state, occupied, selected, hint, wanted, activate }: {
   );
 }
 
+/** Die Züge im Gleisbild. Der Zustand vom Server kommt mehrmals je Sekunde neu an; gerechnet wird nur, wenn sich daran etwas geändert hat. */
+function useTrainMarks(layout: Layout, live: StationState, on: boolean): TrainMark[] {
+  const trains = on ? (live.timetable?.trains ?? []).filter((t) => t.location) : [];
+  const signature = trains.length === 0 ? "" : JSON.stringify([
+    layout.cols, layout.rows, layout.tiles, layout.blocks,
+    trains.map((t) => {
+      const block = layout.blocks?.find((b) => b.id === t.location!.blockId);
+      const loco = live.locos.find((l) => l.address === t.address);
+      return [t.id, t.name, t.number, t.location!.blockId, t.location!.uncertain, block && blockOccupied(layout, block, live) === false, !!loco && loco.speed > 0 && !loco.emergencyStop];
+    }),
+  ]);
+  return useMemo(() => (signature ? trainMarks(layout, live) : []), [signature]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/** Schilder über dem Gleisbild. Sie nehmen keine Klicks an; Screenreader lesen stattdessen `trainsText`. */
+const TrainSigns = memo(function TrainSigns({ marks }: { marks: TrainMark[] }) {
+  return (
+    <g aria-hidden="true">
+      {marks.map((m) => {
+        const w = signWidth(m);
+        return (
+          <g key={m.trainId} className={`train-mark${m.uncertain ? " uncertain" : ""}`} style={{ transform: `translate(${m.x * S}px, ${m.y * S}px)` }}>
+            <rect x={-w / 2} y={-SIGN_H / 2} width={w} height={SIGN_H} rx={3} />
+            {/* Doppelpfeil: fährt; wohin im Bild, ist nicht bekannt */}
+            {m.moving && <path d={`M${5 - w / 2} 0 h10 m-7 -3 l-3 3 3 3 m4 -6 l3 3 -3 3`} />}
+            <text x={m.moving ? MOVING_W / 2 : 0} y={5}>{m.name}{m.uncertain ? " ?" : ""}</text>
+          </g>
+        );
+      })}
+    </g>
+  );
+});
+
 /** Zoom steps relative to the tile grid's natural size (44 px per tile). */
 const ZOOMS = [0.25, 0.35, 0.5, 0.7, 1, 1.5, 2, 3, 4];
 /** "auto" = fill the width (never smaller than natural), "fit" = whole diagram into the width, number = fixed factor. */
@@ -105,10 +138,12 @@ function loadZoom(): Zoom {
   } catch { return "auto"; }
 }
 
-function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCell, keyboard, zoomable = true }: {
+function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCell, keyboard, trains = false, zoomable = true }: {
   layout: Layout; live: StationState; grid?: boolean; selected?: string; hint?: boolean;
   /** show the zoom buttons (off for the read-only second screen) */
   zoomable?: boolean;
+  /** Züge mit bekanntem Standort als Schild zeigen */
+  trains?: boolean;
   /** tiles to highlight (e.g. the members of the block being edited) */
   marked?: Set<string>;
   /** when a route is being edited: show its wanted positions instead of the live ones */
@@ -117,6 +152,8 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
   keyboard?: boolean;
 }) {
   const ref = useRef<SVGSVGElement>(null);
+  const marks = useTrainMarks(layout, live, trains);
+  const textId = useId();
   const natural = layout.cols * S;
   const [zoom, setZoomState] = useState<Zoom>(loadZoom);
   const [shown, setShown] = useState(1); // factor actually on screen, whatever the mode
@@ -159,7 +196,8 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
     <div className="diagram">
       <svg ref={ref} width={layout.cols * S} height={layout.rows * S} style={{ "--natural": `${natural}px`, ...zoomStyle } as React.CSSProperties}
         viewBox={`0 0 ${layout.cols * S} ${layout.rows * S}`} onClick={onCell ? click : undefined}
-        role={keyboard ? "group" : undefined} aria-label={keyboard ? "Schaltbare Weichen und Signale im Gleisbild" : undefined}>
+        role={keyboard ? "group" : undefined} aria-label={keyboard ? "Schaltbare Weichen und Signale im Gleisbild" : undefined}
+        aria-describedby={keyboard && marks.length > 0 ? textId : undefined}>
         {grid && (
           <>
             <defs><pattern id="grid" width={S} height={S} patternUnits="userSpaceOnUse"><path className="gridline" d={`M${S} 0 L0 0 0 ${S}`} /></pattern></defs>
@@ -178,8 +216,10 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
             activate={keyboard && onCell && isSwitchable(t) ? () => onCell(t.x, t.y, t) : undefined}
           />
         ))}
+        {marks.length > 0 && <TrainSigns marks={marks} />}
       </svg>
     </div>
+    {marks.length > 0 && <p id={textId} className="sr-only">{trainsText(layout, marks)}</p>}
     </div>
   );
 }
@@ -251,10 +291,11 @@ function Operate({ layout, state, run, toAdmin, fresh }: { layout: Layout; state
             {toAdmin && <button className="active" onClick={() => toAdmin("layout")}>Gleisbild bearbeiten</button>}
           </div>
         )
-        : <Diagram layout={layout} live={state} onCell={fresh ? click : undefined} keyboard={fresh} />}
+        : <Diagram layout={layout} live={state} onCell={fresh ? click : undefined} keyboard={fresh} trains />}
       <p className="hint">
         Weichen und Signale lassen sich per Klick, Eingabe- oder Leertaste umschalten. Felder in einer eingestellten Fahrstraße sind verriegelt.
         Gelb = gestellter Weg, rot = belegt, gestrichelt = Lage noch nicht gemeldet.
+        Ein Schild nennt den Zug im Block: ↔ = fährt, gestrichelter Rand mit „?“ = Standort unsicher.
       </p>
     </section>
   );
@@ -285,7 +326,7 @@ export function DisplayView({ state, fresh }: { state?: StationState; fresh: boo
         {fresh && !state?.connected && <span className="stale-state" role="status">Zentrale getrennt</span>}
       </header>
       {layout && layout.tiles.length > 0
-        ? <Diagram layout={layout} live={state!} zoomable={false} />
+        ? <Diagram layout={layout} live={state!} zoomable={false} trains />
         : <p className="muted">Noch kein Gleisbild vorhanden.</p>}
       {state && tt && <DepartureBoard state={state} />}
     </div>
