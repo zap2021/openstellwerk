@@ -18,7 +18,11 @@ const TOPICS = { [`${ROOT}vision/+/status`]: { qos: 1 as const }, [`${ROOT}visio
 /** Der eigene Broker begrenzt schon die Geräte, ein fremder nicht. */
 const MAX_PAYLOAD = 64 * 1024;
 const MAX_PER_SECOND = 50;
-const RETRY_MS = [1000, 2000, 5000];
+/** Mit Abstand unter den 256 kB, ab denen der eigene Broker trennt; eine solche Nachricht käme nach jeder Anmeldung wieder. */
+const MAX_OWN_PAYLOAD = 200 * 1024;
+const RETRY_MS = [1000, 2000, 4000, 5000];
+/** Erst wenn sie so lange hält, gilt eine Verbindung als gelungen: Mancher Broker nimmt an und trennt gleich wieder. */
+const STABLE_MS = 5000;
 /** Ein hängender Broker fällt nach dem Anderthalbfachen auf. */
 const KEEPALIVE_S = 10;
 const CONNECT_MS = 10_000;
@@ -63,20 +67,22 @@ export class MqttLink {
   private failures = 0;
   private closed = false;
   private retryTimer?: NodeJS.Timeout;
-  private downTimer?: NodeJS.Timeout;
+  private stableTimer?: NodeJS.Timeout;
+  /** Seit wann keine Verbindung mehr gehalten hat. */
+  private downSince?: number = performance.now();
   private downLogged = false;
+  private tooBig = new Set<string>();
   private counted = { since: 0, topics: new Map<string, number>() };
   private messageListeners: ((topic: string, payload: Buffer, retained: boolean) => void)[] = [];
   private changeListeners: ((connected: boolean) => void)[] = [];
 
   /** Die Zeiten nur für Tests. */
-  constructor(target: Own | Foreign, private o: { log?: (text: string, ok: boolean) => void; retryMs?: number[]; keepaliveS?: number; connectMs?: number; downMs?: number } = {}) {
+  constructor(target: Own | Foreign, private o: { log?: (text: string, ok: boolean) => void; retryMs?: number[]; stableMs?: number; keepaliveS?: number; connectMs?: number; downMs?: number } = {}) {
     if ("url" in target) {
       const { shown, address, problem } = parseUrl(target);
       this.foreign = { shown, address, login: { username: target.username, password: target.password } };
       this.problem = problem;
       if (problem) { this.log(problem, false); return; }
-      this.watchDown();
     } else {
       this.own = target;
       // Ein neuer Start hat ein neues Passwort: Die alte Verbindung ist hinfällig, auch wenn sie es noch nicht weiß.
@@ -92,7 +98,14 @@ export class MqttLink {
 
   /** Ohne Verbindung geht die Nachricht verloren: Ein Befehl von vorhin ist schlimmer als keiner. */
   publish(topic: string, value: object, o: { retain?: boolean; qos?: 0 | 1 } = {}): void {
-    if (this.connected) safely(() => this.client!.publish(topic, JSON.stringify(value), { retain: o.retain ?? false, qos: o.qos ?? 0 }, () => {}));
+    if (!this.connected) return;
+    safely(() => {
+      const text = JSON.stringify(value);
+      if (Buffer.byteLength(text) <= MAX_OWN_PAYLOAD) { this.client!.publish(topic, text, { retain: o.retain ?? false, qos: o.qos ?? 0 }, () => {}); return; }
+      if (this.tooBig.has(topic)) return;
+      this.tooBig.add(topic);
+      this.log(`Nachricht an „${topic}“ verworfen, sie ist größer als 200 kB`, false);
+    });
   }
   onMessage(cb: (topic: string, payload: Buffer, retained: boolean) => void): void { this.messageListeners.push(cb); }
   /** Meldet nur Wechsel; den Stand davor nennt `connected`. */
@@ -103,7 +116,6 @@ export class MqttLink {
     this.closed = true;
     this.changeListeners = [];
     this.messageListeners = [];
-    clearTimeout(this.downTimer);
     const { client } = this;
     const ended = client && new Promise<void>((resolve) => { client.once("close", () => resolve()); setTimeout(resolve, CLOSE_MS).unref(); });
     this.drop();
@@ -134,11 +146,13 @@ export class MqttLink {
     client.on("connect", () => {
       if (!current()) return;
       this.problem = undefined;
-      this.failures = 0;
       this.connected = true;
-      clearTimeout(this.downTimer);
-      if (this.downLogged) this.log("Verbindung zum Broker steht wieder", true);
-      this.downLogged = false;
+      this.stableTimer = setTimeout(() => {
+        this.failures = 0;
+        this.downSince = undefined;
+        if (this.downLogged) this.log("Verbindung zum Broker steht wieder", true);
+        this.downLogged = false;
+      }, this.o.stableMs ?? STABLE_MS).unref();
       safely(() => client.subscribe(TOPICS, (e) => { if (e && current() && this.connected) this.problem = "Der Broker erlaubt diesem Zugang nicht, alle nötigen Themen zu lesen"; }));
       this.changed();
     });
@@ -164,9 +178,12 @@ export class MqttLink {
   /** Verbindung verloren oder nicht zustande gekommen: später noch einmal. */
   private failed(problem: string): void {
     this.problem = problem;
-    const wasConnected = this.connected, wait = this.o.retryMs ?? RETRY_MS;
+    const wait = this.o.retryMs ?? RETRY_MS;
     this.drop();
-    if (wasConnected) this.watchDown();
+    const now = performance.now();
+    this.downSince ??= now;
+    // Der eigene Broker meldet seine Ausfälle selbst.
+    if (this.foreign && !this.downLogged && now - this.downSince >= (this.o.downMs ?? DOWN_MS)) { this.downLogged = true; this.log(problem, false); }
     this.retryTimer = setTimeout(() => { void this.open(); }, wait[Math.min(this.failures++, wait.length - 1)]).unref();
   }
 
@@ -174,6 +191,7 @@ export class MqttLink {
   private drop(): void {
     const { client, connected } = this;
     clearTimeout(this.retryTimer);
+    clearTimeout(this.stableTimer);
     this.turn++;
     this.client = undefined;
     this.connected = false;
@@ -183,12 +201,6 @@ export class MqttLink {
 
   private changed(): void { const { connected } = this; for (const cb of this.changeListeners) safely(() => cb(connected)); }
 
-  /** Der eigene Broker meldet seine Ausfälle selbst. */
-  private watchDown(): void {
-    if (!this.foreign) return;
-    clearTimeout(this.downTimer);
-    this.downTimer = setTimeout(() => { this.downLogged = true; this.log(this.problem ?? "Keine Verbindung zum Broker", false); }, this.o.downMs ?? DOWN_MS).unref();
-  }
   private log(text: string, ok: boolean): void {
     if (!ok) console.error("MQTT:", text);
     safely(() => this.o.log?.(`MQTT: ${text}`, ok));

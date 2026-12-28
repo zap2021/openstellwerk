@@ -288,6 +288,20 @@ it("startet, fährt und beendet sich auch, wenn der fremde MQTT-Broker nicht ant
   silent.close();
 }, 60_000);
 
+it("beendet sich auch mit eingeschaltetem eigenem MQTT-Broker zügig", async () => {
+  await boot(path.join(dir, "d"));
+  await until(async () => (await call("GET", "/api/version").catch(() => undefined))?.status === 200, 40_000);
+  const port = await freePort();
+  expect((await call("PUT", "/api/mqtt", { mode: "local", port })).json).toMatchObject({ running: true });
+  expect(await listens(port)).toBe(true);
+  await new Promise((r) => setTimeout(r, 500)); // der Client des Servers meldet sich an
+  const start = performance.now();
+  child.kill("SIGTERM");
+  expect(await exited()).toBe(0);
+  expect(performance.now() - start).toBeLessThan(3000);
+  expect(await listens(port)).toBe(false);
+}, 60_000);
+
 it("startet mit beschädigter users.json nicht, statt die Anmeldung abzuschalten", async () => {
   const data = path.join(dir, "b");
   mkdirSync(data);

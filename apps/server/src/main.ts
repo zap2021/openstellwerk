@@ -416,7 +416,7 @@ const mqttBroker = new MqttBroker({
   file: path.join(dataDir, "mqtt.json"), log: mqttLog, ...(foreignLink ? { external: () => foreignLink.external() } : {}),
   addresses: () => accessUrls({ host: "0.0.0.0", port: 80, https: false, interfaces: networkInterfaces() }).map((u) => new URL(u).hostname),
 });
-const mqttLink = foreignLink ?? new MqttLink(mqttBroker);
+const mqttLink = foreignLink ?? new MqttLink(mqttBroker, { log: mqttLog });
 registerMqttRoutes(app, mqttBroker);
 
 /* ---------- cameras ---------- */
@@ -635,7 +635,7 @@ async function shutdown(code: number) {
   try { await haltEverything("Server beendet"); station.client.disconnect(); } catch (e) { console.error("Anhalten beim Beenden:", (e as Error).message); }
   lighting.close();
   try { JsonFile.flushPending(); } catch (e) { console.error((e as Error).message); }
-  try { await mqttLink.close(); await mqttBroker.close(); } catch (e) { console.error("MQTT beim Beenden:", (e as Error).message); }
+  for (const mqtt of [mqttLink, mqttBroker]) try { await mqtt.close(); } catch (e) { console.error("MQTT beim Beenden:", (e as Error).message); }
   await new Promise((r) => setTimeout(r, 100)); // the last datagrams leave the socket
   clearTimeout(giveUp);
   process.exit(code);

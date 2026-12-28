@@ -35,7 +35,7 @@ async function running(o: Parameters<typeof broker>[0] = {}) {
 }
 function link(...args: ConstructorParameters<typeof MqttLink>) {
   const [target, o] = args;
-  const l = new MqttLink(target, { retryMs: [50], ...o });
+  const l = new MqttLink(target, { retryMs: [50], stableMs: 50, ...o });
   links.push(l);
   const got: string[] = [], changes: boolean[] = [];
   l.onMessage((t, p, retained) => got.push(`${t.replace("openstellwerk/vision/", "")}=${p.toString()}${retained ? " (gespeichert)" : ""}`));
@@ -228,7 +228,7 @@ it("fremder Broker, der wiederkommt: ein Eintrag; verweigerte Themen werden gena
   await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(1));
   await broker({ file }).ready;
   await up(l);
-  expect(log.mock.calls[1]).toEqual([expect.stringMatching(/steht wieder/), true]);
+  await vi.waitFor(() => expect(log.mock.calls[1]).toEqual([expect.stringMatching(/steht wieder/), true]));
   await vi.waitFor(() => expect(l.external()).toMatchObject({ connected: true, problem: expect.stringMatching(/Themen/) })); // ein Gerätezugang darf nicht alles lesen
 });
 
@@ -265,3 +265,44 @@ await l.close(); await b.close();`);
   const out = execFileSync(process.execPath, ["--import", "tsx", file], { cwd: import.meta.dirname, encoding: "utf8", timeout: 20_000 });
   expect(JSON.parse(out)).toEqual([[], ["mqtt"]]);
 }, 30_000);
+
+it("Broker trennt gleich nach der Anmeldung: Pausen wachsen, Ausfall und Wiederkehr stehen je einmal im Verlauf", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const at: number[] = [], log = vi.fn();
+  let hold = false;
+  const server = net.createServer((s) => {
+    at.push(performance.now());
+    s.on("error", () => {});
+    s.once("data", () => { s.write(Buffer.from([0x20, 2, 0, 0])); if (!hold) setTimeout(() => s.destroy(), 20); }); // angenommen
+  }).listen(0, "127.0.0.1");
+  servers.push(server);
+  await new Promise((r) => server.once("listening", r));
+  const { l, changes } = link({ url: `mqtt://127.0.0.1:${(server.address() as net.AddressInfo).port}` }, { log, retryMs: [50, 200, 400, 600], stableMs: 300, downMs: 500 });
+  await vi.waitFor(() => expect(at.length).toBeGreaterThanOrEqual(6), 8000);
+  const gaps = at.slice(1).map((t, n) => t - at[n]!);
+  for (const [n, least] of [50, 200, 400, 600, 600].entries()) expect(gaps[n]).toBeGreaterThan(least - 5);
+  expect(changes.slice(0, 4)).toEqual([true, false, true, false]); // angenommen war sie jedes Mal
+  expect(log.mock.calls).toEqual([[expect.stringMatching(/beendet/), false]]);
+  hold = true;
+  await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(2), 4000);
+  expect(log.mock.calls[1]).toEqual([expect.stringMatching(/steht wieder/), true]);
+  expect(l.connected).toBe(true);
+}, 20_000);
+
+it("verwirft eigene Nachrichten über 200 kB, bevor der Broker deshalb trennt, und meldet es je Thema einmal", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const b = await running(), log = vi.fn();
+  const cam = await connect(b, "decke", b.add("decke", "vision").password);
+  const { l, changes } = link(b, { log });
+  await up(l);
+  const read: number[] = [];
+  cam.on("message", (_t, p) => read.push(p.length));
+  await cam.subscribeAsync(T("decke/#"));
+  const text = (bytes: number) => ({ t: "ä".repeat((bytes - 8) / 2) }); // {"t":""} hat 8 Bytes, ä zwei
+  for (let n = 0; n < 3; n++) l.publish(T("decke/config"), text(200 * 1024 + 2), { qos: 1 });
+  l.publish(T("decke/drive"), text(200 * 1024 + 2));
+  l.publish(T("decke/config"), text(200 * 1024), { qos: 1 });
+  await vi.waitFor(() => expect(read).toEqual([200 * 1024]));
+  expect(log.mock.calls).toEqual([[expect.stringMatching(/decke\/config.*200 kB/), false], [expect.stringMatching(/decke\/drive.*200 kB/), false]]);
+  expect(changes).toEqual([true]);
+});
