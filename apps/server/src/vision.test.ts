@@ -373,6 +373,20 @@ describe("Dienst mit nachgestellter Verbindung", () => {
     x.s.assign(23, "gibtsnicht");
     expect(x.count("assign")).toBe(1);
   });
+
+  it("meldet einen Fehler beim Zuordnen, die Zonen gelten weiter", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const x = fake({ layout: () => { throw new Error("kaputt"); } });
+    x.status();
+    x.run(2000);
+    expect(x.occupied()).toBe(false);
+    expect(() => x.s.assign(23, "b1")).not.toThrow();
+    expect(x.occupied()).toBe(false);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(x.log.filter((l) => l.includes("kaputt"))).toEqual([expect.stringContaining("Lok 23 nicht zugeordnet")]);
+    x.s.assign(24, "b1");
+    expect(error).toHaveBeenCalledTimes(1); // derselbe Fehler nicht noch einmal
+  });
 });
 
 /* ---------- mit echtem Broker ---------- */

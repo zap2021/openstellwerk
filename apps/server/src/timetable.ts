@@ -18,6 +18,8 @@ const err = (message: string, statusCode: number) => Object.assign(new Error(mes
 
 interface Stored { trips: Trip[]; settings: { lateLimit: number }; clock: ClockState }
 
+/** A location set by hand stands this long against any report: the camera software needs time to act on it. */
+const MANUAL_HOLD_MS = 5000;
 const FINISHED = new Set(["done", "failed", "cancelled"]);
 const MAX_INSTANCES = 40;
 const MAX_FINISHED = 5;
@@ -310,15 +312,20 @@ export class TimetableRunner {
    * loco (two cameras see it, or it stands across a border) nobody knows which is right: the train stays where it was.
    */
   private detect() {
-    const layout = this.box.get(), live = this.station.snapshot();
+    const layout = this.box.get(), tiles = new Map(layout.tiles.map((t) => [t.id, t]));
+    const blocks = (layout.blocks ?? []).filter((b) => b.tileIds.some((id) => (tiles.get(id)?.feedback?.bus ?? "rbus") !== "rbus"));
+    if (!blocks.length) return; // R-BUS names no locos
+    const live = this.station.snapshot(), now = Date.now();
     const seen = new Map<number, string[]>();
-    for (const b of layout.blocks ?? []) for (const a of locosReported(layout, b, live)) seen.set(a, [...(seen.get(a) ?? []), b.id]);
+    for (const b of blocks) for (const a of locosReported(layout, b, live, tiles)) seen.set(a, [...(seen.get(a) ?? []), b.id]);
     if (!seen.size) return;
     const tripTrain = new Map(this.trips.map((t) => [t.id, t.trainId]));
     const busy = new Set(this.instances.filter((i) => i.status === "set" || i.status === "running").map((i) => tripTrain.get(i.tripId)));
     for (const train of this.trains.list()) {
       const [block, another] = seen.get(train.address) ?? [];
-      if (block && !another && !busy.has(train.id) && train.location?.blockId !== block) this.trains.setDetected(train.id, block);
+      if (!block || another || busy.has(train.id) || train.location?.blockId === block) continue;
+      const age = train.location?.source === "manual" ? now - train.location.since : Infinity;
+      if (age < 0 || age >= MANUAL_HOLD_MS) this.trains.setDetected(train.id, block);
     }
   }
 

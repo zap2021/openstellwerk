@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { blockOccupied, cameraZone, stateCount, stateName, tileState, type Block, type Layout, type LayoutLiveState } from "@openstellwerk/protocol";
+import { blockOccupied, cameraZone, stateCount, stateName, tileState, type Block, type Layout, type LayoutLiveState, type Tile } from "@openstellwerk/protocol";
 import { JsonFile } from "./json-file.js";
 
 /*
@@ -146,10 +146,10 @@ export interface LocoLiveState extends LayoutLiveState {
 }
 
 /** Lokadressen, die Melder und Kameras in einem Block melden. Kameras zählen nur, solange der Block sicher belegt ist. */
-export function locosReported(layout: Layout, block: Block, live: LocoLiveState): Set<number> {
+export function locosReported(layout: Layout, block: Block, live: LocoLiveState, tiles: ReadonlyMap<string, Tile> = new Map(layout.tiles.map((t) => [t.id, t]))): Set<number> {
   const out = new Set<number>();
   for (const tid of block.tileIds) {
-    const t = layout.tiles.find((x) => x.id === tid), f = t?.feedback;
+    const t = tiles.get(tid), f = t?.feedback;
     if (f?.bus === "loconet") {
       const d = live.loconetDetectors.find((x) => x.feedbackAddress === f.feedbackAddress);
       if (d?.occupied && d.locoAddress) out.add(d.locoAddress);

@@ -299,6 +299,21 @@ describe("locosInBlock", () => {
     expect(locosInBlock(cams, state(true), [], "nurLok")).toEqual([]); // no detector: never known to be occupied
     expect(locosInBlock(cams, live(true, false), [], "melder")).toEqual([]);
   });
+  it("joins a CAN detector and a camera in one block; a port without occupancy report counts for nothing", () => {
+    const tile = (id: string, feedback: object) => ({ id, x: 0, y: 0, kind: "straight", rot: 0, feedback });
+    const mixed = { ...layout, tiles: [tile("c", { bus: "can", nid: 1, port: 0 }), tile("k", { bus: "camera", zone: "z" })], blocks: [{ id: "b", name: "B", tileIds: ["c", "k"] }] } as unknown as Layout;
+    const at = (mode: "occupancy" | "identity", zone: boolean, port: { occupied: boolean; occupancyKnown?: boolean }) => locosInBlock(mixed, {
+      ...live(), canDetectors: [{ nid: 1, ports: [{ port: 0, locos: [{ address: 44 }], ...port }] }],
+      cameraZones: [{ id: "z", mode, occupied: zone, locos: zone ? [{ address: 23, direction: "unknown" }] : [] }],
+    }, [], "b");
+    const unknown = { occupied: false, occupancyKnown: false };
+    expect(at("occupancy", true, { occupied: true })).toEqual([23, 44]);
+    expect(at("occupancy", true, unknown)).toEqual([23]);
+    expect(at("occupancy", false, unknown)).toEqual([]);
+    expect(at("identity", true, { occupied: true })).toEqual([23, 44]);
+    expect(at("identity", true, unknown)).toEqual([]);
+    expect(at("identity", true, { occupied: false })).toEqual([]);
+  });
 });
 
 describe("routes and store", () => {

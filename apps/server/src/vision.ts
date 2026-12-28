@@ -94,7 +94,8 @@ export class VisionService {
 
   /** Nennt der Kamera-Software die Lok im Block: an jede Quelle die Zonen, die sie hält. */
   assign(address: number, blockId: string): void {
-    this.work(() => {
+    if (this.closed) return;
+    try {
       const layout = this.d.layout(), tiles = new Set(layout.blocks?.find((b) => b.id === blockId)?.tileIds);
       const ids = new Set(layout.tiles.flatMap((t) => (tiles.has(t.id) && t.feedback?.bus === "camera" ? [t.feedback.zone] : [])));
       const zones = this.d.zones.list().filter((z) => ids.has(z.id));
@@ -104,7 +105,7 @@ export class VisionService {
         const own = zones.filter((z) => cameras.has(z.cameraId)).map((z) => z.id);
         if (own.length) this.d.link.publish(topic(s.name, "assign"), { type: "assign", address, zones: own }, { qos: 1 });
       }
-    });
+    } catch (e) { this.fault(e, `Lok ${address} nicht zugeordnet`); } // die Auswertung ist davon nicht betroffen
   }
 
   /** Stand einer Lok laut Zentrale; hinaus geht er im nächsten Takt. */
@@ -276,13 +277,13 @@ export class VisionService {
     }
   }
 
-  private fault(e: unknown): void {
-    const text = e instanceof Error ? e.message : String(e), key = text.replace(/\d+/g, "0"), now = performance.now();
+  private fault(e: unknown, what = "Fehler in der Auswertung, die Zonen sind so lange unbekannt"): void {
+    const text = e instanceof Error ? e.message : String(e), key = `${what} ${text}`.replace(/\d+/g, "0"), now = performance.now();
     for (const [k, at] of this.faults) if (now - at >= FAULT_MS) this.faults.delete(k);
     if (this.faults.has(key) || this.faults.size >= MAX_FAULTS) return;
     this.faults.set(key, now);
     console.error("Kamera:", e);
-    this.log(`Fehler in der Auswertung, die Zonen sind so lange unbekannt (${text})`, false);
+    this.log(`${what} (${text})`, false);
   }
 
   private log(text: string, ok: boolean): void { try { this.d.log?.(text, ok); } catch { /* der Verlauf ist hier zweitrangig */ } }

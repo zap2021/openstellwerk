@@ -4,10 +4,10 @@ import path from "node:path";
 import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { Z21Simulator } from "@openstellwerk/simulator";
-import type { CameraZoneState, Layout } from "@openstellwerk/protocol";
+import type { FeedbackRef, Layout } from "@openstellwerk/protocol";
 import type { Instance } from "@openstellwerk/timetable";
 import { SignalBox } from "./layout.js";
-import { Station } from "./station.js";
+import { Station, type StationState } from "./station.js";
 import { registerTrainRoutes, TrainStore } from "./trains.js";
 import { registerTimetableRoutes, TimetableRunner } from "./timetable.js";
 
@@ -240,14 +240,14 @@ it("(d) a route deleted after the trip was created fails the instance", async ()
 });
 
 it("(e) detection moves an idle train, but not one on a trip", async () => {
-  trains.setLocation(t1, "b2");
+  placedLongAgo(t1, "b2");
   sim.setLocoNetOccupancy(7, true, 3);
   await until(() => trains.get(t1)?.location?.source === "detected");
   expect(trains.get(t1)?.location?.blockId).toBe("b4");
 
   sim.setLocoNetOccupancy(7, false, 3);
   await until(() => station.snapshot().loconetDetectors.find((d) => d.feedbackAddress === 7)?.occupied === false);
-  trains.setLocation(t1, "b1");
+  placedLongAgo(t1, "b1");
   at("13:00", false);
   const trip = runner.saveTrip({ trainId: t1, routeId: "r1", departure: 781 });
   const id = `${trip.id}#0`;
@@ -266,39 +266,87 @@ it("(e) detection moves an idle train, but not one on a trip", async () => {
   await settle();
 });
 
-it("(e2) a loco reported in several blocks at once stays where it was; crossing a zone border moves it once", async () => {
+/** A location set by hand is protected for a while; this one is older. */
+const placedLongAgo = (id: string, block: string) => { trains.setLocation(id, block).location!.since -= 5000; };
+/** Ticks made by hand, on this diagram and with these detectors in the snapshot; returns the block of train t1. */
+async function byHand(over: Partial<Layout>, test: (tick: (live: Partial<StationState>) => string | undefined) => void) {
+  runner.stop();
   await until(() => station.snapshot().loconetDetectors.every((d) => !d.occupied));
-  runner.stop(); // the ticks are made by hand
-  const cam = (id: string, x: number) => ({ id, x, y: 1, kind: "straight" as const, rot: 0 as const, feedback: { bus: "camera" as const, zone: id } });
-  box.save({ ...layout, tiles: [...layout.tiles, cam("z5", 0), cam("z6", 1), cam("z7", 2)], blocks: [...layout.blocks!, ...["5", "6", "7"].map((n) => ({ id: `b${n}`, name: `Gleis ${n}`, tileIds: [`z${n}`] }))] });
-  let zones: CameraZoneState[] = [];
-  const extras = (station as unknown as { extras: unknown[] }).extras;
-  station.addExtra(() => ({ cameraZones: zones }));
-  const moved = vi.spyOn(trains, "setDetected");
-  /** One tick with these zones occupied, each with or without the loco; returns the location of the train. */
-  const tick = (seen: Record<string, boolean>) => {
-    zones = Object.entries(seen).map(([id, loco]) => ({ id, mode: "occupancy", occupied: true, locos: loco ? [{ address: 3, direction: "unknown" }] : [] }));
-    (runner as unknown as { step(): void }).step();
-    return trains.get(t1)?.location?.blockId;
-  };
+  box.save({ ...layout, ...over });
+  let live: Partial<StationState> = {};
+  station.addExtra(() => live);
   try {
-    trains.setLocation(t1, "b5");
-    expect(tick({ z5: true })).toBe("b5");
-    expect(tick({ z5: true, z6: true })).toBe("b5"); // both cameras see it
-    expect(tick({ z5: false, z6: true })).toBe("b6"); // the old zone is still occupied, but no longer names it
-    expect(tick({ z5: true, z6: true })).toBe("b6");
-    expect(tick({ z6: true })).toBe("b6");
-    expect(moved.mock.calls).toEqual([[t1, "b6"]]);
-    expect(tick({ z5: true, z7: true })).toBe("b6"); // neither is certain
-    expect(tick({ z7: true })).toBe("b7");
-    expect(moved).toHaveBeenCalledTimes(2);
+    test((next) => { live = next; (runner as unknown as { step(): void }).step(); return trains.get(t1)?.location?.blockId; });
   } finally {
-    moved.mockRestore();
-    extras.pop();
+    (station as unknown as { extras: unknown[] }).extras.pop();
     box.save(layout);
     runner.start();
   }
+}
+const linked = (id: string, x: number, feedback: FeedbackRef) => ({ id, x, y: 1, kind: "straight" as const, rot: 0 as const, feedback });
+const cam = (n: number): Partial<Layout> => ({
+  tiles: [...layout.tiles, ...Array.from({ length: n }, (_, i) => linked(`z${i + 5}`, i, { bus: "camera", zone: `z${i + 5}` }))],
+  blocks: [...layout.blocks!, ...Array.from({ length: n }, (_, i) => ({ id: `b${i + 5}`, name: `Gleis ${i + 5}`, tileIds: [`z${i + 5}`] }))],
 });
+/** These zones are occupied, each with or without the loco. */
+const zones = (seen: Record<string, boolean>): Partial<StationState> => ({
+  cameraZones: Object.entries(seen).map(([id, loco]) => ({ id, mode: "occupancy", occupied: true, locos: loco ? [{ address: 3, direction: "unknown" }] : [] })),
+});
+
+it("(e2) a loco reported in several blocks at once stays where it was; crossing a zone border moves it once", () => byHand(cam(3), (tick) => {
+  const moved = vi.spyOn(trains, "setDetected");
+  try {
+    placedLongAgo(t1, "b5");
+    expect(tick(zones({ z5: true }))).toBe("b5");
+    expect(tick(zones({ z5: true, z6: true }))).toBe("b5"); // both cameras see it
+    expect(tick(zones({ z5: false, z6: true }))).toBe("b6"); // the old zone is still occupied, but no longer names it
+    expect(tick(zones({ z5: true, z6: true }))).toBe("b6");
+    expect(tick(zones({ z6: true }))).toBe("b6");
+    expect(moved.mock.calls).toEqual([[t1, "b6"]]);
+    expect(tick(zones({ z5: true, z7: true }))).toBe("b6"); // neither is certain
+    expect(tick(zones({ z7: true }))).toBe("b7");
+    expect(moved).toHaveBeenCalledTimes(2);
+  } finally { moved.mockRestore(); }
+}));
+
+it("(e3) a location set by hand is not overwritten for 5 s, whatever reports the loco", () => byHand(cam(1), (tick) => {
+  const loconet = { loconetDetectors: [{ feedbackAddress: 7, occupied: true, locoAddress: 3, ts: 0 }] };
+  for (const [live, block] of [[zones({ z5: true }), "b5"], [loconet, "b4"]] as const) {
+    trains.setLocation(t1, "b1");
+    expect(tick(live)).toBe("b1");
+    trains.get(t1)!.location!.since -= 4000;
+    expect(tick(live)).toBe("b1");
+    trains.get(t1)!.location!.since -= 1000;
+    expect(tick(live)).toBe(block);
+  }
+  trains.setLocation(t1, "b1").location!.since += 3_600_000; // the clock was put back since then
+  expect(tick(loconet)).toBe("b4");
+}));
+
+it("(e4) LocoNet and CAN: two detectors naming one loco move nothing; a CAN port without occupancy report counts for nothing", () => byHand({
+  tiles: [...layout.tiles, linked("l8", 0, { bus: "loconet", feedbackAddress: 8 }), linked("c1", 1, { bus: "can", nid: 1, port: 0 }), linked("c1z", 2, { bus: "camera", zone: "z" })],
+  blocks: [...layout.blocks!, { id: "b8", name: "Gleis 8", tileIds: ["l8"] }, { id: "bc", name: "Gleis C", tileIds: ["c1", "c1z"] }],
+}, (tick) => {
+  const loconet = (...on: number[]) => ({ loconetDetectors: [7, 8].map((feedbackAddress) => ({ feedbackAddress, occupied: on.includes(feedbackAddress), locoAddress: 3, ts: 0 })) });
+  const can = (port: { occupied: boolean; occupancyKnown?: boolean }, zone?: Partial<StationState>) => ({
+    ...zone, canDetectors: [{ nid: 1, moduleAddress: 1, ts: 0, ports: [{ port: 0, locos: [{ address: 3, direction: "none" }], voltage: true, overload: 0, ...port }] }],
+  });
+  placedLongAgo(t1, "b4");
+  expect(tick(loconet(7, 8))).toBe("b4");
+  expect(tick(loconet(8))).toBe("b8");
+  expect(tick(loconet(7, 8))).toBe("b8");
+  expect(tick(can({ occupied: false, occupancyKnown: false }))).toBe("b8");
+  expect(tick({ ...can({ occupied: true }), ...loconet(8) })).toBe("b8");
+  expect(tick(can({ occupied: true }, zones({ z: true })))).toBe("bc"); // detector and camera of one block agree
+  placedLongAgo(t1, "b4");
+  expect(tick(can({ occupied: false, occupancyKnown: false }, zones({ z: true })))).toBe("bc"); // the camera alone is enough
+}));
+
+it("(e5) without a detector that names locos in a block, no snapshot is built", () => byHand({ tiles: layout.tiles.filter((t) => t.id !== "g4").concat(linked("los", 9, { bus: "loconet", feedbackAddress: 7 })), blocks: layout.blocks!.slice(0, 3) }, (tick) => {
+  tick({});
+  const snapshot = vi.spyOn(station, "snapshot");
+  try { tick({}); expect(snapshot).not.toHaveBeenCalled(); } finally { snapshot.mockRestore(); }
+}));
 
 it("(g) HTTP: validation, conflicts and the snapshot limit", async () => {
   const req = (method: "POST" | "PUT" | "DELETE" | "GET", url: string, payload?: object) => app.inject({ method, url, payload });
