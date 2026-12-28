@@ -10,8 +10,13 @@ import type { CameraZoneState } from "@openstellwerk/protocol";
  * haben. Kommt er zur Zeit T und ging die config zur Zeit P hinaus, ist er höchstens T − P alt. Erst dieser Nachweis
  * erlaubt „frei“ und legt fest, wie `uptimeMs` zur Zeit des Servers steht. Ohne ihn gibt es nur belegt oder unbekannt.
  *
- * Bilder kommen nicht immer in der Reihenfolge ihrer Aufnahme. „Frei“ belegen deshalb nur Bilder, die jünger sind als
- * jedes Bild, das die Zone nicht frei zeigte oder in einem verlorenen Report gezeigt haben könnte.
+ * Bilder kommen nicht immer in der Reihenfolge ihrer Aufnahme und liegen womöglich lange in einem Puffer. Deshalb hat jede
+ * Zone eine Untergrenze der Bildzeit, und ein freies Bild zählt nur, wenn es jünger ist; sonst ändert es gar nichts. Angehoben wird sie
+ *  - von jedem Report, der die Zone nicht frei zeigt, auf dessen Bild (ohne brauchbares Bild auf den Report selbst),
+ *  - für alle Zonen auf den jüngsten Report, wenn einer verworfen wurde oder verloren ging: Er könnte „belegt“ enthalten haben,
+ *  - ebenso vom ersten Report mit einer neuen revision, von jedem ohne Nachweis und beim Übernehmen einer Kamera: Was vorher
+ *    war, weiß hier niemand mehr, und die Uhren zweier Sitzungen lassen sich nicht vergleichen.
+ * Eine freie Zone bleibt es nur, solange alle 3 s ein Bild zählt.
  */
 
 export interface Zone { id: string; name: string; cameraId: string; mode: "occupancy" | "identity"; polygon: [number, number][] }
@@ -33,7 +38,9 @@ export const VISION_LIMITS = {
   reportMs: 500,
   /** So lange muss frei oder unsicher ununterbrochen gemeldet sein, bis es gilt. */
   holdMs: 1000,
-  /** So lange ohne gültigen Report, und die Zonen der Quelle sind unbekannt. */
+  /** So lange muss eine Lok in einer Zone ununterbrochen gemeldet sein, bis ihr Standort als sicher gilt. */
+  sureMs: 2000,
+  /** So lange ohne gültigen Report, und die Zonen der Quelle sind unbekannt; ebenso lange gilt „frei“ ohne neues Bild. */
   timeoutMs: 3000,
   /** Älter darf ein Bild nicht sein und später ein Report nicht kommen. */
   maxAgeMs: 2000,
@@ -61,14 +68,22 @@ const JUMP_MS = 200;
 
 type Loco = CameraZoneState["locos"][number];
 
+/** Wann ein Report ankam, wann er entstand und von wann sein Bild ist; die letzten beiden auf der Uhr des Geräts. */
+interface Mark { at: number; uptimeMs: number; imageMs: number }
+/** Abstand zweier Reports auf jeder dieser Uhren: Weder ein Stau noch ein stehendes Bild ergibt eine Sekunde. */
+const span = (a: Mark, b: Mark) => Math.min(b.at - a.at, b.uptimeMs - a.uptimeMs, b.imageMs - a.imageMs);
+
 interface ZoneRun {
   zone: Pick<Zone, "id" | "cameraId" | "mode">;
   /** Woran eine Änderung erkannt wird; der Name gehört nicht dazu. */
   shape: string;
   occupied?: boolean;
-  locos: Loco[];
+  /** `first`: erster Report der ununterbrochenen Folge, die sie hier nennt. */
+  locos: (Loco & { first?: Mark })[];
   /** Erster Report einer ununterbrochenen Folge, die den Zustand ändern soll. */
-  pending?: { to: "unknown"; at: number } | { to: "free"; at: number; uptimeMs: number; imageMs: number };
+  pending?: Mark & { to: "unknown" | "free" };
+  /** Solange frei: Ankunft des letzten Bildes, das es belegt. */
+  freeAt: number;
 }
 
 interface Source {
@@ -79,7 +94,7 @@ interface Source {
   seq: number;
   uptimeMs: number;
   cameras: Map<string, { ok: boolean; reason?: string; ageMs: number; at: number }>;
-  /** Auf der Uhr des Geräts: Nur später aufgenommene Bilder belegen „frei“, `floor` für alle Zonen, `floors` je Zone. */
+  /** Untergrenze der Bildzeit auf der Uhr des Geräts, `floor` für alle Zonen, `floors` je Zone. */
   floor: number;
   floors: Map<string, number>;
   /** Letzter Aufruf überhaupt: Wer am längsten schweigt, macht Platz. */
@@ -92,8 +107,9 @@ interface Source {
   /** Zuletzt vergebene revision und wann; fehlt sie, ist eine neue fällig, sobald die Quelle angemeldet ist. */
   revision?: number;
   sentAt: number;
-  /** Seitdem kam ein Report dieser Sitzung. */
+  /** Seitdem kam ein Report dieser Sitzung; `named`: einer, der sie nennt. */
   answered: boolean;
+  named: boolean;
   retryMs: number;
   proven: boolean;
   /** `now − uptimeMs` eines Reports ohne Verspätung, eher zu klein als zu groß; `baseAt` ist der letzte Report. */
@@ -185,7 +201,7 @@ export class VisionEval {
     for (const { id, cameraId, mode, polygon } of zones) {
       const shape = JSON.stringify([cameraId, mode, polygon]);
       const before = old.get(id);
-      const run: ZoneRun = before?.shape === shape ? before : { zone: { id, cameraId, mode }, shape, locos: [] };
+      const run: ZoneRun = before?.shape === shape ? before : { zone: { id, cameraId, mode }, shape, locos: [], freeAt: 0 };
       run.locos = run.locos.filter((l) => this.locos.has(l.address));
       this.runs.set(id, run);
     }
@@ -215,7 +231,7 @@ export class VisionEval {
       }
       s.revision = ++this.revision;
       s.sentAt = now;
-      s.answered = false;
+      s.answered = s.named = false;
       due.push({ source: s.name, revision: s.revision });
     }
     return due;
@@ -243,8 +259,6 @@ export class VisionEval {
         s.session = session;
         s.seq = -1;
         s.uptimeMs = 0;
-        s.floor = -Infinity;
-        s.floors.clear();
         s.base = undefined;
         s.revision = undefined;
         s.retryMs = this.limits.proofMs;
@@ -264,17 +278,17 @@ export class VisionEval {
     this.tick(now);
     const s = this.source(name, now);
     if (!s) return [];
-    // Wer hier aussteigt, verwirft einen Report, der „belegt“ enthalten könnte: Jeder Ausstieg ruft breakFree.
-    if (retained) { this.breakFree(s); return []; } // gespeichert heißt: beliebig alt
+    // Wer hier aussteigt, verwirft einen Report, der „belegt“ enthalten könnte: Jeder Ausstieg ruft restart.
+    if (retained) { this.restart(s); return []; } // gespeichert heißt: beliebig alt
     let r: Report;
     try {
       r = parseReport(raw, this.limits);
     } catch (e) {
-      this.breakFree(s);
+      this.restart(s);
       return this.unreadable(s, now, e);
     }
     const reject = (code: VisionErrorCode, message: string) => {
-      this.breakFree(s);
+      this.restart(s);
       return this.errors(s, now, [{ code, seq: r.seq, message }]);
     };
     if (r.session !== s.session) return reject("bad_message", "Unbekannte Sitzung: Die Kamera-Software muss zuerst ihren Status senden");
@@ -284,9 +298,10 @@ export class VisionEval {
     const broken = (s.seq >= 0 && r.seq > s.seq + 1) || r.uptimeMs < s.uptimeMs;
     s.seq = r.seq;
     s.uptimeMs = r.uptimeMs;
-    if (broken) this.breakFree(s);
-    s.answered = true;
     const current = r.revision === s.revision;
+    if (broken || !s.proven || (current && !s.named)) this.restart(s);
+    s.answered = true;
+    s.named ||= current;
     const late = this.delayed(s, r.uptimeMs, current && now - s.sentAt <= this.limits.maxAgeMs, now);
     if (late > 0) return reject("late_report", `Meldung kam ${(late / 1000).toFixed(1).replace(".", ",")} s zu spät`);
     if (!current) {
@@ -331,24 +346,26 @@ export class VisionEval {
     return s?.validAt !== undefined && s.cameras.get(cameraId)?.ok ? s.name : undefined;
   }
 
-  /** Zugang oder gespeicherter Status gelöscht: Von der Quelle bleibt nichts, auch nicht ihr Anspruch auf Kameras. */
+  /** Zugang oder gespeicherter Status gelöscht. Ihre Kameras hält die Quelle noch so lange, als schwiege sie: Bilder von vorher sind dann vorbei. */
   remove(name: string): void {
     const s = this.bySource.get(name);
     if (!s) return;
     this.drop(s);
-    for (const [id, o] of this.owners) if (o.source === name) this.owners.delete(id);
     this.bySource.delete(name);
   }
 
-  /** Mehrmals je Sekunde aufrufen: Schweigen und Unsicheres wirken auch ohne neue Meldung. */
+  /** Mehrmals je Sekunde aufrufen: Schweigen, Unsicheres und fehlende Bilder wirken auch ohne neue Meldung. */
   tick(now: number): void {
     for (const s of this.bySource.values()) if (s.validAt !== undefined && now - s.validAt >= this.limits.timeoutMs) this.drop(s);
-    for (const z of this.runs.values()) if (z.pending?.to === "unknown" && now - z.pending.at >= this.limits.holdMs) this.forget(z);
+    for (const z of this.runs.values()) {
+      const unsure = z.pending?.to === "unknown" && now - z.pending.at >= this.limits.holdMs;
+      if (unsure || (z.occupied === false && now - z.freeAt >= this.limits.timeoutMs)) this.forget(z);
+    }
   }
 
   zones(): CameraZoneState[] {
     return [...this.runs.values()].map(({ zone, occupied, locos }) =>
-      ({ id: zone.id, mode: zone.mode, ...(occupied !== undefined && { occupied }), locos: locos.map((l) => ({ ...l })) }));
+      ({ id: zone.id, mode: zone.mode, ...(occupied !== undefined && { occupied }), locos: locos.map(({ address, direction, sure }) => ({ address, direction, ...(sure && { sure }) })) }));
   }
 
   sources(now: number): SourceView[] {
@@ -376,8 +393,11 @@ export class VisionEval {
       const owner = this.owners.get(c.id);
       const taken = owner && owner.source !== s.name && now - owner.at < this.limits.timeoutMs;
       if (taken) add("camera_taken", `Kamera ${c.id} wird schon von „${owner.source}“ ausgewertet`);
-      // Beim Wechsel sind die Zonen schon unbekannt: Die andere Quelle schweigt oder nennt die Kamera nicht mehr.
-      else if (used.has(c.id)) this.owners.set(c.id, { source: s.name, at: now });
+      else if (used.has(c.id)) {
+        // Beim Wechsel sind die Zonen schon unbekannt: Die andere Quelle schweigt oder nennt die Kamera nicht mehr.
+        if (owner?.source !== s.name) this.restart(s);
+        this.owners.set(c.id, { source: s.name, at: now });
+      }
       const fresh = c.ageMs <= this.limits.maxAgeMs;
       const ok = c.ok && fresh && !taken;
       if (ok) usable.add(c.id);
@@ -386,42 +406,44 @@ export class VisionEval {
     }
 
     const reported = new Map(r.zones.map((z) => [z.id, z]));
-    const images = new Map(r.cameras.filter((c) => c.ok).map((c) => [c.id, r.uptimeMs - c.ageMs]));
+    const images = new Map(r.cameras.filter((c) => c.ok && c.ageMs <= this.limits.maxAgeMs).map((c) => [c.id, r.uptimeMs - c.ageMs]));
     // Auch für Kameras, die noch eine andere Quelle hält.
     for (const { zone: { id, cameraId } } of this.runs.values()) {
-      const image = images.get(cameraId);
-      if (image !== undefined && reported.get(id)?.state !== "free") s.floors.set(id, Math.max(image, s.floors.get(id) ?? image));
+      if (reported.get(id)?.state !== "free" || !images.has(cameraId)) s.floors.set(id, Math.max(images.get(cameraId) ?? r.uptimeMs, s.floors.get(id) ?? -Infinity));
     }
     for (const id of reported.keys()) if (!this.runs.has(id)) add("unknown_zone", `Zone ${id} gibt es nicht`);
     for (const z of this.owned(s)) {
       const m = usable.has(z.zone.cameraId) ? reported.get(z.zone.id) : undefined;
-      if (!m || (!s.proven && m.state !== "occupied")) this.forget(z);
-      else if (m.state === "occupied") {
+      if (!m || (!s.proven && m.state !== "occupied")) { this.forget(z); continue; }
+      const mark: Mark = { at: now, uptimeMs: r.uptimeMs, imageMs: images.get(z.zone.cameraId)! };
+      if (m.state === "occupied") {
         z.occupied = true;
         z.pending = undefined;
-        const locos = new Map<number, Loco>();
-        for (const { address, direction, confidence } of m.locos) {
-          if (confidence < this.limits.locoConfidence) continue;
-          if (this.locos.has(address)) locos.set(address, { address, direction });
-          else add("unknown_loco", `Lok ${address} steht nicht in der Lokliste`);
+        const before = new Map(z.locos.map((l) => [l.address, l.first])), locos: ZoneRun["locos"] = [];
+        for (const [address, direction] of new Map(m.locos.filter((l) => l.confidence >= this.limits.locoConfidence).map((l) => [l.address, l.direction]))) {
+          if (!this.locos.has(address)) { add("unknown_loco", `Lok ${address} steht nicht in der Lokliste`); continue; }
+          const first = before.get(address) ?? mark;
+          locos.push({ address, direction, first, sure: span(first, mark) >= this.limits.sureMs });
         }
-        z.locos = [...locos.values()].sort((a, b) => a.address - b.address);
-      } else if (m.state === "unknown") {
-        // Abgelaufen wird in tick().
-        if (z.occupied === undefined) z.pending = undefined;
-        else if (z.pending?.to !== "unknown") z.pending = { to: "unknown", at: now };
-      } else if (z.occupied === false) z.pending = undefined;
-      else {
-        const imageMs = images.get(z.zone.cameraId)!, p = z.pending;
-        if (imageMs <= Math.max(s.floor, s.floors.get(z.zone.id) ?? s.floor)) continue; // sagt nichts über jetzt
-        if (p?.to !== "free") z.pending = { to: "free", at: now, uptimeMs: r.uptimeMs, imageMs };
-        // Auch auf der Uhr des Geräts und zwischen den Bildern: Ein stehendes Bild belegt keine Sekunde.
-        else if (Math.min(now - p.at, r.uptimeMs - p.uptimeMs, imageMs - p.imageMs) >= this.limits.holdMs) {
-          z.occupied = false;
-          z.locos = [];
-          z.pending = undefined;
-        }
+        z.locos = locos.sort((a, b) => a.address - b.address);
+        continue;
       }
+      this.unsettle(z); // Regeln und Anzeige behalten die Loks, solange die Zone belegt bleibt
+      if (m.state === "unknown") {
+        // Zählt bei jedem Bildalter, das ist die sichere Richtung. Abgelaufen wird in tick().
+        if (z.occupied === undefined) z.pending = undefined;
+        else if (z.pending?.to !== "unknown") z.pending = { to: "unknown", ...mark };
+        continue;
+      }
+      if (mark.imageMs <= Math.max(s.floor, s.floors.get(z.zone.id) ?? s.floor)) continue; // sagt nichts über jetzt
+      if (z.occupied !== false) {
+        if (z.pending?.to !== "free") z.pending = { to: "free", ...mark };
+        if (span(z.pending, mark) < this.limits.holdMs) continue;
+        z.occupied = false;
+        z.locos = [];
+      }
+      z.pending = undefined;
+      z.freeAt = now;
     }
     return errors;
   }
@@ -459,15 +481,23 @@ export class VisionEval {
   /** Alle Zonen der Quelle unbekannt; danach braucht es einen neuen Nachweis. */
   private drop(s: Source): void {
     s.proven = false;
+    s.answered = false; // eine config an jemanden, der schweigt, belegt nichts
     s.validAt = undefined;
     for (const z of this.owned(s)) this.forget(z);
   }
 
-  /** Ein verworfener oder verlorener Report könnte „belegt“ enthalten haben: Die Folge für „frei“ beginnt mit neueren Bildern von vorn. */
-  private breakFree(s: Source): void {
+  /** Was bisher kam, zählt für „frei“ und für den Standort einer Lok nicht mehr: Beide Folgen beginnen von vorn, „frei“ nur mit neueren Bildern. */
+  private restart(s: Source): void {
     s.floor = s.uptimeMs; // jünger kann kein Bild von vorher sein
     s.floors.clear();
-    for (const z of this.owned(s)) if (z.pending?.to === "free") z.pending = undefined;
+    for (const z of this.owned(s)) {
+      if (z.pending?.to === "free") z.pending = undefined;
+      this.unsettle(z);
+    }
+  }
+
+  private unsettle(z: ZoneRun): void {
+    for (const l of z.locos) { l.first = undefined; l.sure = false; }
   }
 
   /** Sind alle Plätze vergeben, weicht, wer am längsten und mindestens `timeoutMs` schweigt. */
@@ -480,7 +510,7 @@ export class VisionEval {
       if (now - quiet.heardAt < this.limits.timeoutMs) return undefined;
       this.remove(quiet.name);
     }
-    const s: Source = { name, online: false, seq: -1, uptimeMs: 0, cameras: new Map(), floor: -Infinity, floors: new Map(), heardAt: now, sentAt: now, answered: false, retryMs: this.limits.proofMs, proven: false, baseAt: now, errorAt: new Map() };
+    const s: Source = { name, online: false, seq: -1, uptimeMs: 0, cameras: new Map(), floor: -Infinity, floors: new Map(), heardAt: now, sentAt: now, answered: false, named: false, retryMs: this.limits.proofMs, proven: false, baseAt: now, errorAt: new Map() };
     this.bySource.set(name, s);
     return s;
   }

@@ -76,7 +76,8 @@ export interface CameraZoneState {
   id: string;
   mode: "occupancy" | "identity";
   occupied?: boolean;
-  locos: { address: number; direction: "forward" | "backward" | "unknown" }[];
+  /** `sure`: named here without a break for long enough to say where the loco is. */
+  locos: { address: number; direction: "forward" | "backward" | "unknown"; sure?: boolean }[];
 }
 
 /** The part of the station state the diagram needs; both the server's and the browser's state type satisfy it. */
