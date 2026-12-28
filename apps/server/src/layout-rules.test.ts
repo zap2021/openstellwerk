@@ -131,6 +131,29 @@ describe("LayoutRuleEngine", () => {
     expect(calls).toHaveLength(1 + 1);
   });
 
+  it("takes the final state of a replacement as the starting point: nothing fires on it, the next real change does", () => {
+    const { calls, engine } = setup([rule()]);
+    engine.onState(live(false, false));
+    engine.hold(() => { engine.onState(live(true, false)); engine.onState(live(false, false)); });
+    engine.onState(live(true, false)); // the very next state
+    expect(calls).toEqual(["tile s1 0"]);
+    const other = setup([rule()]);
+    other.engine.onState(live(false, false));
+    other.engine.hold(() => other.engine.onState(live(true, false)));
+    other.engine.onState(live(true, false));
+    expect(other.calls).toEqual([]);
+  });
+
+  it("judges conditions by the final state of a replacement", () => {
+    const { calls, engine } = setup([rule({ id: "m", trigger: { type: "manual" }, conditions: [{ type: "block", blockId: "b1", occupied: false }] })]);
+    engine.onState(live(false, false));
+    engine.hold(() => engine.onState(live(undefined, false)));
+    expect(engine.runManual("m").results).toEqual([{ text: "Bedingungen nicht erfüllt", ok: false }]);
+    expect(calls).toEqual([]);
+    engine.hold(() => { engine.onState(live(false, false)); engine.onState({ ...live(false, false), connected: false }); });
+    expect(() => engine.runManual("m")).toThrow(/Keine Verbindung/);
+  });
+
   it("keeps waiting actions when the replacement was refused before it began", () => {
     const { calls, engine, tick } = setup([rule({ actions: [{ type: "tile", tileId: "s1", state: 0, delayMs: 1000 }] })]);
     engine.onState(live(false, false));

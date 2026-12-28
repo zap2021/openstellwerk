@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { BackupService, registerBackupRoutes } from "./backup.js";
 import { CameraStore } from "./cameras.js";
 import { Garage } from "./garage.js";
+import { JsonFile } from "./json-file.js";
 import { LocoImageStore } from "./loco-images.js";
 import { SignalBox } from "./layout.js";
 import { Station } from "./station.js";
@@ -524,6 +525,27 @@ describe("Kamerazonen", () => {
       box.save(file.layout); // ohne Wiederherstellung löst derselbe Wechsel aus
       expect(calls).toEqual(["w1 1"]);
     } finally { station.off("state", onState); box.save(layout); }
+  });
+
+  it("lässt wartende Aktionen stehen, wenn weder Regeln noch Gleisbild oder Zonen wiederhergestellt werden", async () => {
+    const file = await get();
+    const held: string[] = [];
+    const service = new BackupService(garage, box, cameras, trains, runner, images, () => {}, { zones, layoutRules: new LayoutRuleStore(), holdRules: (f) => { held.push("ruht"); return f(); } });
+    const parts = (...p: ("garage" | "cameras" | "trains" | "layout" | "zones" | "layoutRules")[]) => { held.length = 0; service.restore({ ...file, layoutRules: [] }, p); return held.length; };
+    expect([parts("garage"), parts("cameras"), parts("garage", "cameras")]).toEqual([0, 0, 0]);
+    expect([parts("layout"), parts("zones"), parts("layoutRules"), parts("garage", "zones")]).toEqual([1, 1, 1, 1]);
+    held.length = 0;
+    service.restore({ format: file.format, version: 1, garage: file.garage }, ["garage", "layout"]); // gewählt, aber nicht enthalten
+    expect(held).toEqual([]);
+  });
+
+  it("meldet den neuen Stand auch dann, wenn er sich nicht speichern ließ", async () => {
+    const file = await get();
+    let told = 0;
+    const service = new BackupService(garage, box, cameras, trains, runner, images, () => { told++; }, { zones });
+    const spy = vi.spyOn(JsonFile, "flushPending").mockImplementation(() => { throw new Error("voll"); });
+    try { expect(() => service.restore(file, ["zones"])).toThrow(/nicht gespeichert: voll/); } finally { spy.mockRestore(); }
+    expect(told).toBe(1);
   });
 
   it("sagt, was fehlt, wenn nur die Kameras gewählt sind und eine Zone ihre verlöre", async () => {

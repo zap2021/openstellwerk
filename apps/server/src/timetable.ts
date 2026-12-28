@@ -7,7 +7,7 @@ import {
 } from "@openstellwerk/timetable";
 import { JsonFile } from "./json-file.js";
 import type { SignalBox } from "./layout.js";
-import { locosSeen, type LocoLiveState } from "./layout-rules.js";
+import { locosSeen } from "./layout-rules.js";
 import type { Station } from "./station.js";
 import type { TrainStore } from "./trains.js";
 
@@ -20,8 +20,6 @@ interface Stored { trips: Trip[]; settings: { lateLimit: number }; clock: ClockS
 
 /** A location set by hand stands this long against cameras: their software needs time to act on it. */
 const MANUAL_HOLD_MS = 5000;
-/** Cameras mistake one loco for another now and then: only a block that alone names it for this long counts. */
-const CAMERA_HOLD_MS = 2000;
 const FINISHED = new Set(["done", "failed", "cancelled"]);
 const MAX_INSTANCES = 40;
 const MAX_FINISHED = 5;
@@ -54,8 +52,6 @@ export class TimetableRunner {
   private lastSave = Date.now();
   /** Instances whose departure has been announced (onDeparture), so each is announced once. */
   private announced = new Set<string>();
-  /** Loco address → the only block cameras name it in, and since when without a break. */
-  private sighted = new Map<number, { block: string; since: number }>();
   private onDeparture?: (trip: Trip, train: Train) => void;
   private onNotDriven?: (trip: Trip, train: Train) => void;
   private powered: () => boolean;
@@ -85,7 +81,6 @@ export class TimetableRunner {
       }
     }
     if (invalid) this.store.keepInvalid(); // before any write replaces what could not be used
-    station.on("state", (s) => { if (this.sighted.size) this.sight(s); }); // a break between two ticks counts, too
     station.addExtra(() => ({ timetable: { ...this.view(), serverNow: Date.now() } }));
   }
 
@@ -314,7 +309,8 @@ export class TimetableRunner {
 
   /**
    * Loco addresses reported in occupied blocks move trains that are not on a trip. LocoNet and CAN decide at once and before
-   * any camera. While cameras name a loco in several blocks nobody knows which is right: the train stays where it was.
+   * any camera. Of a camera only a confirmed loco counts (see vision-eval.ts): one report alone may be a mistake. While cameras
+   * name it in several blocks, confirmed or not, nobody knows which is right: the train stays where it was.
    */
   private detect() {
     const layout = this.box.get(), tiles = new Map(layout.tiles.map((t) => [t.id, t]));
@@ -331,7 +327,6 @@ export class TimetableRunner {
     if (!blockOf.size && !cameras) return; // R-BUS names no locos
     const seen = new Map<number, string>();
     const s = this.station.snapshot();
-    this.sight(s);
     for (const d of s.loconetDetectors) {
       const block = blockOf.get(`loconet:${d.feedbackAddress}`);
       if (block && d.occupied && d.locoAddress) seen.set(d.locoAddress, block);
@@ -342,27 +337,20 @@ export class TimetableRunner {
         if (block && p.occupied) for (const l of p.locos) if (l.address) seen.set(l.address, block);
       }
     }
-    if (!seen.size && !this.sighted.size) return;
+    const sighted = new Map<number, { block: string; sure: boolean }[]>();
+    if (s.cameraZones?.some((z) => z.locos.length)) {
+      for (const b of layout.blocks ?? []) for (const [a, sure] of locosSeen(layout, b, s, tiles)) sighted.set(a, [...(sighted.get(a) ?? []), { block: b.id, sure }]);
+    }
+    if (!seen.size && !sighted.size) return;
     const tripTrain = new Map(this.trips.map((t) => [t.id, t.trainId]));
     const busy = new Set(this.instances.filter((i) => i.status === "set" || i.status === "running").map((i) => tripTrain.get(i.tripId)));
-    const now = Date.now(), steady = performance.now();
+    const now = Date.now();
     for (const train of this.trains.list()) {
-      const camera = this.sighted.get(train.address), age = train.location?.source === "manual" ? now - train.location.since : Infinity;
-      const settled = camera && steady - camera.since >= CAMERA_HOLD_MS && (age < 0 || age >= MANUAL_HOLD_MS);
+      const [camera, another] = sighted.get(train.address) ?? [], age = train.location?.source === "manual" ? now - train.location.since : Infinity;
+      const settled = camera?.sure && !another && (age < 0 || age >= MANUAL_HOLD_MS);
       const block = seen.get(train.address) ?? (settled ? camera.block : undefined);
       if (block && !busy.has(train.id) && train.location?.blockId !== block) this.trains.setDetected(train.id, block);
     }
-  }
-
-  /** Follows where cameras see each loco. */
-  private sight(live: LocoLiveState) {
-    const seen = new Map<number, string[]>();
-    if (live.cameraZones?.some((z) => z.locos.length)) {
-      const layout = this.box.get(), tiles = new Map(layout.tiles.map((t) => [t.id, t]));
-      for (const b of layout.blocks ?? []) for (const a of locosSeen(layout, b, live, tiles)) seen.set(a, [...(seen.get(a) ?? []), b.id]);
-    }
-    for (const a of this.sighted.keys()) if (seen.get(a)?.length !== 1) this.sighted.delete(a);
-    for (const [a, [block, another]] of seen) if (!another && this.sighted.get(a)?.block !== block) this.sighted.set(a, { block: block!, since: performance.now() });
   }
 
   /** Tell the browsers, but only when something they see has changed (the server time is added per snapshot). */

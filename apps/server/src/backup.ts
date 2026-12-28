@@ -105,9 +105,11 @@ export class BackupService {
    */
   restore(input: unknown, parts: readonly BackupPart[] = BACKUP_PARTS): { restored: Record<string, number> } {
     // Gleisbild und Lichtplan werden nacheinander ersetzt; dazwischen darf keine Lampe schalten, deren Adresse gerade erst frei scheint.
-    // Ebenso darf keine Regel auf einen Zwischenstand auslösen, etwa eine alte auf das neue Gleisbild.
+    // Ebenso darf keine Regel auf einen Zwischenstand auslösen, etwa eine alte auf das neue Gleisbild. Ist nichts davon dabei, laufen sie weiter.
     const { holdLamps = (f) => f(), holdRules = (f) => f() } = this.extras;
-    return holdLamps(() => holdRules(() => this.replace(input, parts)));
+    const file = (input ?? {}) as Record<string, unknown>, replace = () => this.replace(input, parts);
+    const rules = (["layout", "zones", "layoutRules"] as const).some((p) => parts.includes(p) && file[p] !== undefined);
+    return holdLamps(() => (rules ? holdRules(replace) : replace()));
   }
 
   private replace(input: unknown, parts: readonly BackupPart[]): { restored: Record<string, number> } {
@@ -204,10 +206,10 @@ export class BackupService {
     if (scenery) { this.extras.scenery!.replaceAll(scenery); restored.scenery = scenery.objects.length; }
     if (lightDevices) { this.extras.lighting!.replaceAll({ devices: lightDevices }); restored.lighting = lightDevices.length; }
     if (users) { this.extras.users!.replaceAll(users); restored.users = users.length; }
+    this.changed(); // browsers and rules get the new state right away, also when it cannot be saved
     // The stores write with a delay and only log a failing disk: without this the restore would report success
     // although after a restart the old data comes back.
     try { JsonFile.flushPending(); } catch (e) { throw httpError(500, `Wiederherstellung angewendet, aber nicht gespeichert: ${(e as Error).message}`); }
-    this.changed(); // browsers get the new state right away
     return { restored };
   }
 
