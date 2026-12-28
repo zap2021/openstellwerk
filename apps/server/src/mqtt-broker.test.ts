@@ -115,7 +115,7 @@ it("lässt nur bekannte Geräte mit richtigem Passwort herein und merkt sich die
   await expect(connect(port, "fremd", password)).rejects.toThrow();
   await vi.waitFor(() => expect(b.view().denied).toMatchObject({ name: "fremd", address: "127.0.0.1" }));
   await connect(port, "schranke", password);
-  await vi.waitFor(() => expect(device(b, "schranke")).toMatchObject({ kind: "vision", online: true, address: "127.0.0.1" }));
+  await vi.waitFor(() => expect(device(b, "schranke")).toMatchObject({ kind: "vision", online: true, address: "127.0.0.1", since: expect.any(Number) }));
 });
 
 it.each([4, 5] as const)("hält Geräte in ihren eigenen Themen, ohne sie zu trennen (MQTT %i)", async (protocolVersion) => {

@@ -56,7 +56,7 @@ Ein einziger Node-Prozess liefert Oberfläche, API und WebSocket auf Port 3001 a
 | `TLS_CERT`, `TLS_KEY` | Pfade zu Zertifikat und Schlüssel: der Server spricht dann selbst HTTPS und lädt erneuerte Dateien ohne Neustart nach |
 | `TRUST_PROXY=1` | Hinter einem Proxy (Caddy, nginx): `X-Forwarded-*` auswerten |
 | `OPENSTELLWERK_REQUIRE_HTTPS=1` | Anmeldung über unverschlüsseltes HTTP ablehnen |
-| `OPENSTELLWERK_MQTT_URL` | Fremder MQTT-Broker, `mqtt://host:1883` oder `mqtts://host:8883`, ohne Name und Passwort. Der eingebaute Broker bleibt dann aus. |
+| `OPENSTELLWERK_MQTT_URL` | Fremder MQTT-Broker, `mqtt://host:1883` oder `mqtts://host:8883`, ohne Name und Passwort. Der eingebaute Broker (siehe „Module über MQTT anmelden“) bleibt dann aus. |
 | `OPENSTELLWERK_MQTT_USER`, `OPENSTELLWERK_MQTT_PASSWORD` | Zugang zum fremden Broker, falls er einen verlangt |
 
 Installationen aus der Zeit vor der Umbenennung (bis 0.4.1) laufen weiter: Wo eine Variable `OPENSTELLWERK_…` fehlt, gilt die gleichnamige mit dem alten Präfix `Z21_…`. Sicherungsdateien aus dieser Zeit lassen sich weiter einspielen.
@@ -436,6 +436,16 @@ Ein hängender ESP hält weder Fahrbefehle noch Stellwerk oder Nothalt auf. Beim
 
 Schaltbefehle antworten sofort; ob das Gerät erreichbar ist, steht in `GET /api/lighting` bei `status`.
 
+## Module über MQTT anmelden
+
+Unter **Verwaltung → Verbindung → MQTT-Zugänge** (Admin) lässt du Module an der Anlage herein, zum Beispiel eine Kamera-Software. OpenStellwerk bringt den MQTT-Broker dafür mit; er ist aus, bis du ihn einschaltest.
+
+1. **Einschalten:** „Nur dieser Rechner“ für Programme auf demselben Rechner, „Heimnetz“ für andere Geräte. Der Port ist 1883 und lässt sich ändern (1024 bis 65535).
+2. **Zugang anlegen:** Jedes Modul bekommt einen eigenen Namen. Adresse, Port, Benutzername und Passwort stehen danach in einem Kasten zum Kopieren. Hast du ihn geschlossen oder die Seite verlassen, lässt sich das Passwort nicht mehr anzeigen; „Neues Passwort“ ersetzt es.
+3. **Prüfen:** Die Liste zeigt, seit wann ein Gerät verbunden ist, wann die letzte Meldung kam und was abgelehnt wurde: ein fremdes Thema, eine Meldung über 64 kB oder mehr als 20 in der Sekunde.
+
+Ein Zugang darf nur unter `openstellwerk/vision/<name>/` schreiben (`status`, `report`) und lesen (`config`, `drive`, `assign`, `error`). Fahr-, Weichen- oder Nothaltbefehle nimmt der Server über MQTT nicht an. Im Heimnetz gehen die Daten unverschlüsselt durchs Netz: Verwende die Passwörter nirgends sonst, und gib den Port im Router nie für das Internet frei. Die Zugänge liegen in `mqtt.json` im Datenordner, vom Passwort nur eine Prüfsumme, und sind nicht Teil der Datensicherung. REST: `GET/PUT /api/mqtt`, `POST /api/mqtt/devices`, `POST /api/mqtt/devices/:name/password`, `DELETE /api/mqtt/devices/:name`.
+
 ## Verlauf
 
 Unter **Verwaltung → Diagnose → Verlauf** steht, was die Anlage und der Server getan haben: Verbindung, Ende jeder Fahrstraße, Zielfahrten, Fahrautomat, Regeln und Abläufe, Ausfall und Rückkehr von Lichtgeräten, beendete oder gestörte Fahrplanfahrten, Messreihen und Updates, jeweils mit Zeit und Ergebnis; „nur Probleme“ filtert auf das, was nicht gelungen ist. Der Server behält die letzten 500 Einträge (`history.json` im Datenordner, nicht Teil der Datensicherung). REST: `GET /api/history`, `DELETE /api/history` (Admin).
@@ -447,7 +457,7 @@ Zugriff mit **Benutzername und Passwort**, zwei Rollen:
 | Rolle | Darf |
 |---|---|
 | **Benutzer** | Fahren, Weichen und Signale schalten, Licht schalten und dimmen, Fahrstraßen anfordern, Zielfahrten starten, Nothalt, Fahrplan und Stellwerk ansehen, Lok-Bilder ändern, eigenes Profil (Anzeigename, Passwort) und eigene Erfolge |
-| **Admin** | zusätzlich die ganze Verwaltung: Benutzer, Gleisbild, Plan der Anlage und Lichtgeräte, Regeln, Züge, Fahrplan, Kameras, CV-Programmierung, Netzwerk, Datensicherung, Automatismen, Zurücksetzen der Erfolge |
+| **Admin** | zusätzlich die ganze Verwaltung: Benutzer, Gleisbild, Plan der Anlage und Lichtgeräte, Regeln, Züge, Fahrplan, Kameras, CV-Programmierung, Netzwerk, MQTT-Zugänge, Datensicherung, Automatismen, Zurücksetzen der Erfolge |
 
 - **Erster Start:** Gibt es keine `users.json` und ist `OPENSTELLWERK_PASSWORD` gesetzt, entsteht der Admin `admin` mit diesem Passwort (einmalige Neuanmeldung). Danach gilt das Konto; `OPENSTELLWERK_PASSWORD` wird nicht mehr zum Anmelden benutzt. Läuft der Server nur lokal ohne Passwort und ohne Konten, ist alles offen wie bisher; das erste in der Verwaltung angelegte Konto wird Admin und schaltet die Anmeldung ein.
 - **Verwaltung → Anlage → Benutzer** (Admin): anlegen, Rolle ändern, sperren, Passwort setzen, löschen. Der letzte aktive Admin lässt sich nicht löschen, sperren oder herabstufen. Rollenwechsel und Sperren wirken sofort.

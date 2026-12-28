@@ -10,6 +10,7 @@ import { BoostersTab, ClockTab, DeviceTab, RmBusTab } from "./devices";
 import { LayoutEditorPage } from "./layout";
 import { LoadFailed } from "./load-failed";
 import { LayoutRulesPage } from "./layout-rules";
+import { MqttPage } from "./mqtt";
 import { CalibrationPage } from "./calibration";
 import { HistoryPage, UpdatePage } from "./system";
 import { DetectorsTab, LocoNetTab, RailComTab } from "./monitors";
@@ -35,11 +36,11 @@ const LightDevicesPage = lazy(() => import("./light-devices").then((m) => ({ def
 
 export type AdminPage =
   | "station" | "network" | "update" | "history" | "layout" | "scenery" | "lightDevices" | "rules" | "trains" | "locos" | "timetable" | "cameras" | "users" | "achievements" | "backup" | "cv" | "calibration" | "rmbus" | "clock" | "boosters" | "device"
-  | "railcom" | "loconet" | "detectors" | "monitor" | "system";
+  | "railcom" | "loconet" | "detectors" | "monitor" | "system" | "mqtt";
 
 /** The administration area, grouped; the order here is the order in the navigation. */
 export const ADMIN_GROUPS: { title: string; icon: IconName; pages: [AdminPage, string][] }[] = [
-  { title: "Verbindung", icon: "connection", pages: [["station", "Zentrale und Demo"], ["network", "Netzwerk"], ["update", "Update"], ["system", "Systemstatus"]] },
+  { title: "Verbindung", icon: "connection", pages: [["station", "Zentrale und Demo"], ["network", "Netzwerk"], ["mqtt", "MQTT-Zugänge"], ["update", "Update"], ["system", "Systemstatus"]] },
   { title: "Anlage", icon: "layout", pages: [["layout", "Gleisbild bearbeiten"], ["rules", "Regeln"], ["trains", "Züge"], ["locos", "Loks suchen"], ["timetable", "Fahrplan"], ["cameras", "Kameras einrichten"], ["users", "Benutzer"], ["achievements", "Erfolge"], ["backup", "Datensicherung"]] },
   { title: "Licht", icon: "light", pages: [["scenery", "Plan bearbeiten"], ["lightDevices", "Lichtgeräte"]] },
   { title: "Programmieren", icon: "program", pages: [["cv", "CV-Programmierung"], ["calibration", "Einmessen"]] },
@@ -56,7 +57,7 @@ const HAS_OWN_HEADING: AdminPage[] = ["station", "update", "history", "layout", 
 /** A Z21 offers everything; zLink boosters/decoders (behind a 10838 Z21 pro LINK) only a small part of the protocol. */
 export function adminPages(state?: StationState): AdminPage[] {
   const kind = state?.hw?.kind;
-  const always: AdminPage[] = ["station", "update", "system", "history", "cameras", "users", "achievements", "backup", "monitor", "scenery", "lightDevices"];
+  const always: AdminPage[] = ["station", "update", "system", "history", "cameras", "users", "achievements", "backup", "monitor", "scenery", "lightDevices", "mqtt"];
   if (!state?.connected) return [...always, ...(state ? (["layout", "rules", "trains", "timetable"] as AdminPage[]) : [])];
   if (kind === "booster") return [...always, "device"];
   if (kind === "decoder") return [...always, "device", "cv"];
@@ -312,6 +313,7 @@ export function AdminView({ me, state, wire, watchWire, loconet, clearWire, clea
           {current === "cameras" && <CamerasTab cameras={cameras} reload={reloadCameras} run={run} />}
           {current === "update" && <UpdatePage run={run} />}
           {current === "system" && <SystemStatusPage />}
+          {current === "mqtt" && <MqttPage run={run} />}
           {current === "history" && <HistoryPage run={run} />}
           {current === "users" && <UsersPage me={me} run={run} />}
           {current === "achievements" && <AchievementsPanel view={state?.achievements} run={run} />}

@@ -19,7 +19,7 @@ const KIND: Record<string, string> = {
   verbindung: "Verbindung", fahrstrasse: "Fahrstraße", zielfahrt: "Zielfahrt", fahrautomat: "Fahrautomat", regel: "Regel",
   fahrplan: "Fahrplan", einmessen: "Einmessen", cv: "CV-Werte", update: "Update", licht: "Licht", mqtt: "MQTT", system: "System",
 };
-const dateTime = (ts: number) => new Date(ts).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+export const dateTime = (ts: number) => new Date(ts).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 /** true, solange eine Installation läuft (dann wird der Stand oft abgefragt). */
 export const updateBusy = (v?: UpdateView) => !!v && v.phase !== "idle" && v.phase !== "failed";

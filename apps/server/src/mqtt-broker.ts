@@ -14,6 +14,8 @@ type Mode = "off" | "local" | "lan";
 interface MqttConfig { mode: Mode; port: number; devices: Account[] }
 export interface MqttDeviceView {
   name: string; kind: AccessKind; online: boolean; address?: string;
+  /** Seit wann verbunden. */
+  since?: number;
   /** Letzte angenommene und letzte verworfene Meldung, seit der Server läuft. */
   last?: Mark; refused?: Mark;
 }
@@ -86,7 +88,7 @@ export class MqttBroker {
   /** Nachrichten an den laufenden Worker; `Seen.received` hinkt hinterher, solange er nicht alle kennt. */
   private sent = 0;
   private password?: string;
-  private online = new Map<string, string>();
+  private online = new Map<string, { address: string; since?: number }>();
   private seen = new Map<string, { last?: Mark; refused?: Mark }>();
   private refusedLogged = new Map<string, number>();
   private denied?: Denied;
@@ -120,8 +122,8 @@ export class MqttBroker {
       ...(this.problem ? { problem: this.problem } : {}),
       ...(this.denied ? { denied: this.denied } : {}),
       devices: devices.map(({ name, kind }) => {
-        const address = this.online.get(name);
-        return { name, kind, online: address !== undefined, ...(address ? { address } : {}), ...this.seen.get(name) };
+        const connection = this.online.get(name);
+        return { name, kind, online: !!connection, ...connection, ...this.seen.get(name) };
       }),
     };
   }
@@ -287,10 +289,10 @@ export class MqttBroker {
     if (m.received !== this.sent) return; // überholt; nach jeder Nachricht folgt ein neuer Stand
     this.denied = m.denied;
     this.online.clear();
-    for (const { name, address, last, refused } of m.devices) {
+    for (const { name, address, since, last, refused } of m.devices) {
       const before = this.seen.get(name);
       this.seen.set(name, { ...before, ...(last ? { last } : {}), ...(refused ? { refused } : {}) });
-      if (address) this.online.set(name, address);
+      if (address) this.online.set(name, { address, since });
       if (refused && refused.at !== before?.refused?.at) this.logRefused(name, refused);
     }
   }

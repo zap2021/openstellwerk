@@ -42,7 +42,7 @@ export interface Seen {
   type: "seen";
   /** So viele Nachrichten hatte der Worker verarbeitet. Fehlt ihm noch eine, ist dieser Stand überholt. */
   received: number;
-  devices: { name: string; address?: string; last?: Mark; refused?: Mark }[];
+  devices: { name: string; address?: string; since?: number; last?: Mark; refused?: Mark }[];
   denied?: Denied;
 }
 export type FromWorker = { type: "listening" } | { type: "failed"; code: string } | Seen;

@@ -31,7 +31,7 @@ const remote = (socket: net.Socket) => plainAddress(socket.remoteAddress);
 
 let accounts = new Map(setup.accounts.map((a) => [a.name, a]));
 const logins = new WeakMap<Client, Login>();
-const online = new Map<string, Map<Client, string>>();
+const online = new Map<string, Map<Client, { address: string; since: number }>>();
 const seen = new Map<string, { last?: Mark; refused?: Mark }>();
 /** Was ein Zugang gerade noch senden darf, je Thema. */
 const budgets = new Map<string, Map<string, { left: number; at: number }>>();
@@ -45,7 +45,7 @@ function changed(): void {
   timer ??= setTimeout(() => {
     timer = undefined;
     const names = new Set([...online.keys(), ...seen.keys()]);
-    post({ type: "seen", received, denied, devices: [...names].map((name) => ({ name, address: [...(online.get(name)?.values() ?? [])].at(-1), ...seen.get(name) })) });
+    post({ type: "seen", received, denied, devices: [...names].map((name) => ({ name, ...[...(online.get(name)?.values() ?? [])].at(-1), ...seen.get(name) })) });
   }, REPORT_MS);
 }
 function mark(name: string, what: "last" | "refused", topic: string, why?: "tooBig" | "tooFast"): void {
@@ -109,8 +109,8 @@ const aedes = await Aedes.createBroker({
     logins.set(client, account);
     if (!server) {
       // Schon hier und nicht erst bei „clientReady“: Sonst entginge ein Gerät dem Trennen, das sich gerade anmeldet.
-      const list = online.get(username) ?? new Map<Client, string>();
-      online.set(username, list.set(client, address));
+      const list = online.get(username) ?? new Map<Client, { address: string; since: number }>();
+      online.set(username, list.set(client, { address, since: Date.now() }));
       socket.once("close", () => { list.delete(client); changed(); });
       changed();
     }
