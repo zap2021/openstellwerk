@@ -6,7 +6,7 @@ import { LoadFailed } from "./load-failed";
 import { agreed, inOrder, waiting } from "./mqtt";
 import { dateTime } from "./system";
 import { useUnsaved } from "./unsaved";
-import { fitRect, hitPoint, insertAfter, MAX_CORNERS, part, reveal, scrollFor, shapeProblem, toRelative, zoneLabel, type P } from "./zone-shape";
+import { fitRect, hitPoint, insertAfter, MAX_CORNERS, mouseReleased, part, pinchPhase, reveal, scrollFor, shapeProblem, toRelative, zoneLabel, type P } from "./zone-shape";
 import { ZoomBar } from "./zoom-bar";
 
 /*
@@ -72,8 +72,19 @@ export function zoneChoices(zones: Zone[], /** fehlt, solange nicht geladen */ c
 
 /* ---------- Laden ---------- */
 
+/** Ändert sich, sobald im Zustand andere Zonen stehen: andere Zonen, anderer Modus oder eine neue Änderungsnummer des Servers. */
+export const zonesKey = (live: { cameraZones?: { id: string; mode: string }[]; zonesRev?: number } | undefined) => JSON.stringify([live?.zonesRev, live?.cameraZones?.map((z) => [z.id, z.mode])]);
+
+/** Hinweis am offenen Entwurf, wenn die Zone auf dem Server nicht mehr so aussieht wie beim Öffnen. */
+export function staleNote(zones: Zone[], base: Draft): string | undefined {
+  if (!base.id) return undefined;
+  const now = zones.find((z) => z.id === base.id);
+  if (!now) return "Diese Zone wurde inzwischen auf einem anderen Gerät gelöscht.";
+  return sameZone(now, base) ? undefined : "Diese Zone wurde inzwischen auf einem anderen Gerät geändert. Beim Speichern fragt dich die Seite, ob du sie überschreibst.";
+}
+
 /** Zonen vom Server; neu geladen wird, sobald im Zustand andere Zonen stehen. */
-function useZones(live: Pick<StationState, "cameraZones"> | undefined) {
+function useZones(live: (Pick<StationState, "cameraZones"> & { zonesRev?: number }) | undefined) {
   const [zones, setZones] = useState<Zone[]>();
   const [error, setError] = useState<string>();
   const [order] = useState(inOrder);
@@ -81,7 +92,7 @@ function useZones(live: Pick<StationState, "cameraZones"> | undefined) {
     const valid = order.ask();
     return api<Zone[]>("GET", "/api/zones").then((z) => { if (valid()) { setZones(z); setError(undefined); } }, (e) => { if (valid()) setError((e as Error).message); });
   }, [order]);
-  const key = JSON.stringify(live?.cameraZones?.map((z) => [z.id, z.mode]));
+  const key = zonesKey(live);
   useEffect(() => { void load(); }, [load, key]);
   /** Nach einer Änderung: Was vorher abgefragt wurde, ist überholt. */
   const reload = useCallback(() => { order.outdate(); return load(); }, [order, load]);
@@ -234,9 +245,12 @@ function Stage({ still, label, describedBy, zones, state, draft, selected, pick,
   };
   const down = (e: PointerEvent) => {
     const start: P = [e.clientX, e.clientY], r = svg.current!.getBoundingClientRect();
+    // Die Maus ist unten, also ist eine Mausgeste, die noch läuft, übrig geblieben (Loslassen außerhalb des Bildes).
+    if (e.pointerType === "mouse" && gesture.current && gesture.current.kind !== "pinch") undo();
     if (e.pointerType === "touch") {
+      const before = fingers.current.size;
       fingers.current.set(e.pointerId, start);
-      if (fingers.current.size === 2) {
+      if (pinchPhase(before, fingers.current.size) === "start") {
         undo();
         for (const id of fingers.current.keys()) svg.current!.setPointerCapture(id);
         const { middle, spread } = between();
@@ -266,6 +280,7 @@ function Stage({ still, label, describedBy, zones, state, draft, selected, pick,
     const g = gesture.current, at: P = [e.clientX, e.clientY];
     if (fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, at);
     if (!g) return;
+    if (g.kind !== "pinch" && g.id === e.pointerId && mouseReleased(e)) { undo(); return; }
     if (g.kind === "pinch") {
       if (fingers.current.size !== 2) return;
       const { middle, spread } = between(), f = frame.current!.getBoundingClientRect(), next = Math.min(MAX_ZOOM, Math.max(1, g.zoom * spread / g.spread));
@@ -287,10 +302,19 @@ function Stage({ still, label, describedBy, zones, state, draft, selected, pick,
     change(g.points, g.at);
   };
   const end = (e: PointerEvent, how: "up" | "cancel" | "lost") => {
+    const before = fingers.current.size;
     fingers.current.delete(e.pointerId);
     const g = gesture.current;
     if (!g) return;
-    if (g.kind === "pinch") { if (fingers.current.size < 2) gesture.current = undefined; return; }
+    if (g.kind === "pinch") {
+      const phase = pinchPhase(before, fingers.current.size);
+      if (phase === "end") gesture.current = undefined;
+      else if (phase === "start") { // aus drei wurden zwei: neu ansetzen, sonst springt das Bild
+        const { middle, spread } = between();
+        gesture.current = { kind: "pinch", spread, zoom, spot: toRelative({ x: middle[0], y: middle[1] }, svg.current!.getBoundingClientRect()) };
+      }
+      return;
+    }
     if (g.id !== e.pointerId) return;
     if (how === "cancel") { undo(); return; }
     gesture.current = undefined;
@@ -434,6 +458,7 @@ export function ZonesPage({ state, run, toPage }: { state?: StationState; run: R
     </section>
   );
 
+  const stale = edit && staleNote(zones, edit.base);
   const web = camera?.kind === "iframe", corners = draft?.polygon ?? [];
   const nameMissing = !!draft && !draft.name.trim(), shape = draft && shapeProblem(corners), full = refused && corners.length >= MAX_CORNERS;
   const groups = [...cameras, ...[...new Set(zones.map((z) => z.cameraId))].filter((id) => !cameras.some((c) => c.id === id)).map((id) => ({ id, name: "Kamera gibt es nicht mehr" }))]
@@ -502,6 +527,7 @@ export function ZonesPage({ state, run, toPage }: { state?: StationState; run: R
               </div>
               <p className="hint">{MODES.find(([id]) => id === draft.mode)![2]}</p>
               {nameMissing && <p className="hint warn">Gib der Zone einen Namen.</p>}
+              {stale && <p className="hint warn" role="status">{stale}</p>}
               <div className="row tight">
                 <button type="submit" className="cta" disabled={!dirty || !!shape || nameMissing} {...waiting(busy)}>Speichern</button>
                 <button type="button" {...waiting(busy)} onClick={() => { if (!busy) void mayDrop().then((yes) => { if (yes) close(); }); }}>{dirty ? "Verwerfen" : "Schließen"}</button>

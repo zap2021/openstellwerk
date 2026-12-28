@@ -102,6 +102,9 @@ function SecretBox({ secret, view, close }: { secret: Secret; view: MqttView; cl
   );
 }
 
+/** Nicht verlassen, solange ein Passwort angezeigt wird oder gerade erzeugt wird. */
+export const holding = (shown: number, asking: number) => shown > 0 || asking > 0;
+
 /** Verwaltung → MQTT-Zugänge: Wer darf sich von wo anmelden, und was kommt an. */
 export function MqttPage({ run }: { run: Run }) {
   const [view, setView] = useState<MqttView>();
@@ -112,7 +115,9 @@ export function MqttPage({ run }: { run: Run }) {
   const [secrets, setSecrets] = useState<Secret[]>([]);
   const list = useRef<HTMLHeadingElement>(null);
   const chosen = useRef<HTMLButtonElement>(null);
-  useUnsaved(secrets.length > 0);
+  /** Laufende Anfragen nach einem Passwort: Die Antwort ist die einzige Gelegenheit, es zu sehen. */
+  const [asking, setAsking] = useState(0);
+  useUnsaved(holding(secrets.length, asking));
   const [order] = useState(inOrder);
   const load = useCallback(() => {
     const valid = order.ask();
@@ -139,11 +144,16 @@ export function MqttPage({ run }: { run: Run }) {
     if (lost && n && !await agreed(`${lost} ${who} getrennt.`)) return;
     await act(() => api("PUT", "/api/mqtt", patch).then(() => { if (patch.port !== undefined) setPort(undefined); }));
   };
+  /** Wie `act`, aber der Schutz vor dem Verlassen gilt schon, bis das Passwort da ist. */
+  const ask = async (p: () => Promise<unknown>) => {
+    setAsking((n) => n + 1);
+    try { await act(p); } finally { setAsking((n) => n - 1); }
+  };
   const reveal = (s: Secret) => setSecrets((all) => [s, ...all.filter((x) => x.name !== s.name)]);
   const hide = (n: string) => { setSecrets((all) => all.filter((x) => x.name !== n)); list.current?.focus(); };
   const renew = async (d: Device) => {
     if (!busy && await agreed(`Neues Passwort für „${d.name}“? Das bisherige gilt sofort nicht mehr${d.online ? ", das Gerät wird getrennt" : ""}. Trag danach das neue am Gerät ein.`))
-      await act(() => api<Secret>("POST", `/api/mqtt/devices/${d.name}/password`).then(reveal));
+      await ask(() => api<Secret>("POST", `/api/mqtt/devices/${d.name}/password`).then(reveal));
   };
   const remove = async (d: Device) => {
     if (!busy && await agreed(`Zugang „${d.name}“ löschen? ${d.online ? "Das Gerät wird getrennt und" : "Das Gerät"} kann sich nicht mehr anmelden.`))
@@ -221,7 +231,7 @@ export function MqttPage({ run }: { run: Run }) {
 
       <form className="panel" onSubmit={(e) => {
         e.preventDefault();
-        if (nameOk && !taken && !busy) void act(() => api<Secret>("POST", "/api/mqtt/devices", { name, kind: "vision" }).then((s) => { reveal(s); setName(""); }));
+        if (nameOk && !taken && !busy) void ask(() => api<Secret>("POST", "/api/mqtt/devices", { name, kind: "vision" }).then((s) => { reveal(s); setName(""); }));
       }}>
         <h2>Neuer Zugang</h2>
         <div className="account-form">
