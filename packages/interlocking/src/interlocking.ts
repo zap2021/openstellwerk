@@ -101,6 +101,9 @@ export class Interlocking {
     return [...this.active.values()].map(({ routeId, status, since, message }) => ({ routeId, status, since, ...(message ? { message } : {}) }));
   }
 
+  /** Blocks of a requested route; empty when the route is not requested. */
+  routeBlocks(routeId: string): string[] { return [...(this.active.get(routeId)?.blocks ?? [])]; }
+
   /** Which route holds a tile (turnout, signal or track) locked, if any. Callers use it to refuse manual switching. */
   lockedBy(tileId: string): string | undefined {
     for (const a of this.active.values()) {

@@ -7,12 +7,15 @@ const layout = {
   tiles: [
     { id: "t1", x: 0, y: 0, kind: "straight", rot: 0, feedback: { bus: "rbus", module: 1, input: 1 } },
     { id: "t2", x: 1, y: 0, kind: "straight", rot: 0, feedback: { bus: "rbus", module: 1, input: 2 } },
+    { id: "t3", x: 2, y: 0, kind: "straight", rot: 0, feedback: { bus: "rbus", module: 1, input: 3 } },
   ],
-  routes: [{ id: "r1", name: "1 nach 2", from: "b1", to: "b2", steps: [] }, { id: "open", name: "ohne Ziel", from: "b1", steps: [] }],
-  blocks: [{ id: "b1", name: "Gleis 1", tileIds: ["t1"] }, { id: "b2", name: "Gleis 2", tileIds: ["t2"] }],
+  routes: [{ id: "r1", name: "1 nach 2", from: "b1", to: "b2", steps: [] }, { id: "open", name: "ohne Ziel", from: "b1", steps: [] }, { id: "r3", name: "1 nach 3", from: "b1", to: "b3", steps: [] }],
+  blocks: [{ id: "b1", name: "Gleis 1", tileIds: ["t1"] }, { id: "b2", name: "Gleis 2", tileIds: ["t2"] }, { id: "b3", name: "Gleis 3", tileIds: ["t3"] }],
 } as unknown as Layout;
 
 const live = (b1: boolean, b2: boolean, connected = true) => ({ connected, turnouts: {}, extAccessories: {}, rmbus: [{ module: 1, inputs: [b1, b2] }], loconetDetectors: [], canDetectors: [] });
+/** Melder 1 bis 3; `undefined` = der Melder meldet nichts */
+const liveIn = (...inputs: (boolean | undefined)[]) => ({ connected: true, turnouts: {}, extAccessories: {}, rmbus: [{ module: 1, inputs: inputs as boolean[] }], loconetDetectors: [], canDetectors: [] });
 const order = (o: Partial<DriveOrder> = {}): DriveOrder => ({ trainId: "t", address: 3, routeId: "r1", forward: true, speed: 60, stopDelayMs: 1000, ...o });
 const loco = (o: Partial<LocoInfo> = {}): LocoInfo => ({ address: 3, steps: 128, busy: false, forward: true, speed: 60, emergencyStop: false, functions: [], ...o });
 
@@ -24,6 +27,7 @@ function setup() {
   const driver = new AutoDriver({
     layout: () => layout,
     routeStatus: () => status,
+    routeBlocks: (id) => (status === undefined ? [] : id === "r3" ? ["b1", "b2", "b3"] : id === "open" ? ["b1"] : ["b1", "b2"]),
     drive: (a, s, f) => { sent.push(`${a} ${s} ${f ? "v" : "r"}`); },
     now: () => t,
     arrived: (o) => { arrived.push(o.trainId); },
@@ -154,6 +158,89 @@ describe("AutoDriver", () => {
     expect(arrived).toEqual([]);
     driver.onState(live(false, true));
     expect(sent).toEqual(["3 60 v", "3 20 v", "3 60 v"]);
+  });
+
+  it("stops at once when the target block stops reporting while the train drives", () => {
+    const { driver, sent, route, arrived } = setup();
+    driver.assign(order());
+    route("set");
+    driver.onState(live(true, false));
+    route("running");
+    driver.onState(liveIn(true, false)); // fine
+    driver.onState(liveIn(true, undefined)); // the detector of the target block falls silent
+    expect(sent).toEqual(["3 60 v", "3 0 v"]);
+    expect(arrived).toEqual([]);
+    expect(driver.view().results[0]).toMatchObject({ ok: false, text: "Block „Gleis 2“ meldet nichts mehr" });
+    driver.onState(liveIn(true, true)); // reporting again: no new command, no arrival
+    expect(sent).toEqual(["3 60 v", "3 0 v"]);
+  });
+
+  it("stops when an intermediate block stops reporting, and tells the giver", () => {
+    const gave: string[] = [];
+    let status: string | undefined = "running";
+    const sent: string[] = [];
+    const driver = new AutoDriver({ layout: () => layout, routeStatus: () => status, routeBlocks: () => ["b1", "b2", "b3"], drive: (a, s) => { sent.push(`${a} ${s}`); }, gaveUp: (_o, t) => { gave.push(t); } });
+    driver.assign(order({ routeId: "r3" }));
+    driver.onState(liveIn(true, false, false));
+    driver.onState(liveIn(false, undefined, false));
+    expect(sent).toEqual(["3 60", "3 0"]);
+    expect(gave).toEqual(["Block „Gleis 2“ meldet nichts mehr"]);
+    status = undefined;
+  });
+
+  it("stops while braking when a block stops reporting", () => {
+    const { driver, sent, arrived, route, tick } = setup();
+    driver.assign(order());
+    route("set");
+    driver.onState(live(true, false));
+    route("running");
+    driver.onState(live(true, true)); // arrived, creeping
+    expect(sent).toEqual(["3 60 v", "3 20 v"]);
+    driver.onState(liveIn(true, undefined));
+    expect(sent).toEqual(["3 60 v", "3 20 v", "3 0 v"]);
+    tick(2000); // the creep timer is gone: no second stop, no arrival
+    expect(sent).toHaveLength(3);
+    expect(arrived).toEqual([]);
+    expect(driver.view().results[0]!.text).toMatch(/meldet nichts mehr/);
+  });
+
+  it("while braking, a released route (no blocks any more) changes nothing: the creep ends as planned", () => {
+    const { driver, sent, arrived, route, tick } = setup();
+    driver.assign(order());
+    route("set");
+    driver.onState(live(true, false));
+    driver.onState(live(true, true));
+    route(undefined);
+    driver.onState(liveIn(undefined, undefined));
+    tick(1000);
+    expect(sent).toEqual(["3 60 v", "3 20 v", "3 0 v"]);
+    expect(arrived).toEqual(["t"]);
+  });
+
+  it("a route without a target block keeps working, and a route that ends right now still arrives", () => {
+    const { driver, sent, arrived, route } = setup();
+    driver.assign(order({ routeId: "open", stopDelayMs: 0 }));
+    route("running");
+    driver.onState(liveIn(true));
+    route(undefined);
+    driver.onState(liveIn(undefined, undefined)); // route over: no blocks, old behaviour
+    expect(sent).toEqual(["3 60 v", "3 0 v"]);
+    expect(driver.view().results[0]!.ok).toBe(true);
+    const s2 = setup();
+    s2.driver.assign(order({ stopDelayMs: 0 }));
+    s2.route("running");
+    s2.driver.onState(liveIn(true, false));
+    s2.route(undefined);
+    s2.driver.onState(liveIn(false, true)); // the target is reached as the route ends
+    expect(s2.arrived).toEqual(["t"]);
+    expect(arrived).toEqual(["t"]);
+  });
+
+  it("leaves a loco alone that is driven by hand (no order)", () => {
+    const { driver, sent, route } = setup();
+    route("running");
+    driver.onState(liveIn(true, undefined));
+    expect(sent).toEqual([]);
   });
 
   it("a route without a target block ends when the route completes", () => {

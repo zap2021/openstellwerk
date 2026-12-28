@@ -303,7 +303,7 @@ const trainName = (id: string) => trains.get(id)?.name ?? id;
 const routeStatus = (id: string) => box.routeStates().find((r) => r.routeId === id)?.status;
 const driver = new AutoDriver({
   gaveUp: (o, text) => journeys.handOver(o.trainId, text),
-  layout: () => box.get(), routeStatus, drive: (a, sp, f) => station.driveDirect(a, sp, f), changed: later,
+  layout: () => box.get(), routeStatus, routeBlocks: (id) => box.routeBlocks(id), drive: (a, sp, f) => station.driveDirect(a, sp, f), changed: later,
   log: (o, text, ok) => history.add("fahrautomat", `${trainName(o.trainId)} (Lok ${o.address}) auf „${routeName(o.routeId)}“: ${text}`, ok),
 });
 // Reglerbefehle (REST) für eine Lok, die der Server gerade selbst fährt, wirken sofort: Stopp bleibt dort ein sofortiger Halt.

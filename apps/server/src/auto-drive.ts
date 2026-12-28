@@ -12,6 +12,7 @@ import { cmPerSec, type Calibration } from "./calibration.js";
  *  - Hält der Bediener die Lok an, wechselt er die Richtung oder löst er den Lok-Nothalt aus, lässt der Automat die
  *    Lok los und fährt nicht wieder an. Ändert der Bediener nur die Geschwindigkeit, hält der Automat trotzdem im Ziel.
  *  - Fällt die Gleisspannung weg (Aus, Nothalt, Kurzschluss), enden alle Aufträge; beim Einschalten fährt nichts von selbst los.
+ *  - Meldet ein Block der Fahrstraße nichts mehr (Melder oder Kamera fällt aus), hält die Lok sofort.
  *  - Erreicht die Lok das Ziel nicht in der vorgegebenen Zeit, hält sie an.
  *  - Ohne Verbindung enden alle Aufträge (es lässt sich nichts mehr befehlen).
  */
@@ -35,6 +36,8 @@ export interface DriveDeps {
   layout(): Layout;
   /** Status der Fahrstraße in der Sicherung; undefined = nicht (mehr) angefordert */
   routeStatus(routeId: string): string | undefined;
+  /** Blöcke einer angeforderten Fahrstraße; leer, wenn sie nicht (mehr) angefordert ist */
+  routeBlocks(routeId: string): string[];
   /** Fahrbefehl; speed 0 = normaler Halt mit der Bremsverzögerung des Decoders */
   drive(address: number, speed: number, forward: boolean): void;
   now?(): number;
@@ -150,6 +153,10 @@ export class AutoDriver {
         }
         continue;
       }
+      // Meldet ein Block der Fahrstraße nichts mehr (Melder oder Kamera ausgefallen), weiß niemand, wo die Lok ist: sofort halten.
+      // Auch beim Auslaufen im Ziel. Ist die Fahrstraße schon aufgelöst, hat sie keine Blöcke mehr: dann gilt das Übrige.
+      const silent = this.deps.routeBlocks(order.routeId).map((id) => (layout.blocks ?? []).find((b) => b.id === id)).find((b) => b && blockOccupied(layout, b, live) === undefined);
+      if (silent) { this.giveUp(job, `Block „${silent.name}“ meldet nichts mehr`, true); continue; }
       if (job.phase !== "driving") continue; // braking: the timer finishes it
 
       const target = route.to && route.to !== route.from ? (layout.blocks ?? []).find((b) => b.id === route.to) : undefined;

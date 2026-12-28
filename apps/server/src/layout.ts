@@ -335,6 +335,9 @@ export class SignalBox {
 
   routeStates(): RouteState[] { return this.il.states(); }
 
+  /** Blocks of a requested route (empty when it is not requested). */
+  routeBlocks(routeId: string): string[] { return this.il.routeBlocks(routeId); }
+
   /** Called on every station update. Frozen while disconnected: stale detector data must not release anything. */
   private evaluate() {
     if (!this.il.states().length) { this.stopTicker(); return; }

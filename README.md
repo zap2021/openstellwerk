@@ -245,6 +245,7 @@ Unter **Fahren → Einstellungen** (Feld „Beschleunigung“) stellst du je Lok
 
 - Fahrdaten je Zug (Verwaltung → Züge): Fahrstufe (Standard 40), Kriechzeit im Zielblock (Standard 1,5 s) und optional ein Halteweg in cm. Im Zielblock fährt die Lok mit einem Drittel der Fahrstufe (mindestens Stufe 8) weiter und hält dann.
 - Störung oder Auflösung der Fahrstraße unterwegs: Die Lok hält sofort. Erreicht sie das Ziel nicht in 5 Minuten, hält sie ebenfalls.
+- Meldet ein Block der Fahrstraße nichts mehr (Melder ausgefallen, Verbindung zum Melder weg), hält die Lok sofort, auch beim Auslaufen im Zielblock. Ein solcher Halt zählt wie eine Störung: Der Zug wird nicht von selbst wieder losgeschickt.
 - Hältst du die Lok am Fahrregler an, wechselst die Richtung oder löst den Lok-Nothalt aus, lässt der Automat die Lok los und fährt nicht wieder an. Änderst du nur die Geschwindigkeit, hält er trotzdem im Ziel.
 - Bei ausgeschalteter Gleisspannung, Nothalt oder Kurzschluss enden alle Aufträge. Beim Einschalten fährt nichts von selbst los, auch keine Fahrplanabfahrt, die in dieser Zeit fällig war.
 - Beim Trennen, beim Wechsel der Zentrale und beim Beenden oder Neustart des Servers hält jede Lok an, die der Server gefahren hat. Stürzt der Rechner ab oder fällt sein Strom aus, geht das nicht: Dann hilft der Nothalt an der Zentrale.

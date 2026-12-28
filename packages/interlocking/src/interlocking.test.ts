@@ -48,6 +48,15 @@ describe("requesting a route", () => {
     expect(il.step(live({ turnouts: { 1: "p1" } }), 100)).toEqual([]); // w2 not reported yet: signal stays at Halt
   });
 
+  it("names the blocks of a requested route, and none for a route that is not requested", () => {
+    const il = new Interlocking(layout);
+    expect(il.routeBlocks("r1")).toEqual([]);
+    il.request("r1", live(), 0);
+    expect(il.routeBlocks("r1")).toEqual(expect.arrayContaining(["b1", "b2"]));
+    il.release("r1");
+    expect(il.routeBlocks("r1")).toEqual([]);
+  });
+
   it("only sends commands for what is not in place already", () => {
     const il = new Interlocking(layout);
     expect(il.request("r1", live({ turnouts: { 1: "p1" } }), 0).commands).toEqual([{ type: "turnout", address: 2, output: 0 }]);
