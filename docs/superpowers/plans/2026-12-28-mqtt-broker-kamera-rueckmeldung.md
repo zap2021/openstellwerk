@@ -48,7 +48,7 @@ Nicht enthalten: die Erkennung selbst (Python, Modell, Tracking; eigener Plan), 
 { "type": "status", "online": true, "version": 1, "software": "kamera-melder 0.1.0", "session": "k3f9x2", "cameras": ["a1b2c3d4"] }
 // config
 { "type": "config", "version": 1, "revision": 7, "zones": [{ "id": "gleis1", "name": "Gleis 1", "cameraId": "a1b2c3d4", "mode": "occupancy", "polygon": [[0.12, 0.08], [0.41, 0.08], [0.41, 0.11]] }],
-  "locos": [{ "address": 23, "name": "BR 218" }], "reportMs": 1000, "timeoutMs": 3000, "maxAgeMs": 2000 }
+  "locos": [{ "address": 23, "name": "BR 218" }], "reportMs": 500, "timeoutMs": 3000, "maxAgeMs": 2000 }
 // drive
 { "type": "drive", "locos": [{ "address": 23, "speed": 40, "forward": true }] }
 // assign
@@ -71,12 +71,16 @@ Fehlercodes: `bad_message`, `unsupported_version`, `stale_revision`, `unknown_zo
 | `free`, Sicherheit ≥ 0,9, `basis: seen` | frei, wenn 1 s ununterbrochen so gemeldet; bis dahin bleibt der alte Zustand |
 | `unknown`, `free` < 0,9 oder nicht `seen` | unbekannt, wenn 1 s ununterbrochen so gemeldet; bis dahin bleibt der alte Zustand |
 | Zone fehlt im Report, Kamera `ok: false`, `ageMs` > 2000 | sofort unbekannt |
+| kein Nachweis der Pünktlichkeit (siehe unten) | `occupied` sofort belegt, alles andere sofort unbekannt, nie frei |
 | 3 s kein gültiger Report, Last Will, neue `session`, Verbindung zum Broker 3 s weg | alle Zonen der Quelle unbekannt |
 | Zone neu oder geändert | diese Zone sofort unbekannt |
 | Lokadresse mit Sicherheit ≥ 0,8 und in der Lokliste | übernommen; sonst belegt ohne Adresse |
 
 - Verworfen wird ein Report bei falscher `session`, nicht steigender `seq`, falscher `revision`, gespeicherter Zustellung (retain) oder mehr als 2 s Verspätung.
-- Verspätung: `now − uptimeMs` gegen den kleinsten bisherigen Wert dieser Sitzung. Dieser Wert darf je Sekunde um 1 ms steigen, sonst gälte nach einigen Stunden schon der Gangunterschied der Uhren als Verspätung.
+- `revision`: gilt je Quelle, wird von `VisionEval` vergeben, steigt streng und wird nie wiederverwendet, auch nicht nach einem Neustart des Servers. Neu vergeben wird sie bei neuer `session`, geänderten Zonen oder Lokliste, nach dem Verbinden mit dem Broker und für einen neuen Nachweis. Die Software nennt im Report die `revision` der zuletzt empfangenen `config`.
+- Nachweis der Pünktlichkeit: Kommt ein Report mit `revision` N zur Zeit T und ging N zur Zeit P hinaus, ist er höchstens T − P alt. Frei gibt es erst, wenn T − P ≤ 2 s einmal gelungen ist. Nach 3 s ohne gültigen Report oder Last Will braucht es einen neuen. Gelingt er nicht, folgt nach 5, 10, 20, dann alle 30 s eine neue `revision`, solange die Software meldet.
+- Verspätung: `now − uptimeMs` gegen `P − uptimeMs` des Nachweises, also eher zu groß als zu klein gerechnet. Der Bezug darf je Sekunde um 0,1 ms steigen (Gangunterschied der Uhren) und sinkt auf jeden kleineren Wert von `now − uptimeMs`.
+- Der Abstand der Reports ist 500 ms: Bei 1 s machte schon ein einzelner unsicherer Report die Zone unbekannt.
 - Modus `identity`: Die Zone liefert nur Lokadressen, und nur solange der Block durch andere Melder belegt ist. Sie macht einen Block weder belegt noch frei; ein Block nur mit solchen Zonen bleibt unbekannt.
 - Eine Kamera gehört einer Quelle. Meldet eine zweite sie, bekommt sie `camera_taken`, bis die erste 3 s geschwiegen hat.
 
@@ -157,7 +161,7 @@ Der Kern steht (`mqtt-broker.ts`, 27 Tests): Anmeldung, leere Sitzungen, getrenn
 ### Task 5: Auswertung als reine Zustandsmaschine
 **Files:** Create `apps/server/src/vision-eval.ts`, `vision-eval.test.ts`. Ohne MQTT, ohne Uhr: Zeit kommt als Parameter.
 
-**Interfaces — Produces:** `class VisionEval { constructor(limits?); setConfig(revision: number, zones: Zone[], locos: Set<number>): void; status(source: string, raw: unknown, now: number): VisionError[]; report(source: string, raw: unknown, retained: boolean, now: number): VisionError[]; gone(source: string): void; tick(now: number): void; zones(): CameraZoneState[]; sources(now): SourceView[] }`, `interface VisionError { code: …; seq?: number; message: string }`.
+**Interfaces — Produces:** `class VisionEval { constructor(revision: number, limits?); setConfig(zones: Zone[], locos: Set<number>): void; renew(): void; takeConfigs(now: number): { source: string; revision: number }[]; status(source: string, raw: unknown, now: number): VisionError[]; report(source: string, raw: unknown, retained: boolean, now: number): VisionError[]; gone(source: string): void; tick(now: number): void; zones(): CameraZoneState[]; sources(now): SourceView[] }`, `interface VisionError { code: …; seq?: number; message: string }`.
 
 - [ ] **Step 1:** Je Zeile der Tabelle „Auswertung je Zone“ ein Test mit den genauen Grenzen (0,9 / 0,8 / 1000 ms / 2000 ms / 3000 ms, jeweils knapp darunter und darüber). Dazu: belegt–frei–belegt im Wechsel von 300 ms bleibt belegt; `seq` gleich oder kleiner → verworfen; alte `revision` → `stale_revision`, Zustand unverändert; gespeicherter Report → keine Wirkung; fünf gestaute Reports mit `free` nach 5 s Pause → bleibt unbekannt und `late_report`; 12 h Betrieb mit Uhr +50 ppm → kein `late_report`; Report mit unsinnigem `vehicles` (Text, 10 000 Einträge) wirkt genauso wie ohne; zweite Quelle für dieselbe Kamera → `camera_taken`, nach 3 s Schweigen der ersten übernimmt sie.
 - [ ] **Step 2:** Test mit unbrauchbaren Eingaben (`null`, Zahl, `NaN`-Text, 10 000 Zonen, `address: 0`, `confidence: 2`): `bad_message`, nie eine Ausnahme, nie ein Zustand „frei“.

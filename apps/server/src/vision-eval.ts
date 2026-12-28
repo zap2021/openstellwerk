@@ -5,6 +5,10 @@ import type { CameraZoneState } from "@openstellwerk/protocol";
  * Reine Zustandsmaschine: `now` ist eine stetig steigende Zeit in Millisekunden, nichts hier liest eine Uhr oder startet einen Zeitgeber.
  * Ein falsches „frei“ kann zwei Züge in denselben Block schicken. Deshalb gilt im Zweifel unbekannt, und frei wird
  * eine Zone nur durch zwei gültige Reports im Abstand von mindestens 1 s, nie dadurch, dass Zeit vergeht.
+ *
+ * Wie alt ein Report ist, zeigt die `revision`: Jede wird nur einmal vergeben, und wer sie nennt, muss die config schon
+ * haben. Kommt er zur Zeit T und ging die config zur Zeit P hinaus, ist er höchstens T − P alt. Erst dieser Nachweis
+ * erlaubt „frei“ und legt fest, wie `uptimeMs` zur Zeit des Servers steht. Ohne ihn gibt es nur belegt oder unbekannt.
  */
 
 export interface Zone { id: string; name: string; cameraId: string; mode: "occupancy" | "identity"; polygon: [number, number][] }
@@ -21,15 +25,18 @@ export interface SourceView {
   problem?: string;
 }
 
-const LIMITS = {
+export const VISION_LIMITS = {
+  /** Abstand der Reports, den die config verlangt: Ein einzelner unsicherer bleibt so unter `holdMs`. */
+  reportMs: 500,
   /** So lange muss frei oder unsicher ununterbrochen gemeldet sein, bis es gilt. */
   holdMs: 1000,
   /** So lange ohne gültigen Report, und die Zonen der Quelle sind unbekannt. */
   timeoutMs: 3000,
   /** Älter darf ein Bild nicht sein und später ein Report nicht kommen. */
   maxAgeMs: 2000,
-  /** So lange muss das Verhältnis der Uhren feststehen, bevor etwas frei wird (siehe `delayed`). */
-  settleMs: 3000,
+  /** Gelingt der Nachweis nicht, folgt nach dieser Zeit eine neue revision, danach in wachsenden Abständen. */
+  proofMs: 5000,
+  proofMaxMs: 30_000,
   freeConfidence: 0.9,
   locoConfidence: 0.8,
 };
@@ -41,10 +48,10 @@ const MAX_LOCOS = 50;
 const MAX_ID = 64;
 const MAX_TEXT = 200;
 const ERROR_MS = 1000;
-/** Der Maßstab darf je Sekunde um 1 ms steigen, sonst gälte der Gangunterschied der Uhren irgendwann als Verspätung. */
-const DRIFT = 1 / 1000;
-/** Sinkt der Maßstab um mehr, kamen die Reports davor aus einem Stau. */
-const JITTER_MS = 200;
+/** So viel darf der Bezug der Uhren je Millisekunde steigen: Gangunterschied zweier Quarze. Größerer führt zu einem neuen Nachweis. */
+const DRIFT = 1e-4;
+/** Eilt die Uhr des Geräts um mehr voraus, ist sie gesprungen. */
+const JUMP_MS = 200;
 
 type Loco = CameraZoneState["locos"][number];
 
@@ -72,22 +79,18 @@ interface Source {
   lastReportAt?: number;
   /** Wie `lastReportAt`, fehlt aber nach Ausfall oder neuer Sitzung. */
   validAt?: number;
-  clock?: Clock;
+  /** Zuletzt vergebene revision und wann; fehlt sie, ist eine neue fällig. */
+  revision?: number;
+  sentAt: number;
+  /** Seitdem kam ein Report dieser Sitzung. */
+  answered: boolean;
+  retryMs: number;
+  proven: boolean;
+  /** `now − uptimeMs` eines Reports ohne Verspätung, eher zu klein als zu groß; `baseAt` ist der letzte Report. */
+  base?: number;
+  baseAt: number;
   problem?: string;
   errorAt: Map<VisionErrorCode, number>;
-}
-
-/** Verhältnis der Uhren, jeweils `now − uptimeMs`; kleiner heißt pünktlicher. */
-interface Clock {
-  base: number;
-  /** Letzter Report, auch ein verspäteter. */
-  at: number;
-  late: boolean;
-  /** Maßstab bei Beginn der Bestätigung und deren Beginn. */
-  settled: number;
-  settledAt: number;
-  /** Höchster Maßstab, nach dem Reports angenommen wurden. */
-  trusted: number;
 }
 
 interface ZoneReport { id: string; state: "occupied" | "free" | "unknown"; locos: { address: number; direction: Loco["direction"]; confidence: number }[] }
@@ -112,7 +115,7 @@ const confidence = (v: unknown) => (v === undefined ? 0 : number(v, 1, "confiden
 const short = (v: unknown, max: number) => (typeof v === "string" && v ? v.slice(0, max) : undefined);
 
 /** `vehicles` und alles andere Unbekannte bleibt ungelesen. */
-function parseReport(raw: unknown, limits: typeof LIMITS): Report {
+function parseReport(raw: unknown, limits: typeof VISION_LIMITS): Report {
   const m = object(raw, "kein Objekt");
   if (m.type !== "report") bad("type");
   const cameras = list(m.cameras, MAX_CAMERAS, "cameras").map((v): CameraReport => {
@@ -143,21 +146,21 @@ function parseReport(raw: unknown, limits: typeof LIMITS): Report {
 }
 
 export class VisionEval {
-  private readonly limits: typeof LIMITS;
-  private revision = -1;
+  private readonly limits: typeof VISION_LIMITS;
   private locos: ReadonlySet<number> = new Set();
   private runs = new Map<string, ZoneRun>();
   private readonly bySource = new Map<string, Source>();
   /** Welche Quelle eine verwendete Kamera hält; `at` ist der letzte gültige Report, der sie nennt. */
   private readonly owners = new Map<string, { source: string; at: number }>();
 
-  constructor(limits: Partial<typeof LIMITS> = {}) {
-    this.limits = { ...LIMITS, ...limits };
+  /** `revision`: Startwert, höher als alles, was vor einem Neustart des Servers vergeben wurde. */
+  constructor(private revision: number, limits: Partial<typeof VISION_LIMITS> = {}) {
+    this.limits = { ...VISION_LIMITS, ...limits };
   }
 
-  /** Neue und geänderte Zonen sind danach unbekannt, alle anderen behalten ihren Zustand. */
-  setConfig(revision: number, zones: Zone[], locos: Set<number>): void {
-    this.revision = revision;
+  /** Nur bei Änderungen aufrufen: Jede Quelle bekommt eine neue config. Neue und geänderte Zonen sind danach unbekannt, alle anderen behalten ihren Zustand. */
+  setConfig(zones: Zone[], locos: Set<number>): void {
+    this.renew();
     this.locos = new Set(locos);
     const old = this.runs;
     this.runs = new Map();
@@ -170,6 +173,32 @@ export class VisionEval {
     }
     const used = new Set(zones.map((z) => z.cameraId));
     for (const id of this.owners.keys()) if (!used.has(id)) this.owners.delete(id);
+  }
+
+  /** Nach jedem Verbinden mit dem Broker: Jede Quelle bekommt ihre config noch einmal. */
+  renew(): void {
+    for (const s of this.bySource.values()) s.revision = undefined;
+  }
+
+  /**
+   * Quellen, denen jetzt die config mit dieser revision zu senden ist. Nach jedem anderen Aufruf abholen und sofort senden:
+   * Die revision gilt ab hier als gesendet. Geht sie später oder gar nicht hinaus, gelingt nur der Nachweis nicht.
+   */
+  takeConfigs(now: number): { source: string; revision: number }[] {
+    this.tick(now);
+    const due: { source: string; revision: number }[] = [];
+    for (const s of this.bySource.values()) {
+      if (s.session === undefined) continue;
+      if (s.revision !== undefined) {
+        if (s.proven || !s.answered || now - s.sentAt < s.retryMs) continue;
+        s.retryMs = Math.min(s.retryMs * 2, this.limits.proofMaxMs);
+      }
+      s.revision = ++this.revision;
+      s.sentAt = now;
+      s.answered = false;
+      due.push({ source: s.name, revision: s.revision });
+    }
+    return due;
   }
 
   status(name: string, raw: unknown, now: number): VisionError[] {
@@ -193,7 +222,9 @@ export class VisionEval {
         this.drop(s);
         s.session = session;
         s.seq = -1;
-        s.clock = undefined;
+        s.base = undefined;
+        s.revision = undefined;
+        s.retryMs = this.limits.proofMs;
         s.cameras.clear();
       }
       s.software = short(m.software, MAX_ID);
@@ -222,15 +253,26 @@ export class VisionEval {
     if (r.session !== s.session) return reject("bad_message", "Unbekannte Sitzung: Die Kamera-Software muss zuerst ihren Status senden");
     if (r.seq <= s.seq) return reject("bad_message", `Meldung ${r.seq} kam nach Meldung ${s.seq}`);
     s.seq = r.seq;
-    const late = this.delayed(s, r.uptimeMs, now);
-    if (late > 0) return reject("late_report", `Meldung kam ${(late / 1000).toFixed(1).replace(".", ",")} s zu spät. Bleibt das so, starte die Kamera-Software neu`);
-    if (r.revision !== this.revision) {
+    s.answered = true;
+    const current = r.revision === s.revision;
+    const late = this.delayed(s, r.uptimeMs, current && now - s.sentAt <= this.limits.maxAgeMs, now);
+    if (late > 0) {
       this.breakFree(s);
-      return reject("stale_revision", `Die Kamera-Software arbeitet mit Zonen vom Stand ${r.revision}, gültig ist Stand ${this.revision}`);
+      return reject("late_report", `Meldung kam ${(late / 1000).toFixed(1).replace(".", ",")} s zu spät`);
+    }
+    if (!current) {
+      this.breakFree(s);
+      const { problem } = s;
+      const errors = reject("stale_revision", `Die Kamera-Software arbeitet noch mit einem alten Stand der Zonen (${r.revision})`);
+      // Kurz nach dem Senden ist das normal und kein Problem für die Oberfläche.
+      if (s.revision === undefined || now - s.sentAt < this.limits.maxAgeMs) s.problem = problem;
+      return errors;
     }
     s.online = true;
     s.validAt = s.lastReportAt = s.aliveAt = now;
-    return this.errors(s, now, this.apply(s, r, now));
+    const errors = this.errors(s, now, this.apply(s, r, now));
+    if (!s.proven) s.problem ??= "Es ist nicht sicher, dass die Meldungen rechtzeitig ankommen. Bis das geklärt ist, wird keine Zone frei";
+    return errors;
   }
 
   /** Letzter Wille, Zugang gelöscht oder Verbindung zum Broker weg. Die Sitzung bleibt bekannt, falls sie weitergeht. */
@@ -290,7 +332,7 @@ export class VisionEval {
     for (const id of reported.keys()) if (!this.runs.has(id)) add("unknown_zone", `Zone ${id} gibt es nicht`);
     for (const z of this.owned(s)) {
       const m = usable.has(z.zone.cameraId) ? reported.get(z.zone.id) : undefined;
-      if (!m) forget(z);
+      if (!m || (!s.proven && m.state !== "occupied")) forget(z);
       else if (m.state === "occupied") {
         z.occupied = true;
         z.pending = undefined;
@@ -308,7 +350,7 @@ export class VisionEval {
       } else if (z.occupied === false) z.pending = undefined;
       else if (z.pending?.to !== "free") z.pending = { to: "free", at: now, uptimeMs: r.uptimeMs };
       // Auch auf der Uhr des Geräts: Zwei fast gleichzeitige Bilder belegen keine Sekunde.
-      else if (Math.min(now - z.pending.at, r.uptimeMs - z.pending.uptimeMs) >= this.limits.holdMs && now - s.clock!.settledAt >= this.limits.settleMs) {
+      else if (Math.min(now - z.pending.at, r.uptimeMs - z.pending.uptimeMs) >= this.limits.holdMs) {
         z.occupied = false;
         z.locos = [];
         z.pending = undefined;
@@ -318,40 +360,38 @@ export class VisionEval {
   }
 
   /**
-   * Verspätung in ms, wenn sie zu groß ist, sonst 0. Maßstab ist der pünktlichste Report der Sitzung.
-   * Beginnt eine Sitzung im Stau, ist schon der erste Report zu spät und der Maßstab zu hoch. Das zeigt sich erst, wenn
-   * der Stau sich löst und der Maßstab sinkt. Deshalb wird erst etwas frei, wenn er `settleMs` lang nicht gesunken ist,
-   * und sinkt er um mehr als die erlaubte Verspätung, war alles Bisherige zu alt: Die Zonen werden unbekannt.
+   * Verspätung in ms, wenn sie zu groß ist, sonst 0. `proof`: Der Report nennt eine revision, die eben erst hinausging.
+   * Er entstand frühestens beim Senden; ab dort gerechnet fällt jede Verspätung eher zu groß aus als zu klein.
    */
-  private delayed(s: Source, uptimeMs: number, now: number): number {
+  private delayed(s: Source, uptimeMs: number, proof: boolean, now: number): number {
     const sample = now - uptimeMs;
-    const c = s.clock ??= { base: sample, at: now, late: false, settled: sample, settledAt: now, trusted: sample };
-    const elapsed = now - c.at;
-    // Solange Verspätetes eintrifft, steht der Maßstab: Sonst gälte ein Dauerstau nach einer Weile als pünktlich.
-    const base = c.base + (c.late && elapsed < this.limits.timeoutMs ? 0 : elapsed * DRIFT);
-    c.at = now;
-    c.late = sample - base > this.limits.maxAgeMs;
-    c.base = Math.min(base, sample);
-    if (c.late || s.validAt === undefined || c.base < c.settled - JITTER_MS) {
-      this.breakFree(s);
-      c.settled = c.base;
-      c.settledAt = now;
+    if (s.proven) s.base! += (now - s.baseAt) * DRIFT;
+    s.baseAt = now;
+    if (proof) {
+      const earliest = s.sentAt - uptimeMs;
+      s.base = s.proven ? Math.max(s.base!, earliest) : earliest;
+      s.proven = true;
+      s.retryMs = this.limits.proofMs;
     }
-    if (c.base < c.trusted - this.limits.maxAgeMs) {
-      for (const z of this.owned(s)) forget(z);
-      c.trusted = c.base;
+    if (s.base === undefined) return 0;
+    if (sample < s.base - JUMP_MS) {
+      s.proven = false;
+      s.base = undefined;
+      return 0;
     }
-    c.settled = Math.max(c.settled, c.base);
-    c.trusted = Math.max(c.trusted, c.base);
-    return c.late ? sample - base : 0;
+    const late = sample - s.base;
+    if (late > this.limits.maxAgeMs) return late;
+    s.base = Math.min(s.base, sample);
+    return 0;
   }
 
   private *owned(s: Source): Iterable<ZoneRun> {
     for (const z of this.runs.values()) if (this.owners.get(z.zone.cameraId)?.source === s.name) yield z;
   }
 
-  /** Alle Zonen der Quelle unbekannt; das Verhältnis der Uhren muss sich danach neu bestätigen. */
+  /** Alle Zonen der Quelle unbekannt; danach braucht es einen neuen Nachweis. */
   private drop(s: Source): void {
+    s.proven = false;
     s.validAt = undefined;
     for (const z of this.owned(s)) forget(z);
   }
@@ -373,7 +413,7 @@ export class VisionEval {
       for (const [id, o] of this.owners) if (o.source === quiet.name) this.owners.delete(id);
       this.bySource.delete(quiet.name);
     }
-    const s: Source = { name, online: false, seq: -1, cameras: new Map(), heardAt: now, errorAt: new Map() };
+    const s: Source = { name, online: false, seq: -1, cameras: new Map(), heardAt: now, sentAt: now, answered: false, retryMs: this.limits.proofMs, proven: false, baseAt: now, errorAt: new Map() };
     this.bySource.set(name, s);
     return s;
   }
