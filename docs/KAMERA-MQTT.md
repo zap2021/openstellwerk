@@ -47,14 +47,17 @@ Kamera-Software                                       OpenStellwerk
                                        ◀───────────   config, revision 1798434000001
   sofort: report mit dieser revision   ───────────▶   kommt er binnen 2 s an, gilt er als pünktlich
                                                       „belegt“ gilt sofort
-  report alle 500 ms                   ───────────▶   nach 1 s ununterbrochen „frei“: Zone ist frei
+  report alle 500 ms                   ───────────▶   nach 1 s ununterbrochen „frei“ aus Bildern,
+                                                      die jünger sind als dieser erste Report: Zone ist frei
 ```
 
 1. **Verbinden.** Hinterlege als Last Will (Thema `status`, retain, QoS 1) einen Status mit `"online": false`. Reißt die Verbindung ab, verschickt ihn der Broker, und die Zonen sind sofort unbekannt. Nimm eine feste Client-Kennung: Mit einer neuen kann der Last Will der alten Verbindung noch nach deinem neuen Status eintreffen.
 2. **Status senden**, nach jedem Verbinden und wenn ein `bad_message` ihn verlangt. Vorher schickt OpenStellwerk keine `config` und verwirft jeden Report.
 3. **`config` abwarten.** Es gilt immer die zuletzt empfangene. Direkt nach dem Abonnieren kann noch eine gespeicherte von früher kommen, die neue folgt gleich danach.
 4. **Sofort einen Report senden**, der die `revision` dieser `config` nennt. Kommt er höchstens 2 s nach dem Absenden der `config` an, ist bewiesen, dass deine Meldungen pünktlich sind. Ohne diesen Nachweis wird keine Zone frei: `occupied` gilt sofort als belegt, alles andere als unbekannt. Gelingt er nicht, folgt nach 5, 10, 20 und dann alle 30 Sekunden eine neue `config` mit neuer `revision`, solange du meldest.
-5. **Weiter melden**, alle `reportMs`. Eine Zone wird frei, wenn sie mindestens 1 s ohne Unterbrechung und ohne Lücke in `seq` sicher frei gemeldet war.
+5. **Weiter melden**, alle `reportMs`. Eine Zone wird frei, wenn sie mindestens 1 s ohne Unterbrechung und ohne Lücke in `seq` sicher frei gemeldet war. Dafür zählen nur Bilder, die nach dem ersten Report mit der neuen `revision` aufgenommen sind: Was dein Puffer von vorher enthält, sagt nichts über jetzt.
+
+Bis zum ersten „frei“ dauert es also gut 1 s und ein Bildalter, aufgerundet auf den nächsten Report: bei Bildern von 100 bis 300 ms 1,5 bis 2 s, bei 300 bis 900 ms 1,5 bis 2,6 s, bei 1500 ms 3 bis 3,6 s. Dasselbe gilt nach einem Neustart deiner Software und nach jeder Unterbrechung über 3 s.
 
 ## Nachrichten der Kamera-Software
 
@@ -185,7 +188,7 @@ Jemand hat in OpenStellwerk von Hand eingetragen, dass diese Lok jetzt in diesen
 | `late_report` | Der Report kam mehr als 2 s zu spät, oder die Uhr deiner Software geht falsch | Rückstau vermeiden: Kannst du nicht senden, wirf alte Reports weg | ja |
 | `unknown_zone` | Diese Zone gibt es nicht | nur IDs aus der letzten `config` verwenden | nein, der Rest gilt |
 | `unknown_loco` | Diese Adresse steht nicht in der Lokliste | nur Adressen aus `locos` der `config` verwenden | nein, die Zone ist belegt ohne Adresse |
-| `camera_taken` | Ein anderer Zugang wertet diese Kamera schon aus | nur eine Software je Kamera. Frei wird sie, wenn die andere sie 3 s lang nicht mehr meldet. | nein, aber die Zonen dieser Kamera zählen nicht |
+| `camera_taken` | Ein anderer Zugang wertet diese Kamera schon aus | nur eine Software je Kamera. Frei wird sie, wenn die andere sie 3 s lang nicht mehr meldet, auch wenn deren Zugang gelöscht wurde. | nein, aber die Zonen dieser Kamera zählen nicht |
 
 Kein `error` kommt, wenn schon der Broker etwas verwirft (falsches Thema, zu groß, zu oft) oder ein Report gespeichert gesendet wurde. Das Verworfene steht beim eingebauten Broker unter **MQTT-Zugänge**.
 
@@ -207,7 +210,8 @@ Kein `error` kommt, wenn schon der Broker etwas verwirft (falsches Thema, zu gro
 | Meldung | Wirkung auf die Zone |
 |---|---|
 | `occupied` | sofort belegt, bei jeder `confidence` und jeder `basis` |
-| `free` mit `confidence` ab 0,9 und `basis: "seen"` | frei nach mindestens 1 s ohne Unterbrechung, bis dahin bleibt der alte Zustand. Die Sekunde muss auch zwischen den Bildern liegen: Ein stehendes Bild macht nichts frei, und ein Bild zählt nur, wenn es jünger ist als das letzte, das die Zone nicht frei zeigte. |
+| `free` mit `confidence` ab 0,9 und `basis: "seen"` | frei nach mindestens 1 s ohne Unterbrechung, bis dahin bleibt der alte Zustand. Die Sekunde muss auch zwischen den Bildern liegen: Ein stehendes Bild macht nichts frei, und ein Bild zählt nur, wenn es jünger ist als das letzte, das die Zone nicht frei zeigte. Ein älteres ändert gar nichts. |
+| 3 s lang kein freies Bild, das zählt | eine freie Zone wird unbekannt |
 | `unknown`, oder `free` ohne diese beiden Bedingungen | unbekannt nach 1 s ohne Unterbrechung, bis dahin bleibt der alte Zustand |
 | Zone fehlt, Kamera fehlt, `ok: false` oder `ageMs` über 2000 | sofort unbekannt |
 | Pünktlichkeit nicht nachgewiesen | `occupied` sofort belegt, alles andere sofort unbekannt |
@@ -216,20 +220,20 @@ Kein `error` kommt, wenn schon der Broker etwas verwirft (falsches Thema, zu gro
 | Kamera, Art oder Umriss der Zone geändert | diese Zone sofort unbekannt |
 | Lokadresse mit `confidence` ab 0,8, die in der Lokliste steht | übernommen, sonst belegt ohne Adresse |
 
-Jeder verworfene und jeder fehlende Report (Lücke in `seq`) unterbricht die Sekunde für „frei“, denn er könnte „belegt“ enthalten haben. Sie beginnt dann mit dem ersten Bild neu, das sicher danach entstand. Das gilt auch, wenn ihn schon der Broker verwarf. Eine Zone, die bereits frei ist, bleibt es dabei.
+Jeder verworfene und jeder fehlende Report (Lücke in `seq`) unterbricht die Sekunde für „frei“, denn er könnte „belegt“ enthalten haben. Sie beginnt dann mit dem ersten Bild neu, das sicher danach entstand. Das gilt auch, wenn ihn schon der Broker verwarf. Eine Zone, die bereits frei ist, bleibt es dabei, aber höchstens 3 s: Bis dahin muss wieder ein Bild zählen. Auch eine neue `config`, ein Report ohne diese Zone oder ohne brauchbares Bild und der Wechsel einer Kamera zu einem anderen Zugang heben die Grenze an, ab der Bilder zählen.
 
 **Bilder in falscher Reihenfolge** schaden nicht: Ein freies Bild, das älter ist als ein belegtes, wird übergangen. Schwankt `ageMs` zwischen 300 und 900 ms, wird eine Zone bei Reports alle 500 ms trotzdem in 1 bis 2 s frei.
 
 **Folgen in der Anlage:** Ein Block mit einer unbekannten Zone gilt nicht als frei, auch wenn ein anderer Melder darin frei meldet. Fahrstraßen durch ihn werden abgelehnt, und eine Lok, die der Server gerade darüber fährt, hält an. Dafür genügt ein einziger Report, in dem die Zone fehlt.
 
-**Zugstandort:** Eine Lokadresse, die nur Kameras nennen, versetzt den Zug erst, wenn derselbe Block sie 2 s ununterbrochen und als einziger meldet. Ein von Hand gesetzter Standort gilt 5 s lang gegen jede Kamera. LocoNet- und CAN-Melder gehen immer vor.
+**Zugstandort:** Eine Lokadresse, die nur Kameras nennen, versetzt den Zug erst, wenn eine Zone sie 2 s ununterbrochen gemeldet hat und nur ein Block sie nennt. Es zählen Reports und Bilder, nicht die Dauer der Anzeige: Ein gültiger Report ohne die Adresse, eine Lücke in `seq`, ein verworfener Report oder eine neue `config` lassen die 2 s neu beginnen. Ein von Hand gesetzter Standort gilt 5 s lang gegen jede Kamera. LocoNet- und CAN-Melder gehen immer vor.
 
 ## Grenzen
 
 | Grenze | Wert | Darüber |
 |---|---|---|
 | Größe einer Meldung | 64 kB (65 536 Byte) Nutzdaten, ohne Thema | verworfen; über 256 kB trennt der eingebaute Broker |
-| Meldungen je Zugang und Thema | 20 je Sekunde (fremder Broker: 50); ein Last Will mit `online: false` zählt beim eingebauten nicht mit | verworfen |
+| Meldungen je Zugang und Thema | 20 je Sekunde (fremder Broker: 50); eine Abmeldung mit `online: false` zählt nicht mit, nur ihre Wiederholung | verworfen. Kommt trotzdem mehr bei OpenStellwerk an, als es verarbeitet (50 je Sekunde), sind die Zonen der Software sofort unbekannt, und es braucht einen neuen Nachweis. |
 | Abos je Verbindung | 50 | weitere Abos abgelehnt |
 | Zugänge, Verbindungen | je 50 | abgelehnt |
 | Zonen der Anlage | 100 | lässt sich nicht anlegen |
