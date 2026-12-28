@@ -225,8 +225,8 @@ export class LayoutRuleEngine {
   private gen = new Map<string, number>();
   private lastFired = new Map<string, number>();
   private status = new Map<string, RuleStatus>();
-  /** offene Haltezeiten und Verzögerungen mit der Regel, zu der sie gehören; `stop`: am Ende hält eine Lok an */
-  private timers = new Map<NodeJS.Timeout, { ruleId: string; stop: boolean }>();
+  /** offene Haltezeiten und Verzögerungen mit der Regel, zu der sie gehören; `stops`: Loks, die am Ende anhalten, wenn alles so bleibt */
+  private timers = new Map<NodeJS.Timeout, { ruleId: string; stops: () => number[] }>();
   private live?: Live;
   /** hold() läuft; `latest`: der letzte Zustand seitdem. */
   private held = false;
@@ -270,7 +270,9 @@ export class LayoutRuleEngine {
         if (!rule.enabled || tr.type !== "block" || tr.blockId !== blockId || tr.occupied !== occupied) continue;
         if (missingRefs(rule, layout).length) continue;
         const g = this.gen.get(blockId);
-        if (tr.holdMs) this.later(rule.id, rule.actions.some((a) => a.type === "stopLoco"), tr.holdMs, () => { if (this.known.get(blockId) === occupied && this.gen.get(blockId) === g) this.fire(rule.id); });
+        const still = () => this.known.get(blockId) === occupied && this.gen.get(blockId) === g;
+        const stops = () => (still() && rule.actions.some((a) => a.type === "stopLoco") && this.live && conditionsHold(rule, this.layout(), this.live, new Set(this.act.activeRoutes())) ? this.act.locosIn(blockId) : []);
+        if (tr.holdMs) this.later(rule.id, stops, tr.holdMs, () => { if (still()) this.fire(rule.id); });
         else this.fire(rule.id);
       }
     }
@@ -279,19 +281,19 @@ export class LayoutRuleEngine {
   /**
    * Solange `f` Gleisbild, Zonen und Regeln nacheinander ersetzt, löst kein Zwischenstand etwas aus. Hat sich etwas geändert,
    * verfallen danach wartende Aktionen, und der letzte Stand ist die neue Ausgangslage: Er löst nichts aus, der nächste Wechsel schon.
-   * Nur ein geplanter Lokstopp bleibt: Der Block ist schon belegt, ein zweiter Anlass käme nicht.
+   * Ein geplanter Lokstopp darf nicht verloren gehen, denn der Block ist schon belegt und ein zweiter Anlass käme nicht. Weil
+   * das neue Gleisbild unter demselben Block etwas anderes meinen kann, halten die bisher gemeinten Loks sofort an.
    */
   hold<T>(f: () => T): T {
+    const stops = new Set([...this.timers.values()].flatMap((t) => t.stops()));
     this.held = true;
     this.latest = undefined;
     try { return f(); } finally {
       this.held = false;
       if (this.latest) {
-        const { known, gen } = this;
-        this.reset(true);
+        this.reset();
         this.onState(this.latest);
-        // Die Haltezeit eines Lokstopps läuft weiter, wo der Block geblieben ist, wie er war.
-        for (const [id, v] of this.known) if (known.get(id) === v && gen.has(id)) this.gen.set(id, gen.get(id)!);
+        for (const a of stops) { try { this.act.stopLoco(a); } catch { /* getrennt: Es lässt sich nichts mehr befehlen */ } }
       }
     }
   }
@@ -335,7 +337,8 @@ export class LayoutRuleEngine {
     const report = (text: string, ok: boolean) => { status.results.push({ text, ok }); this.log(rule, text, ok); this.changed(); };
     for (const a of rule.actions) {
       const run = () => { void this.run(rule, a, report); };
-      if (a.delayMs) this.later(rule.id, a.type === "stopLoco", a.delayMs, run); else run();
+      const { trigger } = rule, stops = () => (a.type === "stopLoco" && trigger.type === "block" ? this.act.locosIn(trigger.blockId) : []);
+      if (a.delayMs) this.later(rule.id, stops, a.delayMs, run); else run();
     }
     this.changed();
   }
@@ -368,10 +371,10 @@ export class LayoutRuleEngine {
     }
   }
 
-  private later(ruleId: string, stop: boolean, delay: number, f: () => void) {
+  private later(ruleId: string, stops: () => number[], delay: number, f: () => void) {
     const h = setTimeout(() => { this.timers.delete(h); f(); }, delay);
     h.unref?.();
-    this.timers.set(h, { ruleId, stop });
+    this.timers.set(h, { ruleId, stops });
   }
 
   /** Offene Haltezeiten und Verzögerungen verwerfen: die der genannten Regeln (geändert, gelöscht) oder alle (getrennt). */
@@ -380,11 +383,11 @@ export class LayoutRuleEngine {
   }
 
   /** Getrennt oder alles ersetzt: nichts merken, damit das erste Lesen danach nichts auslöst. */
-  private reset(keepStops = false) {
+  private reset() {
     if (!this.live && !this.known.size) return;
-    for (const [h, { stop }] of this.timers) if (!(keepStops && stop)) { clearTimeout(h); this.timers.delete(h); }
-    this.known = new Map();
-    this.gen = new Map();
+    this.cancelPending();
+    this.known.clear();
+    this.gen.clear();
     this.live = undefined;
   }
 
