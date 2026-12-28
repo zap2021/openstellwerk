@@ -283,7 +283,26 @@ it("startet, fährt und beendet sich auch, wenn der fremde MQTT-Broker nicht ant
   await until(async () => (await call("GET", "/api/version").catch(() => undefined))?.status === 200, 40_000);
   expect((await call("GET", "/api/mqtt")).json.external).toEqual({ url: `mqtt://127.0.0.1:${port}`, connected: false });
   expect((await call("PUT", "/api/mqtt", { mode: "local" })).status).toBe(409);
-  await until(() => new Promise<boolean>((r) => silent.getConnections((_e, n) => r(n > 0))));
+  const waiting = () => new Promise<boolean>((r) => silent.getConnections((_e, n) => r(n > 0)));
+  await until(waiting);
+  await call("POST", "/api/connect", { host: "127.0.0.1", port: SIM_PORT });
+  await call("POST", "/api/power", { on: true });
+  await until(() => other.snapshot().power === "on");
+  let slowest = 0;
+  for (let n = 1; n <= 20; n++) {
+    const start = performance.now();
+    expect((await call("POST", "/api/loco/7/drive", { speed: n, forward: true })).status).toBe(200);
+    await until(() => sim.locos.get(7)?.speed === n);
+    slowest = Math.max(slowest, performance.now() - start);
+  }
+  const start = performance.now();
+  expect((await call("POST", "/api/estop")).status).toBe(200);
+  await until(() => sim.power === "emergencyStop");
+  expect(performance.now() - start).toBeLessThan(500);
+  expect(slowest).toBeLessThan(500);
+  expect((await call("GET", "/api/mqtt")).json.external.connected).toBe(false);
+  expect(await waiting()).toBe(true); // die Anmeldung hing die ganze Zeit
+  await call("POST", "/api/power", { on: true });
   child.kill("SIGTERM");
   expect(await exited()).toBe(0);
   silent.close();
@@ -297,6 +316,7 @@ it("macht Kamerazonen zu Meldern, auch ohne Zentrale, und beendet sich mit einge
   expect(await listens(port)).toBe(true);
   const state = async () => (await call("GET", "/api/state")).json;
   expect(await state()).not.toHaveProperty("cameraZones");
+  expect(await state()).not.toHaveProperty("zonesRev");
   const camera = (await call("POST", "/api/cameras", { name: "Decke", kind: "mjpeg", url: "http://127.0.0.1:9/" })).json;
   expect((await call("POST", "/api/zones", { id: "gleis1", name: "Gleis 1", cameraId: camera.id, mode: "occupancy", polygon: [[0, 0], [1, 0], [1, 1]] })).status).toBe(200);
   expect((await state()).cameraZones).toEqual([{ id: "gleis1", mode: "occupancy", locos: [] }]);
@@ -311,8 +331,8 @@ it("macht Kamerazonen zu Meldern, auch ohne Zentrale, und beendet sich mit einge
   await until(async () => (await state()).cameraZones[0].locos[0]?.address === 8);
   const field = (id: string, x: number, feedback: object) => ({ id, x, y: 0, kind: "straight", rot: 0, feedback });
   expect((await call("PUT", "/api/layout", {
-    cols: 4, rows: 4, routes: [], tiles: [field("k", 0, { bus: "camera", zone: "gleis1" }), field("m", 1, { bus: "rbus", module: 1, input: 1 })],
-    blocks: [{ id: "b1", name: "Gleis 1", tileIds: ["k"] }, { id: "b2", name: "Gleis 2", tileIds: ["m"] }],
+    cols: 4, rows: 4, routes: [], tiles: [field("k", 0, { bus: "camera", zone: "gleis1" }), field("m", 1, { bus: "rbus", module: 1, input: 1 }), field("n", 2, { bus: "rbus", module: 1, input: 2 })],
+    blocks: [{ id: "b1", name: "Gleis 1", tileIds: ["k"] }, { id: "b2", name: "Gleis 2", tileIds: ["m"] }, { id: "b3", name: "Gleis 3", tileIds: ["n"] }],
   })).status).toBe(200);
   const train = (await call("POST", "/api/trains", { name: "RE 1", address: 8 })).json;
   await until(async () => (await call("GET", "/api/trains")).json[0].location?.blockId === "b1"); // von der Kamera erkannt
@@ -322,6 +342,18 @@ it("macht Kamerazonen zu Meldern, auch ohne Zentrale, und beendet sich mit einge
   expect(cam.assigned).toMatchObject([{ address: 8, zones: ["gleis1"] }]);
   expect(await call("POST", "/api/calibration/run", { address: 8, startBlockId: "b2", endBlockId: "b1", distanceCm: 100, steps: [30] }))
     .toMatchObject({ status: 400, json: { message: expect.stringContaining("Block „Gleis 1“: Eine Kamera") } });
+  // Während einer Messreihe bleiben Gleisbild und Zonen, wie sie sind, auch beim Wiederherstellen.
+  await until(async () => (await state()).rmbus.some((m: { module: number }) => m.module === 1));
+  await call("POST", "/api/loco/8/drive", { speed: 0, forward: true });
+  expect((await call("POST", "/api/calibration/run", { address: 8, startBlockId: "b2", endBlockId: "b3", distanceCm: 100, steps: [30] })).status).toBe(200);
+  const layout = (await call("GET", "/api/layout")).json, backup = (await call("GET", "/api/backup")).json;
+  for (const [method, url, body] of [["PUT", "/api/layout", layout], ["PUT", "/api/zones/gleis1", { mode: "identity" }], ["DELETE", "/api/zones/gleis1", undefined], ["POST", "/api/backup/restore", { backup, parts: ["layout"] }], ["POST", "/api/backup/restore", { backup, parts: ["zones"] }]] as const) {
+    expect([url, await call(method, url, body)]).toMatchObject([url, { status: 409, json: { message: expect.stringContaining("Messreihe") } }]);
+  }
+  await call("POST", "/api/calibration/stop");
+  const { zonesRev } = await state();
+  expect((await call("PUT", "/api/zones/gleis1", { name: "Gleis eins" })).status).toBe(200);
+  await until(async () => (await state()).zonesRev > zonesRev);
   await call("POST", "/api/disconnect");
   expect(await state()).toMatchObject({ connected: false, cameraZones: [{ occupied: true }], visionSources: [{ name: "decke", online: true }] });
   const start = performance.now();

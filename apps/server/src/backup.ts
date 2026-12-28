@@ -71,7 +71,7 @@ export interface Backup {
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 
 export class BackupService {
-  constructor(private garage: Garage, private box: SignalBox, private cameras: CameraStore, private trains: TrainStore, private timetable: TimetableRunner, private images: LocoImageStore, private changed: () => void = () => {}, private extras: { automations?: AutomationStore; achievements?: AchievementStore; users?: UserStore; layoutRules?: LayoutRuleStore; calibration?: CalibrationStore; cvProfiles?: CvProfileStore; scenery?: SceneryStore; lighting?: DeviceStore; zones?: ZoneStore; holdLamps?: <T>(f: () => T) => T } = {}) {}
+  constructor(private garage: Garage, private box: SignalBox, private cameras: CameraStore, private trains: TrainStore, private timetable: TimetableRunner, private images: LocoImageStore, private changed: () => void = () => {}, private extras: { automations?: AutomationStore; achievements?: AchievementStore; users?: UserStore; layoutRules?: LayoutRuleStore; calibration?: CalibrationStore; cvProfiles?: CvProfileStore; scenery?: SceneryStore; lighting?: DeviceStore; zones?: ZoneStore; holdLamps?: <T>(f: () => T) => T; holdRules?: <T>(f: () => T) => T } = {}) {}
 
   create(opts: { passwords?: boolean; images?: boolean } = {}): Backup {
     const locoImages: Record<string, string> = {};
@@ -105,7 +105,9 @@ export class BackupService {
    */
   restore(input: unknown, parts: readonly BackupPart[] = BACKUP_PARTS): { restored: Record<string, number> } {
     // Gleisbild und Lichtplan werden nacheinander ersetzt; dazwischen darf keine Lampe schalten, deren Adresse gerade erst frei scheint.
-    return this.extras.holdLamps ? this.extras.holdLamps(() => this.replace(input, parts)) : this.replace(input, parts);
+    // Ebenso darf keine Regel auf einen Zwischenstand auslösen, etwa eine alte auf das neue Gleisbild.
+    const { holdLamps = (f) => f(), holdRules = (f) => f() } = this.extras;
+    return holdLamps(() => holdRules(() => this.replace(input, parts)));
   }
 
   private replace(input: unknown, parts: readonly BackupPart[]): { restored: Record<string, number> } {
@@ -125,7 +127,10 @@ export class BackupService {
     // Zonen und Kameras gehören zusammen: geprüft wird immer der Stand nach der Wiederherstellung.
     const cameraIds = new Set((camerasAfter ?? this.cameras.list()).map((c) => c.id));
     if (zones) check(() => ZoneStore.checkCameras(zones, cameraIds));
-    else if (camerasAfter && this.extras.zones) check(() => ZoneStore.checkCameras(this.extras.zones!.list(), cameraIds));
+    else if (camerasAfter) {
+      const lost = this.extras.zones?.list().find((z) => !cameraIds.has(z.cameraId));
+      if (lost) throw httpError(400, `Die Zone „${lost.name}“ braucht eine Kamera, und die fehlt in dieser Sicherung. Wähle auch die Kamerazonen aus, oder lösche die Zone vorher.`);
+    }
     const busy = (layout || zones) && this.box.busyReason();
     if (busy) throw httpError(409, busy);
 

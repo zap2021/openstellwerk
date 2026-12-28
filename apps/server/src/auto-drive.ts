@@ -12,7 +12,10 @@ import { cmPerSec, type Calibration } from "./calibration.js";
  *  - Hält der Bediener die Lok an, wechselt er die Richtung oder löst er den Lok-Nothalt aus, lässt der Automat die
  *    Lok los und fährt nicht wieder an. Ändert der Bediener nur die Geschwindigkeit, hält der Automat trotzdem im Ziel.
  *  - Fällt die Gleisspannung weg (Aus, Nothalt, Kurzschluss), enden alle Aufträge; beim Einschalten fährt nichts von selbst los.
- *  - Meldet ein Block der Fahrstraße nichts mehr (Melder oder Kamera fällt aus), hält die Lok sofort.
+ *  - Meldet ein Block der Fahrstraße nichts mehr (Melder oder Kamera fällt aus), hält die Lok sofort. Ist die Fahrstraße
+ *    schon aufgelöst, gilt das bis zum Halt für den Zielblock.
+ *  - Übernimmt ein neuer Auftrag eine Lok, die noch fährt, darf sie durchfahren. Steht die nächste Fahrstraße nicht rechtzeitig,
+ *    hält sie, wo sie nach dem alten Auftrag gehalten hätte.
  *  - Erreicht die Lok das Ziel nicht in der vorgegebenen Zeit, hält sie an.
  *  - Ohne Verbindung enden alle Aufträge (es lässt sich nichts mehr befehlen).
  */
@@ -51,7 +54,9 @@ export interface DriveDeps {
   log?(order: DriveOrder, text: string, ok: boolean): void;
 }
 
-interface Job { order: DriveOrder; phase: DrivePhase; createdAt: number; startedAt?: number; commandedAt: number; timer?: NodeJS.Timeout }
+interface Job { order: DriveOrder; phase: DrivePhase; createdAt: number; startedAt?: number; commandedAt: number; /** wartet, während die Lok vom vorigen Auftrag her noch fährt */ rolling?: boolean; /** spätestens dann steht sie; `timer` sorgt dafür */ haltAt?: number; timer?: NodeJS.Timeout }
+
+const moving = (job: Job) => job.phase !== "waiting" || !!job.rolling;
 
 type Live = LayoutLiveState & { connected: boolean; power?: string };
 
@@ -84,10 +89,20 @@ export class AutoDriver {
     private echoMs = 2000,
   ) { this.now = deps.now ?? Date.now; }
 
-  /** Auftrag annehmen; ein früherer Auftrag desselben Zugs wird ersetzt (ohne Halt: die Lok fährt durch). */
+  /** Auftrag annehmen; ein früherer Auftrag desselben Zugs wird ersetzt. Fährt die Lok noch, darf sie bis zu dessen Halt weiterrollen. */
   assign(order: DriveOrder) {
+    const t = this.now(), old = this.jobs.get(order.trainId);
     this.drop(order.trainId);
-    this.jobs.set(order.trainId, { order, phase: "waiting", createdAt: this.now(), commandedAt: -Infinity });
+    const job: Job = { order, phase: "waiting", createdAt: t, commandedAt: -Infinity };
+    this.jobs.set(order.trainId, job);
+    if (old && moving(old)) {
+      if (old.order.address !== order.address || old.order.forward !== order.forward) this.command(old, 0);
+      else {
+        const haltAt = old.haltAt ?? t + old.order.stopDelayMs;
+        Object.assign(job, { rolling: true, commandedAt: old.commandedAt, haltAt });
+        this.haltLater(job, haltAt - t, () => { job.rolling = false; this.command(job, 0); });
+      }
+    }
     this.results.delete(order.trainId);
     this.deps.changed?.();
   }
@@ -96,11 +111,11 @@ export class AutoDriver {
   cancel(trainId: string, text = "Abgebrochen", halt = true) {
     const job = this.jobs.get(trainId);
     if (!job) return;
-    this.end(job, false, text, halt && job.phase !== "waiting");
+    this.end(job, false, text, halt && moving(job));
   }
 
   /** Alle Aufträge beenden (Trennen, Beenden des Servers, Nothalt). */
-  cancelAll(text: string) { for (const job of [...this.jobs.values()]) this.giveUp(job, text, job.phase !== "waiting"); }
+  cancelAll(text: string) { for (const job of [...this.jobs.values()]) this.giveUp(job, text, moving(job)); }
 
   /**
    * Bedienung über OpenStellwerk: gilt sofort, ohne auf die Meldung der Zentrale zu warten (die in den ersten Sekunden nicht vom
@@ -111,7 +126,7 @@ export class AutoDriver {
       if (c.address !== undefined && c.address !== job.order.address) continue;
       if (c.kind === "estop") this.giveUp(job, c.address === undefined ? "Nothalt" : "Lok-Nothalt", false);
       else if (c.kind === "stop" || c.speed === 0) this.giveUp(job, "Von Hand angehalten", false);
-      else if (job.phase !== "waiting" && c.forward !== undefined && c.forward !== job.order.forward) this.giveUp(job, "Von Hand übernommen (Richtung gewechselt)", false);
+      else if (moving(job) && c.forward !== undefined && c.forward !== job.order.forward) this.giveUp(job, "Von Hand übernommen (Richtung gewechselt)", false);
     }
   }
 
@@ -139,24 +154,30 @@ export class AutoDriver {
       const { order } = job;
       const status = this.deps.routeStatus(order.routeId);
       const route = layout.routes.find((r) => r.id === order.routeId);
-      if (!route) { this.giveUp(job, "Fahrstraße gibt es nicht mehr", job.phase !== "waiting"); continue; }
-      if (status === "fault") { this.giveUp(job, "Störung der Fahrstraße", job.phase !== "waiting"); continue; }
+      if (!route) { this.giveUp(job, "Fahrstraße gibt es nicht mehr", moving(job)); continue; }
+      if (status === "fault") { this.giveUp(job, "Störung der Fahrstraße", moving(job)); continue; }
 
-      if (job.phase === "waiting") {
-        if (status === "set" || status === "running") {
-          job.phase = "driving";
-          job.startedAt = t;
-          this.command(job, order.speed);
-          this.deps.changed?.();
-        } else if (status === undefined && t - job.createdAt > this.graceMs) {
-          this.giveUp(job, "Fahrstraße nicht mehr angefordert", false);
-        }
+      if (job.phase === "waiting" && (status === "set" || status === "running")) {
+        clearTimeout(job.timer);
+        job.haltAt = undefined;
+        job.phase = "driving";
+        job.startedAt = t;
+        this.command(job, order.speed);
+        this.deps.changed?.();
         continue;
       }
-      // Meldet ein Block der Fahrstraße nichts mehr (Melder oder Kamera ausgefallen), weiß niemand, wo die Lok ist: sofort halten.
-      // Auch beim Auslaufen im Ziel. Ist die Fahrstraße schon aufgelöst, hat sie keine Blöcke mehr: dann gilt das Übrige.
-      const silent = this.deps.routeBlocks(order.routeId).map((id) => (layout.blocks ?? []).find((b) => b.id === id)).find((b) => b && blockOccupied(layout, b, live) === undefined);
-      if (silent) { this.giveUp(job, `Block „${silent.name}“ meldet nichts mehr`, true); continue; }
+      if (moving(job)) {
+        // Meldet ein Block der Fahrstraße nichts mehr (Melder oder Kamera ausgefallen), weiß niemand, wo die Lok ist: sofort halten.
+        // Ohne Fahrstraße zählt nur der Block, in dem sie ausrollt; die durchfahrenen hat sie hinter sich.
+        const rest = job.phase === "braking" ? route.to : job.phase === "waiting" ? route.from : undefined;
+        const watched = status === undefined ? [rest] : this.deps.routeBlocks(order.routeId);
+        const silent = (layout.blocks ?? []).find((b) => watched.includes(b.id) && blockOccupied(layout, b, live) === undefined);
+        if (silent) { this.giveUp(job, `Block „${silent.name}“ meldet nichts mehr`, true); continue; }
+      }
+      if (job.phase === "waiting") {
+        if (status === undefined && t - job.createdAt > this.graceMs) this.giveUp(job, "Fahrstraße nicht mehr angefordert", moving(job));
+        continue;
+      }
       if (job.phase !== "driving") continue; // braking: the timer finishes it
 
       const target = route.to && route.to !== route.from ? (layout.blocks ?? []).find((b) => b.id === route.to) : undefined;
@@ -173,7 +194,7 @@ export class AutoDriver {
       // An emergency stop is never the echo of our own drive command, so it counts at once; speed and direction
       // right after a command are probably just that echo.
       if (next.emergencyStop) { this.giveUp(job, "Lok-Nothalt", false); continue; }
-      if (job.phase === "waiting") continue;
+      if (!moving(job)) continue;
       if (this.now() - job.commandedAt < this.echoMs) continue;
       if (next.forward !== job.order.forward) this.giveUp(job, "Von Hand übernommen (Richtung gewechselt)", false);
       else if (next.speed === 0) this.giveUp(job, "Von Hand angehalten", false);
@@ -185,10 +206,15 @@ export class AutoDriver {
     job.phase = "braking";
     if (order.stopDelayMs > 0) {
       this.command(job, creepSpeed(order.speed));
-      job.timer = setTimeout(() => { job.timer = undefined; this.finish(job); }, order.stopDelayMs);
-      job.timer.unref?.();
+      job.haltAt = this.now() + order.stopDelayMs;
+      this.haltLater(job, order.stopDelayMs, () => this.finish(job));
       this.deps.changed?.();
     } else this.finish(job);
+  }
+
+  private haltLater(job: Job, ms: number, halt: () => void) {
+    job.timer = setTimeout(() => { job.timer = undefined; halt(); }, ms);
+    job.timer.unref?.();
   }
 
   private finish(job: Job) {

@@ -75,7 +75,7 @@ export class SignalBox {
   /** Nach jedem neuen Gleisbild, egal ob gespeichert, wiederhergestellt oder aus der Demo. */
   onSaved(listener: () => void) { this.savedListeners.push(listener); }
 
-  /** Weiterer Grund, das Gleisbild gerade nicht zu ersetzen (Zielfahrt zwischen zwei Abschnitten); main.ts setzt das. */
+  /** Weiterer Grund, das Gleisbild gerade nicht zu ersetzen (Zielfahrt zwischen zwei Abschnitten, Messreihe); main.ts setzt das. */
   inUse: () => string | undefined = () => undefined;
   /** Warum das Gleisbild gerade nicht ersetzt werden darf, oder undefined. */
   busyReason(): string | undefined { return this.il.states().length ? "Es sind noch Fahrstraßen angefordert; zuerst auflösen" : this.inUse(); }

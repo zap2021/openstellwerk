@@ -117,6 +117,29 @@ describe("LayoutRuleEngine", () => {
     expect(calls).toEqual([]);
   });
 
+  it("rests while everything is replaced: nothing fires, what was waiting is dropped, and the first reading afterwards is none", () => {
+    const { calls, engine, tick } = setup([rule({ id: "a" }), rule({ id: "h", trigger: { type: "block", blockId: "b1", occupied: true, holdMs: 1000 } }), rule({ id: "d", trigger: { type: "block", blockId: "b2", occupied: true }, actions: [{ type: "tile", tileId: "s1", state: 0, delayMs: 1000 }] })]);
+    engine.onState(live(false, false));
+    engine.onState(live(true, true));
+    expect(calls.splice(0)).toHaveLength(1);
+    expect(engine.hold(() => { engine.onState(live(false, false)); engine.onState(live(true, false)); return 7; })).toBe(7);
+    engine.onState(live(false, false));
+    tick(5000);
+    engine.onState(live(true, false));
+    expect(calls).toEqual(["tile s1 0"]);
+    tick(1000);
+    expect(calls).toHaveLength(1 + 1);
+  });
+
+  it("keeps waiting actions when the replacement was refused before it began", () => {
+    const { calls, engine, tick } = setup([rule({ actions: [{ type: "tile", tileId: "s1", state: 0, delayMs: 1000 }] })]);
+    engine.onState(live(false, false));
+    engine.onState(live(true, false));
+    expect(() => engine.hold(() => { throw new Error("abgelehnt"); })).toThrow("abgelehnt");
+    tick(1000);
+    expect(calls).toHaveLength(1);
+  });
+
   it("waits for the hold time and gives up when the block flickers", () => {
     const { calls, engine, tick } = setup([rule({ trigger: { type: "block", blockId: "b1", occupied: true, holdMs: 1000 } })]);
     engine.onState(live(false, false));

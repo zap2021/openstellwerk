@@ -145,20 +145,23 @@ export interface LocoLiveState extends LayoutLiveState {
   canDetectors: { nid: number; ports: (LayoutLiveState["canDetectors"][number]["ports"][number] & { locos?: { address: number }[] })[] }[];
 }
 
-/** Lokadressen, die Melder und Kameras in einem Block melden. Kameras zählen nur, solange der Block sicher belegt ist. */
+/** Lokadressen, die Kameras in einem Block nennen; sie zählen nur, solange der Block sicher belegt ist. */
+export function locosSeen(layout: Layout, block: Block, live: LayoutLiveState, tiles: ReadonlyMap<string, Tile>): Set<number> {
+  const locos = block.tileIds.flatMap((id) => { const t = tiles.get(id); return t?.feedback?.bus === "camera" ? cameraZone(t, live)?.locos ?? [] : []; });
+  return new Set(locos.length && blockOccupied(layout, block, live) === true ? locos.map((l) => l.address) : []);
+}
+
+/** Lokadressen, die Melder und Kameras in einem Block melden. */
 export function locosReported(layout: Layout, block: Block, live: LocoLiveState, tiles: ReadonlyMap<string, Tile> = new Map(layout.tiles.map((t) => [t.id, t]))): Set<number> {
-  const out = new Set<number>();
+  const out = locosSeen(layout, block, live, tiles);
   for (const tid of block.tileIds) {
-    const t = tiles.get(tid), f = t?.feedback;
+    const f = tiles.get(tid)?.feedback;
     if (f?.bus === "loconet") {
       const d = live.loconetDetectors.find((x) => x.feedbackAddress === f.feedbackAddress);
       if (d?.occupied && d.locoAddress) out.add(d.locoAddress);
     } else if (f?.bus === "can") {
       const p = live.canDetectors.find((x) => x.nid === f.nid)?.ports.find((x) => x.port === f.port);
       if (p?.occupied) for (const l of p.locos ?? []) if (l.address) out.add(l.address);
-    } else if (f?.bus === "camera") {
-      const locos = cameraZone(t!, live)?.locos;
-      if (locos?.length && blockOccupied(layout, block, live) === true) for (const l of locos) out.add(l.address);
     }
   }
   return out;
@@ -223,6 +226,9 @@ export class LayoutRuleEngine {
   /** offene Haltezeiten und Verzögerungen mit der Regel, zu der sie gehören */
   private timers = new Map<NodeJS.Timeout, string>();
   private live?: Live;
+  /** hold() läuft; `missed`: Seitdem kam ein neuer Zustand. */
+  private held = false;
+  private missed = false;
 
   constructor(
     private store: LayoutRuleStore,
@@ -240,6 +246,7 @@ export class LayoutRuleEngine {
   /** Bei jeder Zustandsänderung der Zentrale aufrufen. */
   onState(live: Live) {
     if (!live.connected) { this.reset(); return; }
+    if (this.held) { this.missed = true; return; }
     this.live = live;
     const layout = this.layout();
     const changes: [string, boolean][] = [];
@@ -264,6 +271,19 @@ export class LayoutRuleEngine {
         if (tr.holdMs) this.later(rule.id, tr.holdMs, () => { if (this.known.get(blockId) === occupied && this.gen.get(blockId) === g) this.fire(rule.id); });
         else this.fire(rule.id);
       }
+    }
+  }
+
+  /**
+   * Solange `f` Gleisbild, Zonen und Regeln nacheinander ersetzt, löst kein Zwischenstand etwas aus. Hat sich etwas geändert,
+   * verfallen danach wartende Aktionen, und es geht weiter wie nach dem Verbinden: Das erste Lesen löst nichts aus.
+   */
+  hold<T>(f: () => T): T {
+    this.held = true;
+    this.missed = false;
+    try { return f(); } finally {
+      this.held = false;
+      if (this.missed) { this.cancelPending(); this.known.clear(); this.gen.clear(); }
     }
   }
 

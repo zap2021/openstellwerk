@@ -7,7 +7,7 @@ import {
 } from "@openstellwerk/timetable";
 import { JsonFile } from "./json-file.js";
 import type { SignalBox } from "./layout.js";
-import { locosReported } from "./layout-rules.js";
+import { locosSeen, type LocoLiveState } from "./layout-rules.js";
 import type { Station } from "./station.js";
 import type { TrainStore } from "./trains.js";
 
@@ -18,8 +18,10 @@ const err = (message: string, statusCode: number) => Object.assign(new Error(mes
 
 interface Stored { trips: Trip[]; settings: { lateLimit: number }; clock: ClockState }
 
-/** A location set by hand stands this long against any report: the camera software needs time to act on it. */
+/** A location set by hand stands this long against cameras: their software needs time to act on it. */
 const MANUAL_HOLD_MS = 5000;
+/** Cameras mistake one loco for another now and then: only a block that alone names it for this long counts. */
+const CAMERA_HOLD_MS = 2000;
 const FINISHED = new Set(["done", "failed", "cancelled"]);
 const MAX_INSTANCES = 40;
 const MAX_FINISHED = 5;
@@ -52,6 +54,8 @@ export class TimetableRunner {
   private lastSave = Date.now();
   /** Instances whose departure has been announced (onDeparture), so each is announced once. */
   private announced = new Set<string>();
+  /** Loco address → the only block cameras name it in, and since when without a break. */
+  private sighted = new Map<number, { block: string; since: number }>();
   private onDeparture?: (trip: Trip, train: Train) => void;
   private onNotDriven?: (trip: Trip, train: Train) => void;
   private powered: () => boolean;
@@ -81,6 +85,7 @@ export class TimetableRunner {
       }
     }
     if (invalid) this.store.keepInvalid(); // before any write replaces what could not be used
+    station.on("state", (s) => { if (this.sighted.size) this.sight(s); }); // a break between two ticks counts, too
     station.addExtra(() => ({ timetable: { ...this.view(), serverNow: Date.now() } }));
   }
 
@@ -308,25 +313,56 @@ export class TimetableRunner {
   }
 
   /**
-   * Loco addresses reported in occupied blocks move trains that are not on a trip. While several blocks report the same
-   * loco (two cameras see it, or it stands across a border) nobody knows which is right: the train stays where it was.
+   * Loco addresses reported in occupied blocks move trains that are not on a trip. LocoNet and CAN decide at once and before
+   * any camera. While cameras name a loco in several blocks nobody knows which is right: the train stays where it was.
    */
   private detect() {
     const layout = this.box.get(), tiles = new Map(layout.tiles.map((t) => [t.id, t]));
-    const blocks = (layout.blocks ?? []).filter((b) => b.tileIds.some((id) => (tiles.get(id)?.feedback?.bus ?? "rbus") !== "rbus"));
-    if (!blocks.length) return; // R-BUS names no locos
-    const live = this.station.snapshot(), now = Date.now();
-    const seen = new Map<number, string[]>();
-    for (const b of blocks) for (const a of locosReported(layout, b, live, tiles)) seen.set(a, [...(seen.get(a) ?? []), b.id]);
-    if (!seen.size) return;
+    const blockOf = new Map<string, string>();
+    let cameras = false;
+    for (const b of layout.blocks ?? []) {
+      for (const tid of b.tileIds) {
+        const f = tiles.get(tid)?.feedback;
+        if (f?.bus === "loconet") blockOf.set(`loconet:${f.feedbackAddress}`, b.id);
+        else if (f?.bus === "can") blockOf.set(`can:${f.nid}:${f.port}`, b.id);
+        else if (f?.bus === "camera") cameras = true;
+      }
+    }
+    if (!blockOf.size && !cameras) return; // R-BUS names no locos
+    const seen = new Map<number, string>();
+    const s = this.station.snapshot();
+    this.sight(s);
+    for (const d of s.loconetDetectors) {
+      const block = blockOf.get(`loconet:${d.feedbackAddress}`);
+      if (block && d.occupied && d.locoAddress) seen.set(d.locoAddress, block);
+    }
+    for (const d of s.canDetectors) {
+      for (const p of d.ports) {
+        const block = blockOf.get(`can:${d.nid}:${p.port}`);
+        if (block && p.occupied) for (const l of p.locos) if (l.address) seen.set(l.address, block);
+      }
+    }
+    if (!seen.size && !this.sighted.size) return;
     const tripTrain = new Map(this.trips.map((t) => [t.id, t.trainId]));
     const busy = new Set(this.instances.filter((i) => i.status === "set" || i.status === "running").map((i) => tripTrain.get(i.tripId)));
+    const now = Date.now(), steady = performance.now();
     for (const train of this.trains.list()) {
-      const [block, another] = seen.get(train.address) ?? [];
-      if (!block || another || busy.has(train.id) || train.location?.blockId === block) continue;
-      const age = train.location?.source === "manual" ? now - train.location.since : Infinity;
-      if (age < 0 || age >= MANUAL_HOLD_MS) this.trains.setDetected(train.id, block);
+      const camera = this.sighted.get(train.address), age = train.location?.source === "manual" ? now - train.location.since : Infinity;
+      const settled = camera && steady - camera.since >= CAMERA_HOLD_MS && (age < 0 || age >= MANUAL_HOLD_MS);
+      const block = seen.get(train.address) ?? (settled ? camera.block : undefined);
+      if (block && !busy.has(train.id) && train.location?.blockId !== block) this.trains.setDetected(train.id, block);
     }
+  }
+
+  /** Follows where cameras see each loco. */
+  private sight(live: LocoLiveState) {
+    const seen = new Map<number, string[]>();
+    if (live.cameraZones?.some((z) => z.locos.length)) {
+      const layout = this.box.get(), tiles = new Map(layout.tiles.map((t) => [t.id, t]));
+      for (const b of layout.blocks ?? []) for (const a of locosSeen(layout, b, live, tiles)) seen.set(a, [...(seen.get(a) ?? []), b.id]);
+    }
+    for (const a of this.sighted.keys()) if (seen.get(a)?.length !== 1) this.sighted.delete(a);
+    for (const [a, [block, another]] of seen) if (!another && this.sighted.get(a)?.block !== block) this.sighted.set(a, { block: block!, since: performance.now() });
   }
 
   /** Tell the browsers, but only when something they see has changed (the server time is added per snapshot). */

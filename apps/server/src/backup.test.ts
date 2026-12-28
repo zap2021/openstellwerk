@@ -12,7 +12,7 @@ import { Station } from "./station.js";
 import { TrainStore } from "./trains.js";
 import { TimetableRunner } from "./timetable.js";
 import { AutomationStore } from "./automations.js";
-import { LayoutRuleStore } from "./layout-rules.js";
+import { LayoutRuleEngine, LayoutRuleStore } from "./layout-rules.js";
 import { AchievementStore } from "./achievements.js";
 import { UserStore } from "./users.js";
 import { SceneryStore } from "./scenery.js";
@@ -492,6 +492,44 @@ describe("Kamerazonen", () => {
     expect(seen.length).toBeGreaterThan(0);
     expect(new Set(seen)).toEqual(new Set(["neu neu neu1"]));
     box.save(layout);
+  });
+
+  it("löst beim Wiederherstellen keine Regel aus, weder eine alte noch eine neue", async () => {
+    runner.replaceAll({ trips: [], lateLimit: 5 });
+    const z = zones.create({ name: "Gleis 1", cameraId: camId, mode: "occupancy", polygon: square });
+    const tiles = (feedback: object) => [{ id: "g1", x: 0, y: 0, kind: "straight", rot: 0, feedback }, { id: "w1", x: 1, y: 0, kind: "turnoutLeft", rot: 0, address: 11 }];
+    box.save({ ...layout, tiles: tiles({ bus: "camera", zone: z.id }) });
+    const calls: string[] = [];
+    const store = new LayoutRuleStore(undefined, (ids) => engine.cancelPending(ids));
+    const engine: LayoutRuleEngine = new LayoutRuleEngine(store, () => box.get(), {
+      setTile: async (id, state) => { calls.push(`${id} ${state}`); }, requestRoute: () => ({ ok: true }), releaseRoute: () => {}, activeRoutes: () => [], locosIn: () => [], stopLoco: () => {},
+    });
+    const free = [{ id: "r", name: "B frei", enabled: true, trigger: { type: "block", blockId: "b1", occupied: false }, conditions: [], actions: [{ type: "tile", tileId: "w1", state: 1 }] }];
+    store.set(free);
+    // Die Kamera meldet belegt; der R-BUS-Melder des neuen Gleisbilds meldet schon frei.
+    const onState = () => engine.onState({ ...station.snapshot(), connected: true, rmbus: [{ module: 1, inputs: [false] }], cameraZones: [{ id: z.id, mode: "occupancy", occupied: true, locos: [] }] });
+    station.on("state", onState);
+    try {
+      station.notify();
+      const service = new BackupService(garage, box, cameras, trains, runner, images, () => station.notify(), { layoutRules: store, zones, holdRules: (f) => engine.hold(f) });
+      const file = { format: "openstellwerk-backup", version: 1, layout: { ...layout, tiles: tiles({ bus: "rbus", module: 1, input: 1 }) } };
+      for (const rules of [[], free]) {
+        service.restore({ ...file, layoutRules: rules });
+        station.notify();
+        expect(calls).toEqual([]);
+        store.set(free);
+        box.save({ ...layout, tiles: tiles({ bus: "camera", zone: z.id }) });
+      }
+      store.set(free);
+      box.save(file.layout); // ohne Wiederherstellung löst derselbe Wechsel aus
+      expect(calls).toEqual(["w1 1"]);
+    } finally { station.off("state", onState); box.save(layout); }
+  });
+
+  it("sagt, was fehlt, wenn nur die Kameras gewählt sind und eine Zone ihre verlöre", async () => {
+    zones.create({ name: "Gleis 1", cameraId: camId, mode: "occupancy", polygon: square });
+    const res = await restore({ backup: { ...await get(), cameras: [] }, parts: ["cameras"] });
+    expect(res.json().message).toMatch(/„Gleis 1“.*Kamera.*fehlt in dieser Sicherung.*Kamerazonen/);
   });
 
   it("lehnt Zonen bei angeforderter Fahrstraße ab", async () => {

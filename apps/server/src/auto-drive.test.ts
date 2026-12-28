@@ -147,17 +147,86 @@ describe("AutoDriver", () => {
     expect(sent).toEqual(["3 60 v", "3 0 v"]);
   });
 
-  it("drives on without stopping when the next order arrives while braking", () => {
-    const { driver, sent, arrived, route, tick } = setup();
-    driver.assign(order());
+  /** Kriecht seit 400 ms im Zielblock, die Fahrstraße ist aufgelöst; der nächste Auftrag ist erteilt. */
+  const chained = (next: Partial<DriveOrder> = {}) => {
+    const s = setup();
+    s.driver.assign(order());
+    s.route("set");
+    s.driver.onState(live(true, false));
+    s.driver.onState(live(true, true));
+    s.tick(400);
+    s.route("setting");
+    s.driver.assign(order({ routeId: "open", ...next }));
+    expect(s.sent.slice(0, 2)).toEqual(["3 60 v", "3 20 v"]);
+    return { ...s, since: () => s.sent.slice(2) };
+  };
+
+  it("drives on without stopping when the next order gets its route in time", () => {
+    const { driver, since, arrived, route, tick } = chained();
+    tick(500);
     route("set");
-    driver.onState(live(true, false));
-    driver.onState(live(true, true));
-    driver.assign(order({ routeId: "open" }));
-    tick(2000);
-    expect(arrived).toEqual([]);
     driver.onState(live(false, true));
-    expect(sent).toEqual(["3 60 v", "3 20 v", "3 60 v"]);
+    tick(5000);
+    expect(since()).toEqual(["3 60 v"]);
+    expect(arrived).toEqual([]);
+  });
+
+  it("stops the creeping loco when the next route faults, is cancelled or never comes", () => {
+    const ends: [string, (s: ReturnType<typeof chained>) => void][] = [
+      ["Störung", (s) => { s.route("fault"); s.driver.onState(live(false, true)); }],
+      ["Abbruch", (s) => s.driver.cancel("t")],
+      ["Block stumm", (s) => { s.route(undefined); s.driver.onState(liveIn(undefined, true)); }],
+      ["Spannung weg", (s) => s.driver.onState({ ...live(false, true), power: "off" })],
+      ["alles beenden", (s) => s.driver.cancelAll("Ende")],
+    ];
+    for (const [what, end] of ends) {
+      const s = chained();
+      end(s);
+      expect([what, s.since(), s.driver.has("t")]).toEqual([what, ["3 0 v"], false]);
+      s.tick(5000);
+      expect(s.since()).toHaveLength(1);
+    }
+  });
+
+  it("stops the creeping loco after what was left of the old delay, and starts again once the route is set", () => {
+    const { driver, since, route, tick } = chained();
+    tick(599);
+    expect(since()).toEqual([]);
+    tick(1);
+    expect(since()).toEqual(["3 0 v"]);
+    tick(3000);
+    driver.onLoco(undefined, loco({ speed: 0 })); // unser eigener Halt, keine Handbedienung
+    expect(driver.has("t")).toBe(true);
+    route("set");
+    driver.onState(live(false, true));
+    expect(since()).toEqual(["3 0 v", "3 60 v"]);
+  });
+
+  it("keeps the old deadline when the order is replaced twice, and stops at once for another direction or loco", () => {
+    const twice = chained();
+    twice.tick(300);
+    twice.driver.assign(order({ routeId: "r3" }));
+    twice.tick(300);
+    expect(twice.since()).toEqual(["3 0 v"]);
+    for (const next of [{ forward: false }, { address: 4 }]) expect(chained(next).since()).toEqual(["3 0 v"]);
+  });
+
+  it("lets go of the creeping loco when the operator takes it while the next route is being set", () => {
+    for (const take of [(d: AutoDriver) => d.onOperator({ address: 3, kind: "drive", speed: 10, forward: false }), (d: AutoDriver) => d.onLoco(undefined, loco({ speed: 0 }))]) {
+      const s = setup();
+      s.driver.assign(order({ stopDelayMs: 9000 }));
+      s.route("set");
+      s.driver.onState(live(true, false));
+      s.driver.onState(live(true, true));
+      s.driver.assign(order({ routeId: "open" }));
+      s.driver.onLoco(undefined, loco({ speed: 0 })); // Echo
+      expect(s.driver.has("t")).toBe(true);
+      s.tick(2500);
+      take(s.driver);
+      expect(s.driver.has("t")).toBe(false);
+      s.tick(10_000);
+      expect(s.sent).toEqual(["3 60 v", "3 20 v"]);
+    }
   });
 
   it("stops at once when the target block stops reporting while the train drives", () => {
@@ -204,17 +273,21 @@ describe("AutoDriver", () => {
     expect(driver.view().results[0]!.text).toMatch(/meldet nichts mehr/);
   });
 
-  it("while braking, a released route (no blocks any more) changes nothing: the creep ends as planned", () => {
+  it("while braking after the route was released, still watches the target block, but no longer the blocks it has left", () => {
     const { driver, sent, arrived, route, tick } = setup();
     driver.assign(order());
     route("set");
     driver.onState(live(true, false));
     driver.onState(live(true, true));
     route(undefined);
+    driver.onState(liveIn(undefined, true));
+    expect(sent).toEqual(["3 60 v", "3 20 v"]);
     driver.onState(liveIn(undefined, undefined));
-    tick(1000);
     expect(sent).toEqual(["3 60 v", "3 20 v", "3 0 v"]);
-    expect(arrived).toEqual(["t"]);
+    expect(driver.view().results[0]).toMatchObject({ ok: false, text: "Block „Gleis 2“ meldet nichts mehr" });
+    tick(1000);
+    expect(sent).toHaveLength(3);
+    expect(arrived).toEqual([]);
   });
 
   it("a route without a target block keeps working, and a route that ends right now still arrives", () => {
