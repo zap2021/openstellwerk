@@ -452,6 +452,17 @@ describe("Bestätigte Lokadresse", () => {
     }
   });
 
+  it("G: beginnt mit jeder neuen config neu, schon vor dem nächsten Report", () => {
+    for (const change of [(e: VisionEval) => e.setConfig([zone("a"), zone("b")], new Set([3, 23])), (e: VisionEval) => e.renew()]) {
+      const { ev, dev } = settled("occupied");
+      run(dev, 10_500, 13_000);
+      expect(sure(ev)).toBe(true);
+      change(ev);
+      expect(occ(ev)).toBe(true);
+      expect(sure(ev)).toBeUndefined();
+    }
+  });
+
   it("G: ein stehendes Bild, ein Stau und Reports ohne Nachweis bestätigen nichts", () => {
     const frozen = settled("occupied");
     for (let i = 0; i <= 4; i++) frozen.dev.report(11_000 + i * 500, named(), { cameras: [{ id: "cam", ok: true, ageMs: i * 500 }] });
@@ -1091,5 +1102,29 @@ describe("Ansicht der Quellen", () => {
     const { ev } = settled("free");
     expect(ev.sources(12_999)[0].online).toBe(true);
     expect(ev.sources(13_000)[0]).toMatchObject({ online: false, problem: expect.stringMatching(/keine gültige Meldung/) });
+  });
+});
+
+describe("Zwei Kameras einer Quelle, fehlende Zonen", () => {
+  it("eine hinzukommende Kamera stört die Zonen der anderen nicht, auch bei Bildern an der Altersgrenze", () => {
+    const { ev, dev } = setup([zone("a"), zone("b", "cam2", { mode: "identity" })]);
+    const old = (id: string) => ({ id, ok: true, ageMs: 2000 });
+    let was: boolean | undefined;
+    for (let t = 0; t <= 20_000; t += 500) {
+      const both = t >= 12_000;
+      dev.report(t, [...seen("free"), ...(both ? [{ id: "b", state: "free", confidence: 0.95, basis: "seen" }] : [])], { cameras: [old("cam"), ...(both ? [old("cam2")] : [])] });
+      ev.tick(t + 499);
+      if (was === false) expect(occ(ev)).toBe(false);
+      was = occ(ev);
+      if (both && t < 14_500) expect(occ(ev, "b")).toBeUndefined(); // für sie zählen nur Bilder ab jetzt
+    }
+    expect([occ(ev), occ(ev, "b")]).toEqual([false, false]);
+  });
+
+  it("nach einem Report ohne die Zone machen Bilder von vorher nichts frei", () => {
+    const { ev, dev } = settled("occupied");
+    dev.report(12_000, [], { cameras: [{ id: "cam", ok: true, ageMs: 2000 }] });
+    for (const [t, image] of [[12_300, 10_900], [12_800, 11_400], [13_300, 11_900]]) dev.report(t!, seen("free"), { cameras: [{ id: "cam", ok: true, ageMs: t! - image! }] });
+    expect(occ(ev)).toBeUndefined();
   });
 });

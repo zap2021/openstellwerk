@@ -105,10 +105,10 @@ export class BackupService {
    */
   restore(input: unknown, parts: readonly BackupPart[] = BACKUP_PARTS): { restored: Record<string, number> } {
     // Gleisbild und Lichtplan werden nacheinander ersetzt; dazwischen darf keine Lampe schalten, deren Adresse gerade erst frei scheint.
-    // Ebenso darf keine Regel auf einen Zwischenstand auslösen, etwa eine alte auf das neue Gleisbild. Ist nichts davon dabei, laufen sie weiter.
+    // Ebenso darf keine Regel auf einen Zwischenstand auslösen, etwa eine alte auf das neue Gleisbild. Regeln allein kennen keinen Zwischenstand: Was sich an ihnen nicht ändert, läuft weiter.
     const { holdLamps = (f) => f(), holdRules = (f) => f() } = this.extras;
     const file = (input ?? {}) as Record<string, unknown>, replace = () => this.replace(input, parts);
-    const rules = (["layout", "zones", "layoutRules"] as const).some((p) => parts.includes(p) && file[p] !== undefined);
+    const rules = (["layout", "zones"] as const).some((p) => parts.includes(p) && file[p] !== undefined);
     return holdLamps(() => (rules ? holdRules(replace) : replace()));
   }
 

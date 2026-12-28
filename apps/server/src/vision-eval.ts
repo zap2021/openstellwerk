@@ -210,9 +210,10 @@ export class VisionEval {
     for (const id of this.owners.keys()) if (!used.has(id)) this.owners.delete(id);
   }
 
-  /** Nach jedem Verbinden mit dem Broker: Jede Quelle bekommt ihre config noch einmal. */
+  /** Nach jedem Verbinden mit dem Broker: Jede Quelle bekommt ihre config noch einmal. Bis zum ersten Report dazu ist keine Lok bestätigt. */
   renew(): void {
     for (const s of this.bySource.values()) s.revision = undefined;
+    for (const z of this.runs.values()) this.unsettle(z);
   }
 
   /**
@@ -395,7 +396,7 @@ export class VisionEval {
       if (taken) add("camera_taken", `Kamera ${c.id} wird schon von „${owner.source}“ ausgewertet`);
       else if (used.has(c.id)) {
         // Beim Wechsel sind die Zonen schon unbekannt: Die andere Quelle schweigt oder nennt die Kamera nicht mehr.
-        if (owner?.source !== s.name) this.restart(s);
+        if (owner?.source !== s.name) for (const z of this.runs.values()) if (z.zone.cameraId === c.id) { this.begin(z); s.floors.set(z.zone.id, r.uptimeMs); }
         this.owners.set(c.id, { source: s.name, at: now });
       }
       const fresh = c.ageMs <= this.limits.maxAgeMs;
@@ -409,7 +410,8 @@ export class VisionEval {
     const images = new Map(r.cameras.filter((c) => c.ok && c.ageMs <= this.limits.maxAgeMs).map((c) => [c.id, r.uptimeMs - c.ageMs]));
     // Auch für Kameras, die noch eine andere Quelle hält.
     for (const { zone: { id, cameraId } } of this.runs.values()) {
-      if (reported.get(id)?.state !== "free" || !images.has(cameraId)) s.floors.set(id, Math.max(images.get(cameraId) ?? r.uptimeMs, s.floors.get(id) ?? -Infinity));
+      const m = reported.get(id);
+      if (m?.state !== "free" || !images.has(cameraId)) s.floors.set(id, Math.max((m && images.get(cameraId)) ?? r.uptimeMs, s.floors.get(id) ?? -Infinity));
     }
     for (const id of reported.keys()) if (!this.runs.has(id)) add("unknown_zone", `Zone ${id} gibt es nicht`);
     for (const z of this.owned(s)) {
@@ -490,10 +492,12 @@ export class VisionEval {
   private restart(s: Source): void {
     s.floor = s.uptimeMs; // jünger kann kein Bild von vorher sein
     s.floors.clear();
-    for (const z of this.owned(s)) {
-      if (z.pending?.to === "free") z.pending = undefined;
-      this.unsettle(z);
-    }
+    for (const z of this.owned(s)) this.begin(z);
+  }
+
+  private begin(z: ZoneRun): void {
+    if (z.pending?.to === "free") z.pending = undefined;
+    this.unsettle(z);
   }
 
   private unsettle(z: ZoneRun): void {

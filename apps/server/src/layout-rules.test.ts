@@ -154,6 +154,24 @@ describe("LayoutRuleEngine", () => {
     expect(() => engine.runManual("m")).toThrow(/Keine Verbindung/);
   });
 
+  it("never drops a waiting loco stop, not even when the diagram is replaced; everything else is dropped", () => {
+    const stop = { type: "stopLoco" as const }, tile = { type: "tile" as const, tileId: "s1", state: 0 };
+    const occupied = { type: "block" as const, blockId: "b1", occupied: true };
+    const run = (after: boolean | undefined) => {
+      const { calls, engine, tick } = setup([rule({ id: "d", trigger: occupied, actions: [{ ...stop, delayMs: 1000 }, { ...tile, delayMs: 1000 }] }), rule({ id: "h", trigger: { ...occupied, holdMs: 1500 }, actions: [stop] })]);
+      engine.onState(live(false, false));
+      engine.onState(live(true, false));
+      tick(500);
+      engine.hold(() => engine.onState(live(after, false)));
+      tick(500);
+      const delayed = calls.splice(0);
+      tick(1000);
+      return { delayed, held: calls };
+    };
+    expect(run(true)).toEqual({ delayed: ["stop 3"], held: ["stop 3"] });
+    expect(run(undefined)).toEqual({ delayed: ["stop 3"], held: [] }); // the hold time needs the block to stay occupied
+  });
+
   it("keeps waiting actions when the replacement was refused before it began", () => {
     const { calls, engine, tick } = setup([rule({ actions: [{ type: "tile", tileId: "s1", state: 0, delayMs: 1000 }] })]);
     engine.onState(live(false, false));

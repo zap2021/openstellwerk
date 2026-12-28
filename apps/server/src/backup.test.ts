@@ -533,10 +533,32 @@ describe("Kamerazonen", () => {
     const service = new BackupService(garage, box, cameras, trains, runner, images, () => {}, { zones, layoutRules: new LayoutRuleStore(), holdRules: (f) => { held.push("ruht"); return f(); } });
     const parts = (...p: ("garage" | "cameras" | "trains" | "layout" | "zones" | "layoutRules")[]) => { held.length = 0; service.restore({ ...file, layoutRules: [] }, p); return held.length; };
     expect([parts("garage"), parts("cameras"), parts("garage", "cameras")]).toEqual([0, 0, 0]);
-    expect([parts("layout"), parts("zones"), parts("layoutRules"), parts("garage", "zones")]).toEqual([1, 1, 1, 1]);
+    expect([parts("layout"), parts("zones"), parts("layoutRules"), parts("garage", "zones")]).toEqual([1, 1, 0, 1]); // Regeln allein: Was sich an ihnen nicht ändert, wartet weiter
     held.length = 0;
     service.restore({ format: file.format, version: 1, garage: file.garage }, ["garage", "layout"]); // gewählt, aber nicht enthalten
     expect(held).toEqual([]);
+  });
+
+  it("streicht beim Wiederherstellen der Regeln keinen geplanten Lokstopp einer unveränderten Regel", () => {
+    vi.useFakeTimers();
+    try {
+      const stops: number[] = [];
+      const store = new LayoutRuleStore(undefined, (ids) => engine.cancelPending(ids));
+      const engine: LayoutRuleEngine = new LayoutRuleEngine(store, () => box.get(), {
+        setTile: async () => {}, requestRoute: () => ({ ok: true }), releaseRoute: () => {}, activeRoutes: () => [], locosIn: () => [3], stopLoco: (a) => { stops.push(a); },
+      });
+      box.save({ ...layout, tiles: [{ id: "g1", x: 0, y: 0, kind: "straight", rot: 0, feedback: { bus: "rbus", module: 1, input: 1 } }] });
+      const stop = { id: "halt", name: "Halt", enabled: true, trigger: { type: "block", blockId: "b1", occupied: true }, conditions: [], actions: [{ type: "stopLoco", delayMs: 1000 }] };
+      const other = { id: "o", name: "Alt", enabled: true, trigger: { type: "manual" }, conditions: [], actions: [{ type: "route", routeId: "r1", do: "request" }] };
+      store.set([stop, other]);
+      const state = (occupied: boolean) => engine.onState({ ...station.snapshot(), connected: true, rmbus: [{ module: 1, inputs: [occupied] }] });
+      state(false);
+      state(true);
+      const service = new BackupService(garage, box, cameras, trains, runner, images, () => state(true), { layoutRules: store, zones, holdRules: (f) => engine.hold(f) });
+      service.restore({ format: "openstellwerk-backup", version: 1, layoutRules: [stop, { ...other, name: "Neu" }] });
+      vi.advanceTimersByTime(1000);
+      expect(stops).toEqual([3]);
+    } finally { vi.useRealTimers(); box.save(layout); }
   });
 
   it("meldet den neuen Stand auch dann, wenn er sich nicht speichern ließ", async () => {
