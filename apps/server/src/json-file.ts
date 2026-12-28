@@ -61,9 +61,21 @@ export class JsonFile<T> {
     }
   }
 
+  private paused = false;
+
+  /**
+   * From now on nothing reaches the disk until the returned function is called; what is written meanwhile is forgotten.
+   * What was still waiting is written first; throws, and pauses nothing, when that fails.
+   */
+  pause(): () => void {
+    this.flush();
+    this.paused = true;
+    return () => { this.paused = false; };
+  }
+
   /** Schedule a write; `get` is called when it happens, so several changes in a row cost one write. */
   write(get: () => T) {
-    if (!this.file) return;
+    if (!this.file || this.paused) return;
     this.pending = get;
     JsonFile.waiting.add(this as JsonFile<unknown>);
     clearTimeout(this.timer);

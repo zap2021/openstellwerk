@@ -55,6 +55,9 @@ const COLLAPSIBLE = ["Hardware", "Diagnose"];
 /** Pages that start with a heading of their own; the others get the page title from the navigation. */
 const HAS_OWN_HEADING: AdminPage[] = ["station", "update", "history", "layout", "scenery", "lightDevices", "rules", "calibration", "trains", "timetable", "cameras", "backup"];
 
+/** Der Server lehnt Änderungen hier ab, solange die Demo läuft (demoRefuses in demo.ts). */
+const FIXED_IN_DEMO: AdminPage[] = ["layout", "zones", "rules", "trains", "timetable", "scenery", "backup"];
+
 /** A Z21 offers everything; zLink boosters/decoders (behind a 10838 Z21 pro LINK) only a small part of the protocol. */
 export function adminPages(state?: StationState): AdminPage[] {
   const kind = state?.hw?.kind;
@@ -70,14 +73,9 @@ function StationTab({ state, run }: { state?: StationState; run: Run }) {
   const [typed, setHost] = useState<string>();
   const host = typed ?? (state?.connected && !state.demo ? state.host : undefined) ?? state?.lastHost ?? "192.168.0.111";
   const [found, setFound] = useState<{ host: string; serial: number }[]>();
-  const [example, setExample] = useState<"bahnhof" | "rundkurs">("bahnhof");
-  const startDemo = () => {
-    const hasLayout = (state?.layout?.tiles.length ?? 0) > 0;
-    // The marker of each example: the loop has a block "nord", the station a block "zufahrt".
-    const loaded = state?.layout?.blocks?.some((b) => b.id === (example === "rundkurs" ? "nord" : "zufahrt"));
-    if (hasLayout && !loaded) ifSure("Das vorhandene Gleisbild durch das gewählte Beispiel ersetzen? Sichere es vorher über die Datensicherung, wenn du es behalten willst.", () => run(post("/api/demo", { on: true, example, replace: true })));
-    else void run(post("/api/demo", { on: true, example }));
-  };
+  const hasLayout = (state?.layout?.tiles.length ?? 0) > 0;
+  const [example, setExample] = useState<"bahnhof" | "rundkurs" | "own">("bahnhof");
+  const startDemo = () => void run(post("/api/demo", { on: true, example }));
   const s = state?.systemState;
   const code = state?.unlockCode;
   return (
@@ -88,13 +86,14 @@ function StationTab({ state, run }: { state?: StationState; run: Run }) {
           <strong>Demo-Modus</strong>
           <span className="hint grow">
             {state?.demo
-              ? "Läuft: eine simulierte Zentrale ersetzt die Hardware. Fahrstraßen einstellen, ein virtueller Zug fährt sie ab."
-              : "Alle Funktionen ohne Hardware ausprobieren. Startet eine simulierte Zentrale im Server und lädt das gewählte Beispiel-Gleisbild."}
+              ? "Läuft: eine simulierte Zentrale ersetzt die Hardware. Fahrstraßen einstellen, ein virtueller Zug fährt sie ab. Beim Beenden ist alles wieder wie vorher."
+              : "Alle Funktionen ohne Hardware ausprobieren. Dein eigenes Gleisbild, deine Züge, Fahrten und Loks bleiben dabei unverändert."}
           </span>
           {!state?.demo && (
             <select value={example} onChange={(e) => setExample(e.target.value as typeof example)} title="Beispiel-Gleisbild">
               <option value="bahnhof">Beispiel: Bahnhof mit Zufahrt</option>
               <option value="rundkurs">Beispiel: Rundkurs (Züge fahren selbst)</option>
+              {hasLayout && <option value="own">Mein Gleisbild</option>}
             </select>
           )}
           <button
@@ -309,6 +308,7 @@ export function AdminView({ me, state, wire, watchWire, loconet, clearWire, clea
       </nav>
       <main className="adminmain">
         <fieldset className="command-surface" disabled={!fresh} aria-label="Verwaltungsfunktionen">
+          {state?.demo && FIXED_IN_DEMO.includes(current) && <p className="hint warn" role="status">Demo: Hier lässt sich gerade nichts ändern, damit deine eigenen Daten bleiben, wie sie sind. Beende dafür die Demo unter „Zentrale und Demo“.</p>}
           {!HAS_OWN_HEADING.includes(current) && <h2 className="pagetitle">{label}</h2>}
           {current === "station" && <StationTab state={state} run={run} />}
           {current === "cameras" && <CamerasTab cameras={cameras} reload={reloadCameras} run={run} />}

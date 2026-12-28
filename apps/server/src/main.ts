@@ -379,7 +379,7 @@ box.inUse = () => (calibrationRunner.view()?.running ? "Es läuft eine Messreihe
   : driver.active ? "Der Server fährt noch eine Lok; warte, bis sie steht, oder halte sie an" : undefined);
 registerTimetableRoutes(app, runner);
 runner.start();
-const demo = new Demo(station, box, 1, runner); // used by /api/connect above, which only runs after start-up
+const demo = new Demo(station, box, 1, runner, [trains, station.garage, calibrationStore, cvProfiles, achievements]); // used by /api/connect above, which only runs after start-up
 registerDemoRoutes(app, demo);
 
 /* ---------- layout rules: a detector triggers turnouts, signals, routes or a loco stop ---------- */

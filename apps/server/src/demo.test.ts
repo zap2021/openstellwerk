@@ -1,10 +1,13 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Fastify from "fastify";
 import { Z21Simulator } from "@openstellwerk/simulator";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { Demo, registerDemoRoutes } from "./demo.js";
+import { Demo, demoRefuses, registerDemoRoutes } from "./demo.js";
+import { AchievementStore } from "./achievements.js";
+import { Garage } from "./garage.js";
+import { JsonFile } from "./json-file.js";
 import { registerLayoutRoutes, SignalBox } from "./layout.js";
 import { Station } from "./station.js";
 import { TimetableRunner } from "./timetable.js";
@@ -114,8 +117,113 @@ it("loadExample loads nothing when the layout lacks the example routes", async (
   try {
     bx.save({ cols: 4, rows: 4, tiles: [{ id: "k", x: 1, y: 1, kind: "straight", rot: 0 }], routes: [] });
     expect(runner.loadExample()).toBe(false);
-    await dm.start(false);
+    await dm.start("own");
     expect(trains.list()).toEqual([]);
     expect(runner.get().trips).toEqual([]);
   } finally { await done(); }
+});
+
+/** Eine eingerichtete Anlage auf der Platte, wie auf einem echten Rechner. */
+function ownPlant(layout: unknown = {
+  cols: 10, rows: 5, tiles: [{ id: "w1", x: 1, y: 1, kind: "turnoutLeft", rot: 0, address: 77 }, { id: "g", x: 2, y: 1, kind: "straight", rot: 0 }],
+  routes: [{ id: "r9", name: "Meine", steps: [{ tileId: "w1", state: 1 }] }], blocks: [{ id: "meiner", name: "Mein Block", tileIds: ["g"] }],
+}) {
+  const d = mkdtempSync(path.join(tmpdir(), "demo-own-"));
+  const file = (n: string) => path.join(d, n);
+  const put = (n: string, v: unknown) => writeFileSync(file(n), typeof v === "string" ? v : JSON.stringify(v));
+  put("layout.json", layout);
+  put("trains.json", [{ id: "t1", name: "Mein Zug", address: 9, location: { blockId: "meiner", source: "manual", since: 1 } }]);
+  put("timetable.json", { trips: [{ id: "f1", trainId: "t1", routeId: "r9", departure: "10:00", dwellMinutes: 0 }], settings: { lateLimit: 7 }, clock: { running: false, base: 3600, at: 0, factor: 3 } });
+  put("garage.json", [{ address: 9, name: "Meine Lok", sources: ["manual"], functionNames: {} }]);
+  const garage = new Garage(file("garage.json"));
+  put("achievements.json", { anlage: { stats: { starts: 4, stops: 0, estops: 0, departures: 0 }, unlocked: {}, seq: 0 }, users: {} });
+  const achievements = new AchievementStore(file("achievements.json"));
+  const st = new Station(garage);
+  const bx = new SignalBox(st, file("layout.json"), 10, 0);
+  const trains = new TrainStore(file("trains.json"));
+  const runner = new TimetableRunner(st, bx, trains, file("timetable.json"), { tickMs: 20, clockSaveMs: 20 });
+  const dm = new Demo(st, bx, 20, runner, [trains, garage, achievements]);
+  runner.start();
+  const disk = () => { JsonFile.flushPending(); return Object.fromEntries(readdirSync(d).sort().map((n) => [n, readFileSync(file(n), "utf8")])); };
+  const memory = () => JSON.stringify([bx.get(), trains.list(), runner.get().trips, runner.get().lateLimit, runner.get().clock.factor, garage.list(), achievements.export()]);
+  const done = async () => { runner.stop(); await dm.stop(); rmSync(d, { recursive: true, force: true }); };
+  return { st, bx, trains, runner, garage, achievements, dm, disk, memory, done };
+}
+
+it.each(["bahnhof", "rundkurs", "own"] as const)("lässt eine eingerichtete Anlage unberührt (%s): Dateien während und nach der Demo, danach auch der Stand im Speicher", async (example) => {
+  const p = ownPlant();
+  try {
+    await new Promise((r) => setTimeout(r, 60));
+    const disk = p.disk(), memory = p.memory();
+    await p.dm.start(example);
+    expect(p.bx.get().blocks!.some((b) => b.id === "meiner")).toBe(example === "own");
+    expect(p.trains.list().map((t) => t.name).includes("Mein Zug")).toBe(example === "own");
+    // Was in der Demo geschieht: Lok kommt dazu, Standort und Uhr ändern sich.
+    p.achievements.add("starts", 20);
+    p.st.setGarageEntry(55, { name: "Demolok", source: "manual" });
+    p.trains.setLocation(p.trains.list()[0]!.id, null);
+    p.runner.clockAction({ action: "set", time: "12:34", factor: 60 });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(p.disk()).toEqual(disk); // auch ein Stromausfall jetzt träfe nur die Demo
+    await p.dm.stop();
+    expect(p.memory()).toBe(memory);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(p.disk()).toEqual(disk);
+    p.bx.save({ ...p.bx.get(), cols: 11 }); // danach wird wieder gespeichert
+    expect(JSON.parse(p.disk()["layout.json"]!).cols).toBe(11);
+  } finally { await p.done(); }
+});
+
+it("nimmt ohne Angabe das eigene Gleisbild, sonst das Beispiel, und speichert auch das Beispiel nicht", async () => {
+  const own = ownPlant(), fresh = ownPlant({ cols: 10, rows: 5, tiles: [], routes: [] });
+  try {
+    await own.dm.start();
+    expect(own.bx.get().blocks).toMatchObject([{ id: "meiner" }]);
+    await fresh.dm.start();
+    expect(fresh.bx.get().blocks).toHaveLength(3);
+    await fresh.dm.stop();
+    expect(fresh.bx.get().tiles).toEqual([]);
+  } finally { await own.done(); await fresh.done(); }
+});
+
+it("ein beschädigtes Gleisbild bleibt liegen und gilt danach wieder als unlesbar", async () => {
+  const p = ownPlant("{ kaputt");
+  try {
+    expect(p.bx.addressesUnknown).toBe(true);
+    await p.dm.start("bahnhof");
+    expect(p.bx.get().blocks).toHaveLength(3);
+    await p.dm.stop();
+    expect(p.bx.addressesUnknown).toBe(true);
+    expect(p.disk()["layout.json"]).toBe("{ kaputt");
+  } finally { await p.done(); }
+});
+
+it("sichert vorher, was noch nicht geschrieben war, und startet nicht, wenn das misslingt", async () => {
+  const p = ownPlant();
+  try {
+    p.bx.save({ ...p.bx.get(), cols: 12 });
+    await p.dm.start("bahnhof");
+    expect(JSON.parse(p.disk()["layout.json"]!).cols).toBe(12);
+    await p.dm.stop();
+    expect(p.bx.get().cols).toBe(12);
+    p.bx.save({ ...p.bx.get(), cols: 13 });
+    const flush = JsonFile.prototype.flush;
+    JsonFile.prototype.flush = () => { throw new Error("voll"); };
+    try { await expect(p.dm.start("bahnhof")).rejects.toThrow(/nicht gespeichert/); } finally { JsonFile.prototype.flush = flush; }
+    expect([p.dm.active, p.bx.get().cols, p.trains.list()[0]!.name]).toEqual([false, 13, "Mein Zug"]);
+    expect(JSON.parse(p.disk()["layout.json"]!).cols).toBe(13);
+  } finally { await p.done(); }
+});
+
+it("in der Demo lehnt das Gleisbild Änderungen ab, und die Oberfläche kommt an nichts Gespeichertes", async () => {
+  const p = ownPlant();
+  try {
+    await p.dm.start("own");
+    expect(() => p.bx.save({ ...p.bx.get(), cols: 12 })).toThrow(/Demo/);
+  } finally { await p.done(); }
+  const no: [string, string][] = [["PUT", "/api/layout"], ["POST", "/api/trains"], ["PUT", "/api/trains/:id"], ["DELETE", "/api/trains/:id"], ["POST", "/api/trips"], ["DELETE", "/api/trips/:id"], ["PUT", "/api/timetable/settings"],
+    ["PUT", "/api/garage/:addr"], ["DELETE", "/api/garage/:addr"], ["PUT", "/api/garage/:addr/image"], ["DELETE", "/api/garage/:addr/image"], ["PUT", "/api/scenery"], ["PUT", "/api/layout-rules"], ["POST", "/api/zones"], ["GET", "/api/backup"], ["HEAD", "/api/backup"], ["POST", "/api/backup/restore"]];
+  for (const [m, r] of no) expect([m, r, demoRefuses(m, r)]).toEqual([m, r, true]);
+  const yes: [string, string][] = [["GET", "/api/layout"], ["POST", "/api/layout/tile/:id/set"], ["PUT", "/api/trains/:id/location"], ["POST", "/api/timetable/clock"], ["POST", "/api/loco/:addr/drive"], ["POST", "/api/estop"], ["POST", "/api/interlocking/:id/request"], ["POST", "/api/layout-rules/:id/run"], ["POST", "/api/scenery/objects/:id/lights"], ["POST", "/api/demo"], ["POST", "/api/users"]];
+  for (const [m, r] of yes) expect([m, r, demoRefuses(m, r)]).toEqual([m, r, false]);
 });

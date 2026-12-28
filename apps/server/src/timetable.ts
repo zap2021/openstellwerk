@@ -197,6 +197,15 @@ export class TimetableRunner {
     this.changed();
   }
 
+  /** Für die Demo: Bis zum Aufruf der Rückgabe wird nichts gespeichert, danach gilt wieder der Stand von jetzt. `keep`: mit den eigenen Fahrten beginnen, sonst leer. */
+  lend(keep: boolean): () => void {
+    const resume = this.store.pause(), { trips, lateLimit, clock } = this;
+    this.trips = keep ? [...trips] : [];
+    const forget = () => { this.dispatcher = new Dispatcher(); this.instances = []; this.announced.clear(); };
+    forget();
+    return () => { Object.assign(this, { trips, lateLimit, clock }); forget(); resume(); };
+  }
+
   /**
    * Load the example timetable that fits the current diagram (docs/beispiel-fahrplan.json or
    * docs/beispiel-rundkurs-fahrplan.json), but only into an empty timetable and only when the diagram has all blocks

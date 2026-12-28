@@ -91,6 +91,13 @@ export class CalibrationStore {
     return had;
   }
 
+  /** Für die Demo: Bis zum Aufruf der Rückgabe wird nichts gespeichert, danach gilt wieder der Stand von jetzt. */
+  lend(): () => void {
+    const resume = this.store.pause(), own = this.map;
+    this.map = new Map(own);
+    return () => { this.map = own; resume(); this.onChange(); };
+  }
+
   replaceAll(map: Map<number, Calibration>) { this.map = new Map(map); this.persist(); }
 
   private persist() { this.store.write(() => this.all()); this.onChange(); }

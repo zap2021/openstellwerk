@@ -96,6 +96,13 @@ export class CvProfileStore {
     return had;
   }
 
+  /** Für die Demo: Bis zum Aufruf der Rückgabe wird nichts gespeichert, danach gilt wieder der Stand von jetzt. */
+  lend(): () => void {
+    const resume = this.store.pause(), own = this.map;
+    this.map = new Map(own);
+    return () => { this.map = own; resume(); };
+  }
+
   replaceAll(map: Map<number, CvProfile>) { this.map = new Map(map); this.persist(); }
 
   private persist() { this.store.write(() => this.all()); }

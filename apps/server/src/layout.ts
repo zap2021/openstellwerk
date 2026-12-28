@@ -24,6 +24,8 @@ const usedAddresses = (layout: Layout) => new Set(allCommands(layout.tiles).map(
 /** So lange nach einem Schaltbefehl gilt eine gemeldete Weichenlage als womöglich veraltet. */
 const RECENT_MS = 1000;
 
+export const DEMO_REFUSES = "In der Demo wird nichts gespeichert, damit deine eigenen Daten bleiben, wie sie sind. Beende zuerst die Demo.";
+
 export class SignalBox {
   private layout: Layout;
   private file: JsonFile<Layout>;
@@ -80,11 +82,34 @@ export class SignalBox {
   /** Warum das Gleisbild gerade nicht ersetzt werden darf, oder undefined. */
   busyReason(): string | undefined { return this.il.states().length ? "Es sind noch Fahrstraßen angefordert; zuerst auflösen" : this.inUse(); }
 
-  /** Replace the diagram (validated); returns the normalised version. */
-  save(input: unknown): Layout {
+  private lent = false;
+
+  /**
+   * Für die Demo: `example` gilt statt des eigenen Gleisbilds, bis die Rückgabe aufgerufen wird (ohne Angabe bleibt das eigene).
+   * Auf die Platte kommt nichts, und bis dahin lässt sich auch nichts ändern: Es ginge am Ende verloren.
+   */
+  lend(example?: unknown): () => void {
     const busy = this.busyReason();
     if (busy) throw httpError(409, busy);
-    try { this.layout = validateLayout(input); } catch (e) { throw httpError(400, (e as Error).message); }
+    const shown = example === undefined ? this.layout : validateLayout(example);
+    const resume = this.file.pause(), own = this.layout, { unknown } = this;
+    this.lent = true;
+    this.replace(shown);
+    return () => { this.replace(own); this.unknown = unknown; this.lent = false; resume(); };
+  }
+
+  /** Replace the diagram (validated); returns the normalised version. */
+  save(input: unknown): Layout {
+    if (this.lent) throw httpError(409, DEMO_REFUSES);
+    const busy = this.busyReason();
+    if (busy) throw httpError(409, busy);
+    let next: Layout;
+    try { next = validateLayout(input); } catch (e) { throw httpError(400, (e as Error).message); }
+    return this.replace(next);
+  }
+
+  private replace(next: Layout): Layout {
+    this.layout = next;
     this.collectEnded(); // a route that just completed must not get lost with the old interlocking
     this.il = new Interlocking(this.layout, { releaseHold: this.releaseHoldMs });
     this.used = usedAddresses(this.layout);

@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
 import { Z21Simulator } from "@openstellwerk/simulator";
 import type { Layout } from "@openstellwerk/protocol";
-import type { SignalBox } from "./layout.js";
+import { DEMO_REFUSES, type SignalBox } from "./layout.js";
 import type { Station } from "./station.js";
 import type { TimetableRunner } from "./timetable.js";
 
@@ -21,39 +21,68 @@ export type DemoExample = keyof typeof DEMO_EXAMPLES;
  * Demo mode: runs a Z21 simulator inside the server and connects the station to it, so every tab works without
  * hardware. When a route is set, a virtual train drives through its blocks (the simulator reports the detectors),
  * which shows the whole interlocking cycle: set, locked, entered, released.
+ *
+ * The demo never touches the user's data. Diagram, trains, timetable, locos and measured values are only lent for its duration:
+ * their files are not written, and at the end (or after a restart, or a power cut) everything is as it was before.
  */
+export interface Lender {
+  /** Stops saving; the returned function brings the present state back. `keep`: go on with a copy of it, otherwise start empty where that makes sense. */
+  lend(keep: boolean): () => void;
+}
+
+/** Changes that would be lost at the end of the demo, or would reach the user's files past it; `route` as registered. */
+export function demoRefuses(method: string, route: string): boolean {
+  if (/^\/api\/backup/.test(route)) return true;
+  if (method === "GET" || method === "HEAD") return false;
+  return /^\/api\/(layout|scenery|layout-rules|trains(\/:id)?|trips(\/:id)?|timetable\/settings|zones(\/:id)?|garage|garage\/:addr(\/image)?)$/.test(route)
+    || (/^\/api\/cv-profiles\/:addr$/.test(route) || (method === "DELETE" && route === "/api/calibration/:addr"));
+}
+
 export class Demo {
   private sim?: Z21Simulator;
   private timer?: NodeJS.Timeout;
   private running = new Set<string>();
   /** bumped on every start/stop, so a train from an earlier session ends quietly */
   private session = 0;
+  /** brings back what the demo has borrowed */
+  private giveBack: (() => void)[] = [];
 
-  constructor(private station: Station, private box: SignalBox, private pace = 1, private timetable?: Pick<TimetableRunner, "loadExample" | "clockAction" | "get">) {}
+  /** @param lenders everything else the demo may change; they come back in this order, after the diagram and before the timetable */
+  constructor(private station: Station, private box: SignalBox, private pace = 1, private timetable?: Pick<TimetableRunner, "loadExample" | "clockAction" | "get" | "lend">, private lenders: Lender[] = []) {}
 
   get active() { return !!this.sim; }
 
-  /**
-   * @param example which example diagram to load if there is none yet (saved like any other diagram); false = none
-   * @param replace load the example even when there is a diagram already: the caller has asked the user
-   */
-  async start(example: DemoExample | false = "bahnhof", replace = false) {
+  /** @param example which diagram to show; "own" = the user's. Without it: the user's, or the station example if there is none. */
+  async start(example?: DemoExample | "own") {
     if (this.sim) return;
     if (this.station.client.connected) throw httpError(409, "Es besteht eine Verbindung zu einer Zentrale. Zuerst trennen.");
-    // Leer, weil die Datei beschädigt ist: ungefragt wird sie nicht durch ein Beispiel ersetzt.
-    if (example && (replace || (this.box.get().tiles.length === 0 && !this.box.addressesUnknown))) {
-      try { this.box.save(JSON.parse(readFileSync(DEMO_EXAMPLES[example], "utf8"))); } catch (e) { console.error("Demo: Beispiel-Gleisbild nicht geladen:", (e as Error).message); }
+    const which = example ?? (this.box.get().tiles.length ? "own" : "bahnhof");
+    this.borrow(which === "own" ? undefined : JSON.parse(readFileSync(DEMO_EXAMPLES[which], "utf8")));
+    try { await this.run(); } catch (e) { await this.stop(); throw e; }
+  }
+
+  private borrow(diagram: unknown) {
+    const keep = diagram === undefined;
+    try {
+      // The diagram comes back first: trains in blocks it does not have would lose their place.
+      if (this.timetable) this.giveBack.unshift(this.timetable.lend(keep));
+      for (const l of [...this.lenders].reverse()) this.giveBack.unshift(l.lend(keep));
+      this.giveBack.unshift(this.box.lend(diagram));
+    } catch (e) {
+      this.returnAll();
+      if ((e as { statusCode?: number }).statusCode) throw e;
+      throw httpError(500, `Demo nicht gestartet: Deine letzten Änderungen sind noch nicht gespeichert (${(e as Error).message})`);
     }
+  }
+
+  private returnAll() { for (const back of this.giveBack.splice(0)) back(); }
+
+  private async run() {
     const sim = new Z21Simulator();
     await sim.listen(0, "127.0.0.1");
     this.sim = sim;
     const session = ++this.session;
-    try {
-      await this.station.connect("127.0.0.1", (sim.socket.address() as AddressInfo).port);
-    } catch (e) {
-      await this.stop();
-      throw e;
-    }
+    await this.station.connect("127.0.0.1", (sim.socket.address() as AddressInfo).port);
     this.station.demo = true;
     this.station.setPower(true); // without track power the interlocking grants no route, and the demo would stand still
     this.station.notify();
@@ -78,9 +107,12 @@ export class Demo {
     this.running.clear();
     const sim = this.sim;
     this.sim = undefined;
-    if (!sim) return;
-    this.station.client.disconnect();
-    sim.close();
+    if (sim) {
+      this.station.client.disconnect(); // before the own diagram is back: nothing of the demo may be sent to it
+      sim.close();
+    }
+    if (!sim && !this.giveBack.length) return;
+    this.returnAll();
     this.station.demo = false;
     this.station.notify();
   }
@@ -140,11 +172,14 @@ function routeBlocks(layout: Layout, routeId: string): string[] {
 }
 
 export function registerDemoRoutes(app: FastifyInstance, demo: Demo) {
+  app.addHook("preHandler", async (req, reply) => {
+    if (demo.active && demoRefuses(req.method, req.routeOptions.url ?? "")) return reply.code(409).send({ statusCode: 409, error: "Conflict", message: DEMO_REFUSES });
+  });
   app.get("/api/demo", async () => ({ active: demo.active }));
-  app.post<{ Body: { on?: boolean; example?: string; replace?: boolean } }>("/api/demo", async (req) => {
-    const example = req.body?.example ?? "bahnhof";
-    if (!(example in DEMO_EXAMPLES)) throw httpError(400, "Unbekanntes Beispiel");
-    if (req.body?.on === false) await demo.stop(); else await demo.start(example as DemoExample, req.body?.replace === true);
+  app.post<{ Body: { on?: boolean; example?: string } }>("/api/demo", async (req) => {
+    const example = req.body?.example;
+    if (example !== undefined && example !== "own" && !Object.hasOwn(DEMO_EXAMPLES, example)) throw httpError(400, "Unbekanntes Beispiel");
+    if (req.body?.on === false) await demo.stop(); else await demo.start(example as DemoExample | "own" | undefined);
     return { active: demo.active };
   });
 }

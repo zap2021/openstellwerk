@@ -74,6 +74,13 @@ export class Garage {
     this.save();
   }
 
+  /** Für die Demo: Bis zum Aufruf der Rückgabe wird nichts gespeichert, danach gilt wieder der Stand von jetzt. */
+  lend(): () => void {
+    const resume = this.store.pause(), own = this.map;
+    this.map = new Map(own);
+    return () => { this.map = own; resume(); };
+  }
+
   remove(address: number) {
     const had = this.map.delete(address);
     if (had) this.save();

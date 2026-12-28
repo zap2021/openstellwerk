@@ -185,6 +185,12 @@ export class AchievementStore {
     this.onUnlock();
   }
 
+  /** Für die Demo: Bis zum Aufruf der Rückgabe wird nichts gespeichert, danach gilt wieder der Stand von jetzt. */
+  lend(): () => void {
+    const resume = this.file.pause(), own = this.export();
+    return () => { this.data = own; this.announceSeq = this.countUnlocks(); this.latest = undefined; resume(); };
+  }
+
   export(): Data { return JSON.parse(JSON.stringify(this.data)) as Data; }
 
   replace(data: Data) {

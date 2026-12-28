@@ -91,6 +91,13 @@ export class TrainStore {
     this.persist();
   }
 
+  /** Für die Demo: Bis zum Aufruf der Rückgabe wird nichts gespeichert, danach gilt wieder der Stand von jetzt. `keep`: mit den eigenen Zügen beginnen, sonst leer. */
+  lend(keep: boolean): () => void {
+    const resume = this.store.pause(), own = this.map;
+    this.map = keep ? new Map([...own].map(([id, t]) => [id, { ...t }])) : new Map();
+    return () => { this.map = own; resume(); };
+  }
+
   private place(t: Train, blockId: string | null, source: TrainLocation["source"]) {
     if (blockId === null) delete t.location;
     else t.location = { blockId, source, since: Date.now() };
