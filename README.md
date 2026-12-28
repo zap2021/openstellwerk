@@ -126,7 +126,7 @@ sudo rsync -a --delete /var/lib/openstellwerk/update/previous/ /opt/openstellwer
 sudo chown -R openstellwerk: /opt/openstellwerk && sudo systemctl start openstellwerk
 ```
 
-**Vorsicht beim Rückgang auf 0.16.0 oder älter, wenn im Gleisbild der Melder „Kamera“ vorkommt:** Diese Versionen kennen ihn nicht, starten deshalb mit leerem Gleisbild und löschen dabei die Standorte aller Züge. Entferne vorher die Kameramelder im Gleisbild und speichere, oder sichere den Datenordner (`sudo cp -a /var/lib/openstellwerk /var/lib/openstellwerk-sicherung`). Startet die alte Version schon mit leerem Gleisbild, speichere dort keines: Solange du das nicht tust, bleibt die Datei `layout.json` erhalten und gilt nach dem Update wieder. Die Zugstandorte trägst du dann neu ein.
+**Vorsicht beim Rückgang auf eine Version vor 0.16, wenn im Gleisbild der Melder „Kamera“ vorkommt:** Diese Versionen kennen ihn nicht, starten deshalb mit leerem Gleisbild und löschen dabei die Standorte aller Züge. Entferne vorher die Kameramelder im Gleisbild und speichere, oder sichere den Datenordner (`sudo cp -a /var/lib/openstellwerk /var/lib/openstellwerk-sicherung`). Startet die alte Version schon mit leerem Gleisbild, speichere dort keines: Solange du das nicht tust, bleibt die Datei `layout.json` erhalten und gilt nach dem Update wieder. Die Zugstandorte trägst du dann neu ein.
 
 **Update von Hand** (ohne Zugriff des Pi auf GitHub); die Daten in `/var/lib/openstellwerk` und `/etc/openstellwerk.env` bleiben unberührt:
 
