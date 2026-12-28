@@ -34,6 +34,8 @@ const MAX_DEVICES = 50;
 /** Der Server selbst; als Name eines Geräts unzulässig. */
 const SERVER = "$server";
 const RESTART_MS = [1000, 2000, 4000, 5000];
+/** Länger darf ein Start nicht dauern; ein Raspberry Pi braucht einige Sekunden. */
+const START_MS = 30_000;
 /** So lange muss der Broker laufen, bis eine Absturzserie als überstanden gilt. */
 const STABLE_MS = 5 * 60_000;
 const REFUSED_LOG_MS = 3_600_000;
@@ -87,6 +89,7 @@ export class MqttBroker {
   private problem?: string;
   private crashes = 0;
   private restartTimer?: NodeJS.Timeout;
+  private startTimer?: NodeJS.Timeout;
   private stableTimer?: NodeJS.Timeout;
   private listeners: (() => void)[] = [];
   private closed = false;
@@ -95,8 +98,8 @@ export class MqttBroker {
   /** Erledigt, sobald der gespeicherte Zustand hergestellt ist; scheitert nie. */
   readonly ready: Promise<void>;
 
-  /** `restartMs` und `stableMs` nur für Tests. */
-  constructor(private o: { addresses: () => string[]; file?: string; log?: (text: string, ok: boolean) => void; restartMs?: number[]; stableMs?: number }) {
+  /** `boot` und die Zeiten nur für Tests. */
+  constructor(private o: { addresses: () => string[]; file?: string; log?: (text: string, ok: boolean) => void; boot?: URL; startMs?: number; restartMs?: number[]; stableMs?: number }) {
     this.store = new JsonFile(o.file, { mode: 0o600 });
     const raw = this.store.read();
     if (raw !== undefined) {
@@ -200,6 +203,7 @@ export class MqttBroker {
   private down(): Worker | undefined {
     const { worker } = this;
     clearTimeout(this.restartTimer);
+    clearTimeout(this.startTimer);
     clearTimeout(this.stableTimer);
     this.worker = this.password = this.denied = this.problem = undefined;
     this.online.clear();
@@ -214,12 +218,16 @@ export class MqttBroker {
     const password = newPassword();
     const workerData: WorkerSetup = { host: HOST[mode], port, server: { name: SERVER, hash: hashOf(password) }, accounts: devices };
     let worker: Worker;
-    try { worker = this.worker = new Worker(new URL("./mqtt-worker-boot.mjs", import.meta.url), { workerData, resourceLimits: { maxOldGenerationSizeMb: 64 } }); } catch (e) {
+    try { worker = this.worker = new Worker(this.o.boot ?? new URL("./mqtt-worker-boot.mjs", import.meta.url), { workerData, resourceLimits: { maxOldGenerationSizeMb: 64 } }); } catch (e) {
       console.error("MQTT-Broker:", e); // das System gibt gerade keinen Thread her
       this.crashed();
       return;
     }
     this.sent = 0;
+    this.startTimer = setTimeout(() => {
+      if (!this.crashes) console.error("MQTT-Broker: antwortet beim Start nicht");
+      void worker.terminate(); // weiter über „exit“ wie nach einem Absturz
+    }, this.o.startMs ?? START_MS).unref();
     const failed = await new Promise<string | undefined>((resolve) => {
       worker.on("message", (m: FromWorker) => {
         if (worker !== this.worker) return;
@@ -239,6 +247,7 @@ export class MqttBroker {
   }
 
   private up(password: string): void {
+    clearTimeout(this.startTimer);
     this.password = password;
     this.problem = undefined;
     this.stableTimer = setTimeout(() => {

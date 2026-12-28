@@ -87,6 +87,7 @@ const forget = (topic: string) => aedes.publish({ cmd: "publish", topic, payload
 
 const aedes = await Aedes.createBroker({
   connectTimeout: 10_000, drainTimeout: 10_000, maximumPacketSize: MAX_PACKET, maxSubscriptions: MAX_SUBSCRIPTIONS, maxInflightInbound: 10, maxTopicLevels: 20,
+  maxClientsIdLength: 200, // gilt nach unserem Vorsatz, nur bei MQTT 3.1
   preConnect: (_client, packet, done) => {
     // Name und Passwort prüft erst `authenticate`; bis dahin ist noch nichts angelegt.
     if (packet.clientId) packet.clientId = `${packet.username ?? ""}/${packet.clientId}`; // sonst verdrängte ein Gerät ein anderes mit gleicher Kennung

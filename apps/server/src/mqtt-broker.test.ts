@@ -416,6 +416,33 @@ it("Schließen hängt nie und lässt keinen Worker übrig: beim Start, im Betrie
   expect(await free()).toBe(true);
 }, 20_000);
 
+it("Worker antwortet nie: nach der Zeitgrenze wie ein Absturz, Schließen geht jederzeit", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const log = vi.fn();
+  const boot = new URL("data:text/javascript,while(true){}");
+  const b = broker({ log, boot, startMs: 300, restartMs: [50] });
+  await b.configure({ mode: "local", port: await freePort() });
+  expect(b.view()).toMatchObject({ running: false, problem: expect.stringMatching(/startet gleich neu/) });
+  await pause(800); // weitere vergebliche Starts
+  expect(log.mock.calls).toEqual([[expect.stringMatching(/abgestürzt/), false]]);
+  await b.close();
+
+  const c = broker({ log, boot, startMs: 60_000 });
+  const started = c.configure({ mode: "local", port: await freePort() });
+  await pause(200);
+  await c.close();
+  await started;
+  expect(c.view().problem).toBeUndefined();
+  expect(log).toHaveBeenCalledTimes(1);
+});
+
+it("nimmt alte Geräte (MQTT 3.1) auch mit langem Namen an", async () => {
+  const { b, port } = await running();
+  const name = "n".repeat(32);
+  const c = await connect(port, name, b.add(name, "vision").password, { protocolVersion: 3, protocolId: "MQIsdp", clientId: "k".repeat(23) });
+  expect(c.connected).toBe(true);
+});
+
 it("mehrere Umstellungen kurz nacheinander: die letzte gilt", async () => {
   const b = broker();
   const [first, last] = [await freePort(), await freePort()];
