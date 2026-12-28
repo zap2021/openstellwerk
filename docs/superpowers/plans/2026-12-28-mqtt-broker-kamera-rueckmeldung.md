@@ -12,8 +12,8 @@
 
 ## Umfang
 
-Enthalten: Broker, Zugänge, Zonen, Auswertung, Anbindung an Gleisbild und Automatik, Zonen-Editor, Prüfprogramm ohne Kamera.
-Nicht enthalten: die Erkennung selbst (Python, Modell, Tracking; eigener Plan), WLED über MQTT (bleibt bei HTTP, entschieden am 28.12.2026), Home Assistant, TLS. Über MQTT nimmt der Server nie Fahr-, Weichen- oder Nothaltbefehle an.
+Enthalten: Broker, Zugänge, Zonen, Auswertung, Anbindung an Gleisbild und Automatik, Zonen-Editor, Züge im Gleisbild, Prüfprogramm ohne Kamera.
+Nicht enthalten: die Erkennung selbst (Python, Modell, Tracking; eigener Plan), WLED über MQTT (bleibt bei HTTP, entschieden am 28.12.2026), Home Assistant, TLS, fahrende Züge im 3D-Plan (eigener Schritt, sobald die Erkennung läuft). Über MQTT nimmt der Server nie Fahr-, Weichen- oder Nothaltbefehle an.
 
 ## Am Code geprüft
 
@@ -60,6 +60,8 @@ Nicht enthalten: die Erkennung selbst (Python, Modell, Tracking; eigener Plan), 
 // error
 { "type": "error", "seq": 1841, "code": "stale_revision", "message": "…" }
 ```
+Freiwillig im `report`, für eine spätere Anzeige fahrender Züge im 3D-Plan: `"vehicles": [{ "track": 12, "cameraId": "a1b2c3d4", "address": 23, "position": [0.27, 0.09], "heading": 90, "confidence": 0.88 }]`. `track` ist die Nummer der Verfolgung, `address` fehlt bei unbekannter Lok, `position` die Mitte als Anteil des Bildes, `heading` die Richtung im Bild in Grad (0 = rechts, im Uhrzeigersinn). Der Server prüft und nutzt das Feld noch nicht; ein fehlerhaftes `vehicles` macht den Report nicht ungültig und beeinflusst nie eine Zone.
+
 Fehlercodes: `bad_message`, `unsupported_version`, `stale_revision`, `unknown_zone`, `unknown_loco`, `late_report`, `camera_taken`; je Quelle und Code höchstens einmal je Sekunde.
 
 ### Auswertung je Zone
@@ -78,7 +80,7 @@ Fehlercodes: `bad_message`, `unsupported_version`, `stale_revision`, `unknown_zo
 - Modus `identity`: Die Zone liefert nur Lokadressen, und nur solange der Block durch andere Melder belegt ist. Sie macht einen Block weder belegt noch frei; ein Block nur mit solchen Zonen bleibt unbekannt.
 - Eine Kamera gehört einer Quelle. Meldet eine zweite sie, bekommt sie `camera_taken`, bis die erste 3 s geschwiegen hat.
 
-### Abweichungen vom Konzept (mit dem Plan freizugeben)
+### Abweichungen vom Konzept (freigegeben am 28.12.2026)
 1. **Unsicheres wird erst nach 1 s unbekannt**, nicht sofort. Grund: Die Sicherung setzt jede gestellte Fahrstraße beim ersten „unbekannt“ auf Störung. Harte Ausfälle (kein Bild, altes Bild, Schweigen) wirken weiter sofort. Kosten: Ein „frei“ kann 1 s länger gelten.
 2. **Aus / dieser Rechner / Heimnetz in der Oberfläche** statt `OPENSTELLWERK_MQTT_HOST` und `_PORT`. Auf dem Pi müsste man sonst per SSH eine Datei ändern, um die Kamera-Software vom Mac aus zu testen.
 3. **Lok einmessen nicht mit Kamerablöcken:** Der Server lehnt sie mit Begründung ab.
@@ -100,6 +102,8 @@ Fehlercodes: `bad_message`, `unsupported_version`, `stale_revision`, `unknown_zo
 5. Zwei Kameras sehen dieselbe Lok in verschiedenen Blöcken: Zugstandort springt nicht hin und her (Task 8).
 
 ---
+
+**Reihenfolge:** Task 9 zuerst (schließt eine Lücke, die schon heute besteht), dann 1 bis 8 und 10 bis 12.
 
 ## Teil 1: Broker
 
@@ -155,7 +159,7 @@ Der Kern steht (`mqtt-broker.ts`, 27 Tests): Anmeldung, leere Sitzungen, getrenn
 
 **Interfaces — Produces:** `class VisionEval { constructor(limits?); setConfig(revision: number, zones: Zone[], locos: Set<number>): void; status(source: string, raw: unknown, now: number): VisionError[]; report(source: string, raw: unknown, retained: boolean, now: number): VisionError[]; gone(source: string): void; tick(now: number): void; zones(): CameraZoneState[]; sources(now): SourceView[] }`, `interface VisionError { code: …; seq?: number; message: string }`.
 
-- [ ] **Step 1:** Je Zeile der Tabelle „Auswertung je Zone“ ein Test mit den genauen Grenzen (0,9 / 0,8 / 1000 ms / 2000 ms / 3000 ms, jeweils knapp darunter und darüber). Dazu: belegt–frei–belegt im Wechsel von 300 ms bleibt belegt; `seq` gleich oder kleiner → verworfen; alte `revision` → `stale_revision`, Zustand unverändert; gespeicherter Report → keine Wirkung; fünf gestaute Reports mit `free` nach 5 s Pause → bleibt unbekannt und `late_report`; 12 h Betrieb mit Uhr +50 ppm → kein `late_report`; zweite Quelle für dieselbe Kamera → `camera_taken`, nach 3 s Schweigen der ersten übernimmt sie.
+- [ ] **Step 1:** Je Zeile der Tabelle „Auswertung je Zone“ ein Test mit den genauen Grenzen (0,9 / 0,8 / 1000 ms / 2000 ms / 3000 ms, jeweils knapp darunter und darüber). Dazu: belegt–frei–belegt im Wechsel von 300 ms bleibt belegt; `seq` gleich oder kleiner → verworfen; alte `revision` → `stale_revision`, Zustand unverändert; gespeicherter Report → keine Wirkung; fünf gestaute Reports mit `free` nach 5 s Pause → bleibt unbekannt und `late_report`; 12 h Betrieb mit Uhr +50 ppm → kein `late_report`; Report mit unsinnigem `vehicles` (Text, 10 000 Einträge) wirkt genauso wie ohne; zweite Quelle für dieselbe Kamera → `camera_taken`, nach 3 s Schweigen der ersten übernimmt sie.
 - [ ] **Step 2:** Test mit unbrauchbaren Eingaben (`null`, Zahl, `NaN`-Text, 10 000 Zonen, `address: 0`, `confidence: 2`): `bad_message`, nie eine Ausnahme, nie ein Zustand „frei“.
 - [ ] **Step 3:** FAIL, umsetzen, PASS. Commit „Auswertung der Kamerameldungen“.
 
@@ -193,7 +197,18 @@ Diese Aufgabe hilft auch ohne Kamera und lässt sich einzeln ausliefern.
 
 ## Teil 3: Oberfläche und Abschluss
 
-### Task 10: Zonen-Editor und Meldertyp
+### Task 10: Züge im Gleisbild
+Zeigt im belegten Block, welcher Zug dort steht. Geht auch ohne Kamera, soweit der Standort bekannt ist. Reine Anzeige.
+
+**Files:** Create `apps/web/src/train-marks.ts`, `train-marks.test.ts`. Modify `apps/web/src/layout.tsx`, `styles.css`, `README.md`.
+
+**Interfaces — Produces:** `interface TrainMark { trainId: string; name: string; blockId: string; x: number; y: number; uncertain: boolean; heading?: "forward" | "backward" }`; `trainMarks(layout: Layout, live: LayoutLiveState & { timetable?: { trains: Train[] }; locos: LocoInfo[] }): TrainMark[]`. `x`, `y` in Rasterfeldern: das mittlere Gleisfeld des Blocks in der Reihenfolge von `tileIds`.
+
+- [ ] **Step 1:** Tests: Zug mit Standort → eine Marke in der Mitte seines Blocks; `uncertain` wird durchgereicht; Block fehlt oder hat keine Felder → keine Marke; zwei Züge im selben Block → zwei Marken, die sich nicht überdecken; Zug ohne Standort → keine; Block sicher frei (`blockOccupied === false`) → Marke gilt als unsicher; Richtung nur, wenn die Lok bekannt ist und fährt.
+- [ ] **Step 2:** Anzeige als Schild mit Zugnummer oder Name (höchstens 12 Zeichen, voller Name als Titel) in Bedienen → Gleisbild, „Fahren + Stellwerk“ und auf der Anzeige `/#/anzeige`, nicht im Editor. Unsicher: gestrichelter Rand und „?“. Das Schild nimmt keine Klicks an, darunterliegende Weichen bleiben bedienbar. Wechsel des Blocks gleitet 300 ms, bei `prefers-reduced-motion` ohne Bewegung.
+- [ ] **Step 3:** Browserprüfung laut Global Constraints mit beiden Beispielen des Demo-Modus. Commit „Züge im Gleisbild“.
+
+### Task 11: Zonen-Editor und Meldertyp
 **Files:** Create `apps/web/src/zones.tsx`, `zone-shape.ts`, `zone-shape.test.ts`. Modify `admin.tsx` (Seite „Kamerazonen“ in „Anlage“), `layout.tsx` (Meldertyp „Kamera“ mit Auswahl der Zone), `monitors.tsx` (Zustand der Quellen und Zonen).
 
 **Interfaces — Produces:** `toRelative(point, rect)`, `hitPoint(points, p, radius)`, `crosses(polygon)`.
@@ -203,7 +218,7 @@ Diese Aufgabe hilft auch ohne Kamera und lässt sich einzeln ausliefern.
 - [ ] **Step 3:** Gleisbild: Zone schon an einem anderen Feld → Hinweis, erlaubt. Zone fehlt → „Zone gibt es nicht mehr“.
 - [ ] **Step 4:** Browserprüfung laut Global Constraints, dazu Bedienung per Finger auf 390 px. Commit „Zonen-Editor“.
 
-### Task 11: Gesamtprüfung und Anleitung
+### Task 12: Gesamtprüfung und Anleitung
 **Files:** Create `docs/KAMERA-MQTT.md` (Protokoll für die Kamera-Software, Beispiel-ACL für Mosquitto), `apps/server/src/vision-e2e.test.ts`. Modify `README.md`.
 
 - [ ] **Step 1:** Ablauf mit Z21-Simulator und Prüfprogramm: Zone belegt → Fahrstraße abgelehnt; frei → gestellt; Fahrautomat fährt, Kamera verstummt → Lok hält binnen 4 s; Broker-Worker stürzt ab → Nothalt und Fahrbefehle gehen weiter, Zonen unbekannt, danach wieder da; Neustart mit gespeichertem altem Report auf fremdem Broker → unbekannt.
