@@ -33,6 +33,7 @@ Die Sicherung (`packages/interlocking`) läuft im Server oberhalb von `Station` 
 npm install
 npm run dev        # Simulator + Server (:3001) + Web (:5173)
 npm run dev:wled   # bei Bedarf dazu: simulierter ESP mit WLED (127.0.0.1:8090, 60 LEDs), siehe „Licht“
+npm run dev:vision -- --help   # bei Bedarf dazu: nachgespielte Kamera-Software, siehe „Kamera als Melder“
 ```
 
 Dann <http://localhost:5173> öffnen und mit `127.0.0.1` (Simulator) oder der IP der echten Z21 verbinden. Der Server bindet standardmäßig nur an `127.0.0.1` und fragt dann kein Passwort ab. Für den Zugriff aus dem Netz siehe „Dauerbetrieb“.
@@ -172,7 +173,7 @@ Umgesetzt ist das **gesamte öffentliche Z21-LAN-Protokoll** (Spezifikation V1.1
 |---|---|---|
 | Zentrale | Suche im Netz, Status, Firmware (BCD), Seriennummer, z21-start-Sperre, Strom/Spannung/Temperatur | 2 |
 | Fahren | Geschwindigkeit, Richtung, F0–F31, Lok-Nothalt, Lok entfernen, Ausgabeformat DCC/Motorola, Binärzustände | 3, 4 |
-| Stellwerk | Gleisbild-Editor auf Kachelraster, verknüpft mit Weichen, Signalen (Weichenadresse oder DCCext) und Besetztmeldern (R-BUS, LocoNet, CAN); Blöcke und gesicherte Fahrstraßen (siehe unten). Beispiel zum Importieren: `docs/beispiel-gleisbild.json` | 5, 7–10 |
+| Stellwerk | Gleisbild-Editor auf Kachelraster, verknüpft mit Weichen, Signalen (Weichenadresse oder DCCext) und Besetztmeldern (R-BUS, LocoNet, CAN, Kamerazonen); Blöcke und gesicherte Fahrstraßen (siehe unten). Beispiel zum Importieren: `docs/beispiel-gleisbild.json` | 5, 7–10 |
 | Weichen | Schalten, Ausgabeformat DCC/Motorola | 3, 5 |
 | Signale | DCCext (RCN-213): Signalbilder 10837, Weichen mit Schaltzeit 10836, Zubehör-Nothalt | 5.4–5.6 |
 | CV-Programmierung | Programmiergleis (direkt), POM Lok (Byte/Bit/Lesen per RailCom), POM Zubehör, Registermodus, Motorola | 6 |
@@ -271,6 +272,8 @@ Unter **Fahren → Einstellungen** (Feld „Beschleunigung“) stellst du je Lok
 | Zimo-Decoder-Updates, Multimaus-Update, CAN-Detektor-Firmware | siehe Firmware-Updates |
 
 Diese Teile sind vorgesehen, sobald Testhardware vorhanden ist.
+
+Rund um Kamera und MQTT fehlen noch: die Erkennung im Kamerabild selbst (OpenStellwerk wertet nur aus, was eine Kamera-Software meldet), fahrende Züge im 3D-Plan, verschlüsseltes MQTT am eingebauten Broker, WLED über MQTT (Lichtgeräte laufen über HTTP) und eine Anbindung an Home Assistant.
 
 ## Lok-Bilder
 
@@ -446,11 +449,34 @@ Unter **Verwaltung → Verbindung → MQTT-Zugänge** (Admin) lässt du Module a
 2. **Zugang anlegen:** Jedes Modul bekommt einen eigenen Namen. Adresse, Port, Benutzername und Passwort stehen danach in einem Kasten zum Kopieren. Hast du ihn geschlossen oder die Seite verlassen, lässt sich das Passwort nicht mehr anzeigen; „Neues Passwort“ ersetzt es.
 3. **Prüfen:** Die Liste zeigt, seit wann ein Gerät verbunden ist, wann die letzte Meldung kam und was abgelehnt wurde: ein fremdes Thema, eine Meldung über 64 kB oder mehr als 20 in der Sekunde.
 
-Ein Zugang darf nur unter `openstellwerk/vision/<name>/` schreiben (`status`, `report`) und lesen (`config`, `drive`, `assign`, `error`). Fahr-, Weichen- oder Nothaltbefehle nimmt der Server über MQTT nicht an. Im Heimnetz gehen die Daten unverschlüsselt durchs Netz: Verwende die Passwörter nirgends sonst, und gib den Port im Router nie für das Internet frei. Die Zugänge liegen in `mqtt.json` im Datenordner, vom Passwort nur eine Prüfsumme, und sind nicht Teil der Datensicherung. REST: `GET/PUT /api/mqtt`, `POST /api/mqtt/devices`, `POST /api/mqtt/devices/:name/password`, `DELETE /api/mqtt/devices/:name`.
+Ein Zugang darf nur unter `openstellwerk/vision/<name>/` schreiben (`status`, `report`) und lesen (`config`, `drive`, `assign`, `error`). Fahr-, Weichen- oder Nothaltbefehle nimmt der Server über MQTT nicht an. Stürzt der Broker ab, startet er von selbst neu, und die Anlage fährt weiter. Im Heimnetz gehen die Daten unverschlüsselt durchs Netz: Verwende die Passwörter nirgends sonst, und gib den Port im Router nie für das Internet frei. REST: `GET/PUT /api/mqtt`, `POST /api/mqtt/devices`, `POST /api/mqtt/devices/:name/password`, `DELETE /api/mqtt/devices/:name`.
+
+## Kamera als Melder (Beta)
+
+Eine Kamera über der Anlage kann Besetztmelder ersetzen: Du zeichnest im Kamerabild Gleiszonen ein, und eine Kamera-Software meldet über MQTT, ob dort ein Zug steht und welche Lok es ist. Fahrstraßen, Regeln, Fahrplan und Fahrautomat behandeln die Zone wie jeden anderen Melder.
+
+**Noch nicht mit einer echten Kamera erprobt.** Eine Erkennung bringt OpenStellwerk nicht mit, geprüft ist alles nur mit einer nachgespielten Kamera-Software. Verlass dich beim automatischen Fahren nicht allein auf die Kamera, und bleib am Nothalt.
+
+1. **Verwaltung → Anlage → Kameras einrichten:** Kamera anlegen (MJPEG-Stream oder Standbild, nicht „Webseite“).
+2. **Verwaltung → Anlage → Kamerazonen:** Umrisse der Gleise ins Bild zeichnen, bis zu 100 Zonen. „Belegt und frei“ ersetzt einen Melder, „Nur Lok erkennen“ ergänzt einen vorhandenen um die Lokadresse. Ändern geht nur, solange keine Fahrstraße angefordert ist.
+3. **Verwaltung → Anlage → Gleisbild bearbeiten:** beim Gleisfeld als Melder „Kamera“ und die Zone wählen.
+4. **Zugang anlegen** (siehe „Module über MQTT anmelden“) und die Kamera-Software damit starten. Unter **Verwaltung → Diagnose → Melder** steht, ob sie meldet und was sie sieht.
+
+Im Zweifel gilt eine Zone als unbekannt, nie als frei. Frei wird sie erst nach einer Sekunde sicherer Meldung. Meldet die Software 3 Sekunden nichts, sind ihre Zonen unbekannt: Fahrstraßen werden abgelehnt, und eine Lok, die der Server gerade fährt, hält an. Für das Einmessen taugt eine Kamera nicht, ihr Bild kommt dafür zu spät.
+
+Wer eine Kamera-Software schreibt, findet Ablauf, Nachrichten, Fehlercodes und eine Konfiguration für Mosquitto in [docs/KAMERA-MQTT.md](docs/KAMERA-MQTT.md). Ohne Kamera ausprobieren: `npm run dev:vision -- --help`.
+
+| Datei im Datenordner | Inhalt | Datensicherung |
+|---|---|---|
+| `mqtt.json` | Einstellung des Brokers und Zugänge, vom Passwort nur eine Prüfsumme | nein, nach dem Wiederherstellen auf einem neuen Rechner Zugänge neu anlegen |
+| `zones.json` | Kamerazonen | ja |
+| `vision.json` | laufende Nummer für die Kamera-Software | nein, entsteht von selbst neu |
+
+REST (Admin): `GET/POST /api/zones`, `PUT/DELETE /api/zones/:id`.
 
 ## Verlauf
 
-Unter **Verwaltung → Diagnose → Verlauf** steht, was die Anlage und der Server getan haben: Verbindung, Ende jeder Fahrstraße, Zielfahrten, Fahrautomat, Regeln und Abläufe, Ausfall und Rückkehr von Lichtgeräten, beendete oder gestörte Fahrplanfahrten, Messreihen und Updates, jeweils mit Zeit und Ergebnis; „nur Probleme“ filtert auf das, was nicht gelungen ist. Der Server behält die letzten 500 Einträge (`history.json` im Datenordner, nicht Teil der Datensicherung). REST: `GET /api/history`, `DELETE /api/history` (Admin).
+Unter **Verwaltung → Diagnose → Verlauf** steht, was die Anlage und der Server getan haben: Verbindung, Ende jeder Fahrstraße, Zielfahrten, Fahrautomat, Regeln und Abläufe, Ausfall und Rückkehr von Lichtgeräten, MQTT-Broker und Kamera-Software, beendete oder gestörte Fahrplanfahrten, Messreihen und Updates, jeweils mit Zeit und Ergebnis; „nur Probleme“ filtert auf das, was nicht gelungen ist. Der Server behält die letzten 500 Einträge (`history.json` im Datenordner, nicht Teil der Datensicherung). REST: `GET /api/history`, `DELETE /api/history` (Admin).
 
 ## Benutzer und Rollen
 
@@ -459,7 +485,7 @@ Zugriff mit **Benutzername und Passwort**, zwei Rollen:
 | Rolle | Darf |
 |---|---|
 | **Benutzer** | Fahren, Weichen und Signale schalten, Licht schalten und dimmen, Fahrstraßen anfordern, Zielfahrten starten, Nothalt, Fahrplan und Stellwerk ansehen, Lok-Bilder ändern, eigenes Profil (Anzeigename, Passwort) und eigene Erfolge |
-| **Admin** | zusätzlich die ganze Verwaltung: Benutzer, Gleisbild, Plan der Anlage und Lichtgeräte, Regeln, Züge, Fahrplan, Kameras, CV-Programmierung, Netzwerk, MQTT-Zugänge, Datensicherung, Automatismen, Zurücksetzen der Erfolge |
+| **Admin** | zusätzlich die ganze Verwaltung: Benutzer, Gleisbild, Plan der Anlage und Lichtgeräte, Regeln, Züge, Fahrplan, Kameras und Kamerazonen, CV-Programmierung, Netzwerk, MQTT-Zugänge, Datensicherung, Automatismen, Zurücksetzen der Erfolge |
 
 - **Erster Start:** Gibt es keine `users.json` und ist `OPENSTELLWERK_PASSWORD` gesetzt, entsteht der Admin `admin` mit diesem Passwort (einmalige Neuanmeldung). Danach gilt das Konto; `OPENSTELLWERK_PASSWORD` wird nicht mehr zum Anmelden benutzt. Läuft der Server nur lokal ohne Passwort und ohne Konten, ist alles offen wie bisher; das erste in der Verwaltung angelegte Konto wird Admin und schaltet die Anmeldung ein.
 - **Verwaltung → Anlage → Benutzer** (Admin): anlegen, Rolle ändern, sperren, Passwort setzen, löschen. Der letzte aktive Admin lässt sich nicht löschen, sperren oder herabstufen. Rollenwechsel und Sperren wirken sofort.
@@ -480,10 +506,11 @@ Unter **Verwaltung → Datensicherung** lädst du alles herunter, was du in der 
 - **Gleisbild:** Felder, Blöcke und Fahrstraßen
 - **Züge und Fahrplan:** Züge (ohne Standort), Fahrten und Verspätungsgrenze
 - **Lok-Bilder:** die kleinen Bilder der Loks (standardmäßig dabei, über „Lok-Bilder einschließen“ abwählbar); die Datei wird dadurch etwas größer
-- **Automatismen** der Loks, **Regeln der Anlage**, **Kennlinien** (Einmessen) und **Erfolge** mit Zählern
+- **Automatismen** der Loks, **Regeln der Anlage**, **Kennlinien** (Einmessen), gesicherte **CV-Werte** und **Erfolge** mit Zählern
 - **Licht:** Plan der Anlage und Lichtgeräte (nicht, was gerade leuchtet)
 - **Benutzer** mit Rollen und Passwort-Hashes (Wiederherstellen verlangt mindestens einen aktiven Admin)
 - **Kameras:** Kamera-Passwörter nur, wenn du sie ausdrücklich einschließt (sie stehen dann im Klartext in der Datei)
+- **Kamerazonen** (nur zusammen mit ihren Kameras oder wenn es diese schon gibt); **MQTT-Zugänge** sind nicht dabei
 
 Beim Wiederherstellen wählst du die Teile einzeln aus. Alles wird vorher geprüft; ist ein Teil fehlerhaft, ändert sich nichts. Das Gleisbild lässt sich nicht ersetzen, solange Fahrstraßen angefordert sind. Fahrzustand, Weichenlagen, CVs, Uhr und Netzwerk-Einstellungen liegen in der Z21 selbst und gehören nicht dazu. Das Gleisbild allein kannst du weiter im Editor exportieren und importieren.
 
