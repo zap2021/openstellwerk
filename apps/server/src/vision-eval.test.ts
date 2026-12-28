@@ -1,0 +1,576 @@
+import { describe, expect, it } from "vitest";
+import { VisionEval, type Zone } from "./vision-eval.js";
+
+const zone = (id: string, cameraId = "cam", extra: Partial<Zone> = {}): Zone =>
+  ({ id, name: id, cameraId, mode: "occupancy", polygon: [[0, 0], [1, 0], [1, 1]], ...extra });
+
+/** Eine Kamera-Software mit eigener Uhr und laufender Nummer. Vorgabe: ein Report mit Zone „a“. */
+class Device {
+  seq = 0;
+  revision = 1;
+  constructor(readonly ev: VisionEval, readonly name = "decke", readonly session = "s1", readonly cam = "cam", readonly start = 0) {}
+  status(now: number, extra: object = {}) {
+    return this.ev.status(this.name, { type: "status", online: true, version: 1, software: "test 1", session: this.session, cameras: [this.cam], ...extra }, now);
+  }
+  raw(now: number, zones: unknown, extra: object = {}) {
+    return { type: "report", session: this.session, seq: ++this.seq, uptimeMs: now - this.start, revision: this.revision, cameras: [{ id: this.cam, ok: true, ageMs: 300 }], zones, ...extra };
+  }
+  report(now: number, zones: unknown, extra: object = {}, retained = false) {
+    return this.ev.report(this.name, this.raw(now, zones, extra), retained, now).map((e) => e.code);
+  }
+}
+
+const seen = (state: string, confidence = 0.95, extra: object = {}) => [{ id: "a", state, confidence, basis: "seen", ...extra }];
+const occ = (ev: VisionEval, id = "a") => ev.zones().find((z) => z.id === id)?.occupied;
+const locos = (ev: VisionEval, id = "a") => ev.zones().find((z) => z.id === id)?.locos;
+
+function setup(zones: Zone[] = [zone("a")]) {
+  const ev = new VisionEval();
+  ev.setConfig(1, zones, new Set([3, 23]));
+  const dev = new Device(ev);
+  dev.status(0);
+  return { ev, dev };
+}
+/** Eingespielte Quelle: Zone „a“ ist ab t = 10 000 frei beziehungsweise belegt, der letzte Report kam bei 10 000. */
+function settled(state: "free" | "occupied", zones?: Zone[]) {
+  const s = setup(zones);
+  for (let t = 0; t <= 10_000; t += 1000) s.dev.report(t, (zones ?? [zone("a")]).map((z) => ({ id: z.id, state, confidence: 0.95, basis: "seen" })));
+  expect(occ(s.ev)).toBe(state === "occupied");
+  return s;
+}
+
+describe("Belegt", () => {
+  it("wirkt sofort, bei jeder Sicherheit und jeder Grundlage", () => {
+    for (const z of [seen("occupied", 0), seen("occupied", 0.5, { basis: "tracked" }), [{ id: "a", state: "occupied" }]]) {
+      const { ev, dev } = setup();
+      expect(occ(ev)).toBeUndefined();
+      expect(dev.report(0, z)).toEqual([]);
+      expect(occ(ev)).toBe(true);
+    }
+    const { ev, dev } = settled("free");
+    dev.report(10_100, seen("occupied", 0));
+    expect(occ(ev)).toBe(true);
+  });
+
+  it("bleibt bei belegt–frei–belegt im Wechsel von 300 ms", () => {
+    const { ev, dev } = settled("occupied");
+    for (let i = 1; i <= 40; i++) {
+      dev.report(10_000 + i * 300, seen(i % 2 ? "free" : "occupied"));
+      ev.tick(10_000 + i * 300 + 150);
+      expect(occ(ev)).toBe(true);
+    }
+  });
+});
+
+describe("Frei", () => {
+  it("gilt nach 1 s ununterbrochener Meldung, vorher bleibt belegt", () => {
+    const { ev, dev } = settled("occupied");
+    dev.report(11_000, seen("free", 0.9));
+    dev.report(11_999, seen("free", 0.9));
+    expect(occ(ev)).toBe(true);
+    dev.report(12_000, seen("free", 0.9));
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("entsteht nie durch Zeitablauf, nur durch einen weiteren Report", () => {
+    const { ev, dev } = settled("occupied");
+    dev.report(11_000, seen("free"));
+    ev.tick(13_999);
+    expect(occ(ev)).toBe(true);
+    ev.tick(14_000);
+    expect(occ(ev)).toBeUndefined();
+  });
+
+  it("verträgt eine Lücke knapp unter 3 s", () => {
+    const { ev, dev } = settled("occupied");
+    dev.report(11_000, seen("free"));
+    dev.report(13_999, seen("free"));
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("beginnt nach jeder anderen Meldung von vorn", () => {
+    for (const other of [seen("occupied"), seen("unknown"), seen("free", 0.899)]) {
+      const { ev, dev } = settled("occupied");
+      dev.report(11_000, seen("free"));
+      dev.report(11_500, other);
+      dev.report(12_400, seen("free"));
+      expect(occ(ev)).toBe(true);
+      dev.report(13_400, seen("free"));
+      expect(occ(ev)).toBe(false);
+    }
+  });
+
+  it("braucht auch auf der Uhr des Geräts 1 s Abstand", () => {
+    const { ev, dev } = settled("occupied");
+    dev.report(11_000, seen("free"));
+    dev.report(12_000, seen("free"), { uptimeMs: 11_100 });
+    expect(occ(ev)).toBe(true);
+    dev.report(12_100, seen("free"));
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("braucht auch hier 1 s Abstand: zwei zugleich eintreffende Reports genügen nicht", () => {
+    const { ev, dev } = settled("occupied");
+    dev.report(12_000, seen("free"), { uptimeMs: 11_000 });
+    dev.report(12_000, seen("free"));
+    expect(occ(ev)).toBe(true);
+  });
+
+  it("beginnt von vorn, wenn dazwischen ein Report verworfen wurde", () => {
+    for (const bad of [{ revision: 7 }, { uptimeMs: 1000 }, { cameras: "x" }]) {
+      const { ev, dev } = settled("occupied");
+      dev.report(11_000, seen("free"));
+      expect(dev.report(11_500, seen("occupied"), bad)).toHaveLength(1);
+      dev.report(12_000, seen("free"));
+      expect(occ(ev)).toBe(true);
+    }
+  });
+});
+
+describe("Unsicher", () => {
+  it.each([["unknown", seen("unknown")], ["free unter 0,9", seen("free", 0.899)], ["free ohne Sicherheit", [{ id: "a", state: "free", basis: "seen" }]],
+    ["free nicht gesehen", seen("free", 1, { basis: "tracked" })], ["free ohne Grundlage", [{ id: "a", state: "free", confidence: 1 }]]])("%s wird nach 1 s unbekannt, auch ohne weiteren Report", (_, z) => {
+    for (const state of ["free", "occupied"] as const) {
+      const { ev, dev } = settled(state);
+      dev.report(11_000, z);
+      ev.tick(11_999);
+      expect(occ(ev)).toBe(state === "occupied");
+      ev.tick(12_000);
+      expect(occ(ev)).toBeUndefined();
+      expect(locos(ev)).toEqual([]);
+    }
+  });
+
+  it("bleibt beim alten Zustand, wenn es kürzer dauert", () => {
+    const { ev, dev } = settled("free");
+    dev.report(11_000, seen("unknown"));
+    dev.report(11_900, seen("free"));
+    ev.tick(12_500);
+    expect(occ(ev)).toBe(false);
+  });
+});
+
+describe("Sofort unbekannt", () => {
+  it.each([
+    ["Zone fehlt", [], {}],
+    ["Kamera fehlt", seen("free"), { cameras: [] }],
+    ["Kamera ohne Bild", seen("free"), { cameras: [{ id: "cam", ok: false, reason: "kein Bild" }] }],
+    ["Kamera ohne Bild, Zone belegt", seen("occupied"), { cameras: [{ id: "cam", ok: false, ageMs: 10 }] }],
+    ["Bild 2001 ms alt", seen("free"), { cameras: [{ id: "cam", ok: true, ageMs: 2001 }] }],
+  ])("%s", (_, z, extra) => {
+    const { ev, dev } = settled("free");
+    expect(dev.report(10_100, z, extra)).toEqual([]);
+    expect(occ(ev)).toBeUndefined();
+  });
+
+  it("Bild 2000 ms alt gilt noch", () => {
+    const { ev, dev } = settled("free");
+    dev.report(10_100, seen("free"), { cameras: [{ id: "cam", ok: true, ageMs: 2000 }] });
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("Zone neu oder geändert; die übrigen und eine nur umbenannte bleiben", () => {
+    const { ev } = settled("free", [zone("a"), zone("b"), zone("c"), zone("d"), zone("e")]);
+    ev.setConfig(2, [zone("a"), zone("b", "cam", { polygon: [[0, 0], [1, 0], [0, 1]] }), zone("c", "cam", { mode: "identity" }), zone("d", "cam2"), zone("e", "cam", { name: "Neu" }), zone("f")], new Set());
+    expect(ev.zones().map((z) => z.occupied)).toEqual([false, undefined, undefined, undefined, false, undefined]);
+    expect(ev.zones()[2].mode).toBe("identity");
+    ev.setConfig(3, [], new Set());
+    expect(ev.zones()).toEqual([]);
+  });
+
+  it("merkt eine Änderung auch am selben Objekt", () => {
+    const z = zone("a");
+    const { ev } = settled("free", [z]);
+    z.polygon[0][0] = 0.5;
+    ev.setConfig(2, [z], new Set());
+    expect(occ(ev)).toBeUndefined();
+  });
+});
+
+describe("Ausfall der Quelle", () => {
+  it("3 s ohne gültigen Report, ohne Letzten Willen", () => {
+    const { ev } = settled("free");
+    ev.tick(12_999);
+    expect(occ(ev)).toBe(false);
+    ev.tick(13_000);
+    expect(occ(ev)).toBeUndefined();
+  });
+
+  it("verworfene Reports und status zählen nicht als gültig", () => {
+    const { ev, dev } = settled("free");
+    for (let t = 10_500; t < 13_000; t += 500) {
+      dev.report(t, seen("free"), { revision: 9 });
+      dev.status(t);
+    }
+    ev.tick(13_000);
+    expect(occ(ev)).toBeUndefined();
+  });
+
+  it("Letzter Wille und gone wirken sofort, auf alle Zonen der Quelle und nur auf diese", () => {
+    for (const end of [(d: Device) => d.status(10_100, { online: false }), (d: Device) => d.status(10_100, { online: false, version: 9, session: 5 }), (d: Device) => d.ev.gone("decke")]) {
+      const { ev, dev } = setup([zone("a"), zone("b"), zone("x", "cam2")]);
+      const other = new Device(ev, "wand", "w1", "cam2");
+      other.status(0);
+      for (let t = 0; t <= 10_000; t += 1000) {
+        dev.report(t, [...seen("free"), { id: "b", state: "occupied" }]);
+        other.report(t, [{ id: "x", state: "free", confidence: 1, basis: "seen" }]);
+      }
+      expect(ev.zones().map((z) => z.occupied)).toEqual([false, true, false]);
+      end(dev);
+      expect(ev.zones().map((z) => z.occupied)).toEqual([undefined, undefined, false]);
+      expect(ev.sources(10_100).map((s) => s.online)).toEqual([false, true]);
+    }
+  });
+
+  it("ein Letzter Wille ohne jedes weitere Feld zählt auch", () => {
+    const { ev } = settled("free");
+    expect(ev.status("decke", { online: false }, 10_100)).toEqual([]);
+    expect(occ(ev)).toBeUndefined();
+  });
+
+  it("neue session: unbekannt, alte Reports gelten nicht mehr, seq beginnt neu", () => {
+    const { ev, dev } = settled("free");
+    const neu = new Device(ev, "decke", "s2", "cam", 10_000);
+    expect(neu.status(10_100)).toEqual([]);
+    expect(occ(ev)).toBeUndefined();
+    expect(dev.report(10_200, seen("occupied"))).toEqual(["bad_message"]);
+    expect(occ(ev)).toBeUndefined();
+    expect(neu.report(10_300, seen("occupied"))).toEqual([]);
+    expect(occ(ev)).toBe(true);
+  });
+
+  it("gleiche session erneut: Zustand und seq bleiben", () => {
+    const { ev, dev } = settled("free");
+    dev.status(10_100);
+    expect(occ(ev)).toBe(false);
+    dev.seq -= 1;
+    expect(dev.report(10_200, seen("occupied"))).toEqual(["bad_message"]);
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("status allein macht nichts belegt oder frei", () => {
+    const { ev, dev } = setup();
+    for (let t = 0; t < 20_000; t += 500) { dev.status(t, { zones: seen("free") }); ev.tick(t); }
+    expect(occ(ev)).toBeUndefined();
+  });
+
+  it("status in fremder Version: Fehler, Reports gelten nicht", () => {
+    const { ev, dev } = settled("free");
+    expect(dev.status(10_100, { version: 2 }).map((e) => e.code)).toEqual(["unsupported_version"]);
+    expect(occ(ev)).toBeUndefined();
+    expect(dev.report(10_200, seen("occupied"))).toEqual(["bad_message"]);
+  });
+});
+
+describe("Lokadressen", () => {
+  it("nur ab 0,8 und aus der Lokliste, sonst belegt ohne Adresse", () => {
+    const { ev, dev } = setup();
+    dev.report(0, seen("occupied", 1, { locos: [{ address: 23, direction: "forward", confidence: 0.8 }, { address: 3, confidence: 0.799 }] }));
+    expect(ev.zones()).toEqual([{ id: "a", mode: "occupancy", occupied: true, locos: [{ address: 23, direction: "forward" }] }]);
+    expect(dev.report(1000, seen("occupied", 1, { locos: [{ address: 99, confidence: 1 }] }))).toEqual(["unknown_loco"]);
+    expect(ev.zones()[0]).toMatchObject({ occupied: true, locos: [] });
+  });
+
+  it("bleiben in allen gemeldeten Zonen und unabhängig von der Reihenfolge gleich", () => {
+    const { ev, dev } = setup([zone("a"), zone("b")]);
+    const l = [{ address: 23, confidence: 1 }, { address: 3, confidence: 1, direction: "backward" }];
+    dev.report(0, [{ id: "a", state: "occupied", locos: l }, { id: "b", state: "occupied", locos: [...l].reverse() }]);
+    expect(locos(ev, "a")).toEqual([{ address: 3, direction: "backward" }, { address: 23, direction: "unknown" }]);
+    expect(locos(ev, "b")).toEqual(locos(ev, "a"));
+  });
+
+  it("geänderte Lokliste lässt Zustände stehen; gelöschte Loks verschwinden", () => {
+    const { ev, dev } = setup();
+    dev.report(0, seen("occupied", 1, { locos: [{ address: 23, confidence: 1 }] }));
+    ev.setConfig(2, [zone("a")], new Set([3]));
+    expect(ev.zones()[0]).toMatchObject({ occupied: true, locos: [] });
+    expect(dev.report(1000, seen("free"))).toEqual(["stale_revision"]);
+    dev.revision = 2;
+    expect(dev.report(2000, seen("occupied"))).toEqual([]);
+  });
+
+  it("identity-Zonen werden ebenso ausgewertet und tragen ihre Art", () => {
+    const { ev, dev } = setup([zone("a", "cam", { mode: "identity" })]);
+    dev.report(0, seen("occupied", 1, { locos: [{ address: 23, confidence: 1 }] }));
+    expect(ev.zones()[0]).toMatchObject({ mode: "identity", occupied: true, locos: [{ address: 23 }] });
+  });
+});
+
+describe("Verworfene Reports", () => {
+  it("seq gleich oder kleiner", () => {
+    const { ev, dev } = settled("free");
+    for (const back of [1, 2]) {
+      dev.seq -= back;
+      expect(dev.report(10_100 + back * 1000, seen("occupied"))).toEqual(["bad_message"]);
+      expect(occ(ev)).toBe(false);
+    }
+  });
+
+  it("alte und künftige revision", () => {
+    const { ev, dev } = settled("free");
+    expect(dev.report(10_100, seen("occupied"), { revision: 0 })).toEqual(["stale_revision"]);
+    expect(dev.report(11_200, seen("occupied"), { revision: 2 })).toEqual(["stale_revision"]);
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("gespeicherte Zustellung bleibt ganz ohne Wirkung", () => {
+    const { ev, dev } = settled("free");
+    expect(dev.report(10_100, seen("occupied"), {}, true)).toEqual([]);
+    expect(occ(ev)).toBe(false);
+    dev.seq--;
+    expect(dev.report(10_200, seen("occupied"))).toEqual([]);
+    expect(occ(ev)).toBe(true);
+  });
+
+  it("ohne vorherigen status", () => {
+    const ev = new VisionEval();
+    ev.setConfig(1, [zone("a")], new Set());
+    expect(new Device(ev).report(0, seen("occupied"))).toEqual(["bad_message"]);
+    expect(occ(ev)).toBeUndefined();
+  });
+
+  it("mehr als 2 s Verspätung; genau 2 s gilt noch", () => {
+    const { ev, dev } = settled("free");
+    // Seit dem letzten Report vor 2 s ist der Maßstab um 2 ms gestiegen.
+    expect(dev.report(12_000, seen("occupied"), { uptimeMs: 9_997 })).toEqual(["late_report"]);
+    expect(occ(ev)).toBe(false);
+    expect(dev.report(12_100, seen("occupied"), { uptimeMs: 10_098 })).toEqual([]);
+    expect(occ(ev)).toBe(true);
+  });
+
+  it("fünf gestaute Reports mit frei nach 5 s Pause machen nichts frei", () => {
+    for (const before of ["free", "occupied"] as const) {
+      const { ev, dev } = settled(before);
+      const codes = [11, 12, 13, 14, 15].flatMap((s) => dev.report(15_000 + s, seen("free"), { uptimeMs: s * 1000 }));
+      expect(codes).toEqual(["late_report"]);
+      ev.tick(17_900);
+      expect(occ(ev)).toBeUndefined();
+    }
+  });
+
+  it("12 h mit 50 ppm Gangunterschied ergeben kein late_report", () => {
+    for (const rate of [1 - 50e-6, 1 + 50e-6]) {
+      const { ev, dev } = setup();
+      for (let t = 0; t <= 12 * 3600_000; t += 1000) {
+        const codes = dev.report(t, seen("free"), { uptimeMs: t * rate });
+        if (codes.length) throw new Error(`${t}: ${codes}`);
+      }
+      expect(occ(ev)).toBe(false);
+    }
+  });
+
+  it("nach langer Pause mit Gangunterschied geht es weiter", () => {
+    const { ev, dev } = settled("free");
+    const t0 = 24 * 3600_000;
+    for (let t = t0; t <= t0 + 4000; t += 1000) expect(dev.report(t, seen("free"), { uptimeMs: t * (1 - 50e-6) })).toEqual([]);
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("eine Stunde gleichbleibender Stau wird nicht zur Gewohnheit", () => {
+    const { ev, dev } = settled("free");
+    for (let t = 15_000; t < 3 * 3600_000; t += 1000) {
+      dev.report(t, seen("free"), { uptimeMs: t - 5000 });
+      expect(occ(ev)).toBeUndefined();
+    }
+  });
+});
+
+describe("Stau zu Beginn einer Sitzung", () => {
+  it("frei erst, wenn das Verhältnis der Uhren 3 s bestätigt ist", () => {
+    const { ev, dev } = setup();
+    for (const t of [0, 1000, 2000, 2999]) dev.report(t, seen("free"));
+    expect(occ(ev)).toBeUndefined();
+    dev.report(3000, seen("free"));
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("löst sich der Stau, beginnt die Bestätigung neu", () => {
+    const { ev, dev } = setup();
+    // Alle Reports liegen 5 s zurück; dann holt die Leitung auf.
+    for (const t of [6000, 7000, 8000]) dev.report(t, seen("free"), { uptimeMs: t - 5000 });
+    dev.report(9000, seen("free"), { uptimeMs: 8900 });
+    dev.report(11_900, seen("free"));
+    expect(occ(ev)).toBeUndefined();
+    dev.report(12_900, seen("free"));
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("ein langsam schrumpfender Rückstand macht nicht frei", () => {
+    const { ev, dev } = setup();
+    for (let t = 6000, delay = 5000; delay > 0; t += 1000, delay -= 100) {
+      dev.report(t, seen("free"), { uptimeMs: t - delay });
+      expect(occ(ev)).toBeUndefined();
+    }
+  });
+
+  it("zeigt sich später, dass alles über 2 s zu spät kam, ist der Zustand unbekannt", () => {
+    const { ev, dev } = setup();
+    for (let t = 6000; t <= 16_000; t += 1000) dev.report(t, seen("free"), { uptimeMs: t - 5000 });
+    expect(occ(ev)).toBe(false); // vom Server aus nicht erkennbar
+    dev.report(17_000, seen("free"), { uptimeMs: 16_990 });
+    expect(occ(ev)).toBeUndefined();
+  });
+
+  it("nach 3 s Schweigen wird neu bestätigt", () => {
+    const { ev, dev } = settled("free");
+    for (const t of [20_000, 21_000, 22_000]) dev.report(t, seen("free"));
+    expect(occ(ev)).toBeUndefined();
+    dev.report(23_000, seen("free"));
+    expect(occ(ev)).toBe(false);
+  });
+});
+
+describe("Zwei Quellen", () => {
+  it("dieselbe Kamera: camera_taken, nach 3 s Schweigen der ersten übernimmt die zweite", () => {
+    const { ev, dev } = settled("occupied");
+    const two = new Device(ev, "wand", "w1");
+    two.status(10_000);
+    for (const t of [10_000, 11_000, 12_000, 12_999]) {
+      const codes = two.report(t, seen("free"));
+      expect(codes).toEqual(t === 12_999 ? [] : ["camera_taken"]); // höchstens einmal je Sekunde
+      expect(occ(ev)).toBe(true);
+    }
+    expect(two.report(13_000, seen("free"))).toEqual([]);
+    expect(occ(ev)).toBeUndefined();
+    two.report(14_000, seen("free"));
+    expect(occ(ev)).toBe(false);
+    expect(dev.report(14_100, seen("occupied"))).toEqual(["camera_taken"]);
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("Meldungen der zweiten stören die erste nicht", () => {
+    const { ev, dev } = settled("free");
+    const two = new Device(ev, "wand", "w1");
+    two.status(10_000);
+    two.report(10_100, seen("occupied"));
+    two.report(10_200, [], { cameras: [] });
+    two.status(10_300, { online: false });
+    ev.gone("wand");
+    expect(occ(ev)).toBe(false);
+    dev.report(11_000, seen("free"));
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("gibt die erste die Kamera ab, übernimmt die zweite nach 3 s", () => {
+    const { ev, dev } = settled("occupied");
+    const two = new Device(ev, "wand", "w1");
+    two.status(10_000);
+    dev.report(11_000, [], { cameras: [] });
+    expect(two.report(12_999, seen("occupied"))).toEqual(["camera_taken"]);
+    dev.report(12_999, [], { cameras: [] });
+    two.report(13_000, seen("occupied"));
+    expect(occ(ev)).toBe(true);
+    dev.report(13_100, [], { cameras: [] });
+    expect(occ(ev)).toBe(true);
+  });
+});
+
+describe("Unbrauchbare Eingaben", () => {
+  const { dev: d } = setup();
+  const good = { ...d.raw(0, seen("free")), seq: 1000 };
+  const z = (extra: object) => ({ ...good, zones: [{ ...seen("free")[0], ...extra }] });
+  const bad: [string, unknown][] = [
+    ["null", null], ["undefined", undefined], ["Zahl", 5], ["Text", "NaN"], ["Liste", []], ["leer", {}],
+    ["anderer Typ", { ...good, type: "status" }], ["session", { ...good, session: 7 }], ["seq", { ...good, seq: 1.5 }], ["seq Text", { ...good, seq: "12" }],
+    ["uptimeMs NaN", { ...good, uptimeMs: NaN }], ["uptimeMs negativ", { ...good, uptimeMs: -1 }], ["uptimeMs unendlich", { ...good, uptimeMs: Infinity }],
+    ["revision", { ...good, revision: null }], ["zones fehlt", { ...good, zones: undefined }], ["cameras fehlt", { ...good, cameras: undefined }],
+    ["10 000 Zonen", { ...good, zones: Array.from({ length: 10_000 }, (_, i) => ({ id: `z${i}`, state: "free", confidence: 1, basis: "seen" })) }],
+    ["10 000 Kameras", { ...good, cameras: Array.from({ length: 10_000 }, (_, i) => ({ id: `c${i}`, ok: true, ageMs: 0 })) }],
+    ["Zone doppelt", { ...good, zones: [...seen("free"), ...seen("occupied")] }], ["Zone null", { ...good, zones: [null] }],
+    ["Kamera doppelt", { ...good, cameras: [good.cameras[0], good.cameras[0]] }], ["Kamera ohne Alter", { ...good, cameras: [{ id: "cam", ok: true }] }],
+    ["Alter negativ", { ...good, cameras: [{ id: "cam", ok: true, ageMs: -5 }] }], ["ok als Text", { ...good, cameras: [{ id: "cam", ok: "true", ageMs: 5 }] }],
+    ["confidence 2", z({ confidence: 2 })], ["confidence NaN", z({ confidence: NaN })], ["confidence Text", z({ confidence: "1" })],
+    ["state", z({ state: "FREE" })], ["basis", z({ basis: 1 })], ["id lang", z({ id: "x".repeat(5000) })],
+    ["address 0", z({ state: "occupied", locos: [{ address: 0, confidence: 1 }] })], ["locos Text", z({ state: "occupied", locos: "23" })],
+    ["viele Loks", z({ state: "occupied", locos: Array(1000).fill({ address: 3, confidence: 1 }) })],
+    ["direction", z({ state: "occupied", locos: [{ address: 3, confidence: 1, direction: "up" }] })],
+  ];
+
+  it.each(bad)("report: %s", (_, raw) => {
+    const { ev, dev } = setup();
+    for (let t = 0; t <= 8000; t += 1000) {
+      const errors = ev.report(dev.name, raw, false, t);
+      expect(errors.map((e) => e.code)).toEqual(["bad_message"]);
+      expect(errors[0].message.length).toBeLessThanOrEqual(200);
+      expect(ev.zones()).toEqual([{ id: "a", mode: "occupancy", locos: [] }]);
+    }
+    const s = settled("occupied");
+    s.ev.report("decke", raw, false, 10_100);
+    expect(occ(s.ev)).toBe(true);
+  });
+
+  it.each([null, 3, "NaN", [], {}, { type: "status" }, { type: "status", online: true, version: 1 }, { type: "status", online: true, version: 1, session: "x".repeat(1000) }])("status: %j", (raw) => {
+    const { ev } = settled("free");
+    expect(ev.status("decke", raw, 10_100).map((e) => e.code)).toEqual(["bad_message"]);
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("unbekannte Zone: Hinweis, der Rest gilt", () => {
+    const { ev, dev } = setup();
+    expect(dev.report(0, [...seen("occupied"), { id: "weg", state: "occupied" }])).toEqual(["unknown_zone"]);
+    expect(occ(ev)).toBe(true);
+  });
+
+  it("vehicles wird nicht gelesen", () => {
+    for (const vehicles of ["quatsch", Array.from({ length: 10_000 }, () => ({ track: "x" })), null]) {
+      const { ev, dev } = setup();
+      for (let t = 0; t <= 3000; t += 1000) expect(dev.report(t, seen("free"), { vehicles })).toEqual([]);
+      expect(occ(ev)).toBe(false);
+    }
+    const { ev, dev } = setup();
+    const raw = Object.defineProperty(dev.raw(0, seen("occupied")), "vehicles", { enumerable: true, get() { throw new Error("gelesen"); } });
+    expect(ev.report("decke", raw, false, 0)).toEqual([]);
+  });
+});
+
+describe("Grenzen", () => {
+  it("je Quelle und Code höchstens ein Fehler je Sekunde", () => {
+    const { ev, dev } = setup();
+    const at = (t: number) => ev.report("decke", null, false, t).length;
+    expect([at(0), at(1), at(999), at(1000), at(1500)]).toEqual([1, 0, 0, 1, 0]);
+    expect(dev.report(1600, [{ id: "weg", state: "free" }, { id: "fort", state: "free" }], { seq: 5 })).toEqual(["unknown_zone"]);
+    expect(ev.report("wand", null, false, 1600)).toHaveLength(1);
+  });
+
+  it("die Zahl der Quellen wächst nicht; verstummte machen Platz", () => {
+    const { ev, dev } = settled("free");
+    for (let i = 0; i < 1000; i++) new Device(ev, `q${i}`).status(10_000);
+    expect(ev.sources(10_000)).toHaveLength(50);
+    expect(ev.sources(10_000)[0].name).toBe("decke");
+    dev.report(12_900, seen("free"));
+    new Device(ev, "neu").status(13_000);
+    const names = ev.sources(13_000).map((s) => s.name);
+    expect(names).toHaveLength(50);
+    expect(names).toContain("neu");
+    expect(names).toContain("decke");
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("Texte sind begrenzt", () => {
+    const { ev, dev } = setup();
+    dev.status(0, { software: "x".repeat(10_000) });
+    dev.report(0, seen("free"), { cameras: [{ id: "cam", ok: false, reason: "y".repeat(10_000) }] });
+    expect(JSON.stringify(ev.sources(0)).length).toBeLessThan(500);
+  });
+});
+
+describe("Ansicht der Quellen", () => {
+  it("nennt Kameras, Alter und das letzte Problem", () => {
+    const { ev, dev } = setup();
+    expect(ev.sources(0)).toEqual([{ name: "decke", online: true, software: "test 1", cameras: [] }]);
+    dev.report(1000, seen("free"));
+    expect(ev.sources(1500)).toEqual([{ name: "decke", online: true, software: "test 1", cameras: [{ id: "cam", ok: true, ageMs: 800 }], lastReportAt: 1000 }]);
+    dev.report(2000, seen("free"), { cameras: [{ id: "cam", ok: true, ageMs: 2500 }] });
+    expect(ev.sources(2000)[0].cameras).toEqual([{ id: "cam", ok: false, reason: "Bild zu alt", ageMs: 2500 }]);
+    dev.report(2100, seen("free"), { revision: 4 });
+    expect(ev.sources(2100)[0].problem).toMatch(/Stand 4/);
+    dev.report(2200, seen("free"));
+    expect(ev.sources(2200)[0].problem).toBeUndefined();
+  });
+
+  it("nach 3 s Schweigen nicht mehr online, auch ohne Letzten Willen", () => {
+    const { ev } = settled("free");
+    expect(ev.sources(12_999)[0].online).toBe(true);
+    expect(ev.sources(13_000)[0]).toMatchObject({ online: false, problem: expect.stringMatching(/keine gültige Meldung/) });
+  });
+});
