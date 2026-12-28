@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { sure } from "./confirm";
 import { dateTime } from "./system";
+import { useUnsaved } from "./unsaved";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
 type Mode = "off" | "local" | "lan";
@@ -33,11 +34,33 @@ export function refusedText(name: string, { topic, tooBig, tooFast }: Mark): str
   return `Das Thema „${topic}“ gehört nicht zu diesem Zugang und wurde abgelehnt. Seine Themen beginnen mit „openstellwerk/vision/${name}/“. Prüfe den Namen und das Thema in den Einstellungen des Geräts.`;
 }
 
+/** Sendet das Gerät seit 5 s nach dem Fehler richtig, ist er wohl behoben. Sofort wäre falsch: Manches Gerät sendet abwechselnd Richtiges und Falsches. */
+export const isPast = (refused: Mark, last?: Mark) => !!last && last.at - refused.at > 5000;
+
+/** Abfragen überholen einander. `ask` beginnt eine und gibt zurück, womit sie am Ende fragt, ob ihr Ergebnis noch gilt; `outdate` verwirft alle laufenden. */
+export function inOrder() {
+  let asked = 0, shown = 0;
+  return {
+    ask: () => { const mine = ++asked; return () => { if (mine <= shown) return false; shown = mine; return true; }; },
+    outdate: () => { shown = asked; },
+  };
+}
+
+/** Beim Warten nicht `disabled`: Der Knopf verlöre den Fokus, und mit der Tastatur begänne man wieder oben. */
+const waiting = (yes: boolean) => ({ "aria-disabled": yes || undefined });
+/** Rückfrage; kehrt erst zurück, wenn der Dialog den Fokus zurückgegeben hat, sonst nähme er ihn danach dem Kasten weg. */
+const agreed = async (message: string) => { const yes = await sure(message); await new Promise((r) => setTimeout(r, 50)); return yes; };
+
 /** Feld zum Abschreiben und Kopieren; ohne HTTPS gibt es `navigator.clipboard` nicht, dann kopiert der Browser die Auswahl. */
 function CopyField({ label, value }: { label: string; value: string }) {
   const input = useRef<HTMLInputElement>(null);
   const [result, setResult] = useState<{ value: string; ok: boolean }>();
   const shown = result?.value === value ? result : undefined;
+  useEffect(() => {
+    if (!result?.ok) return;
+    const h = setTimeout(() => setResult(undefined), 3000);
+    return () => clearTimeout(h);
+  }, [result]);
   const copy = async () => {
     let ok = true;
     try { await navigator.clipboard.writeText(value); } catch {
@@ -52,6 +75,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
     <div>
       <label>{label} <input ref={input} readOnly value={value} autoComplete="off" onFocus={(e) => e.target.select()} /></label>
       <button type="button" aria-label={`${label} ${shown?.ok ? "kopiert" : "kopieren"}`} onClick={() => void copy()}>{shown?.ok ? "Kopiert" : "Kopieren"}</button>
+      <span className="sr-only" role="status">{shown?.ok ? `${label} kopiert` : ""}</span>
       {shown && !shown.ok && <p className="hint warn" role="alert">Kopieren nicht möglich: Der Text ist markiert, kopiere ihn von Hand.</p>}
     </div>
   );
@@ -87,10 +111,13 @@ export function MqttPage({ run }: { run: Run }) {
   const [busy, setBusy] = useState(false);
   const [secrets, setSecrets] = useState<Secret[]>([]);
   const list = useRef<HTMLHeadingElement>(null);
-  /** Abfragen überholen einander: Es gilt nur, was nach dem gezeigten Stand begonnen hat. */
-  const turn = useRef({ asked: 0, shown: 0 });
-  const show = useCallback((mine: number, v: MqttView) => { if (mine > turn.current.shown) { turn.current.shown = mine; setView(v); setError(undefined); } }, []);
-  const load = useCallback(() => { const mine = ++turn.current.asked; return api<MqttView>("GET", "/api/mqtt").then((v) => show(mine, v), (e) => setError((e as Error).message)); }, [show]);
+  const chosen = useRef<HTMLButtonElement>(null);
+  useUnsaved(secrets.length > 0);
+  const [order] = useState(inOrder);
+  const load = useCallback(() => {
+    const valid = order.ask();
+    return api<MqttView>("GET", "/api/mqtt").then((v) => { if (valid()) { setView(v); setError(undefined); } }, (e) => { if (valid()) setError((e as Error).message); });
+  }, [order]);
   useEffect(() => {
     void load();
     const h = setInterval(() => { if (!document.hidden) void load(); }, 3000);
@@ -100,25 +127,26 @@ export function MqttPage({ run }: { run: Run }) {
   /** Bis zum Ende gesperrt. Was vorher abgefragt wurde, ist danach überholt. */
   const act = async (p: () => Promise<unknown>) => {
     setBusy(true);
-    try { await run(p().finally(() => { turn.current.shown = turn.current.asked; return load(); })); } finally { setBusy(false); }
+    try { await run(p().finally(() => { order.outdate(); return load(); })); } finally { setBusy(false); }
   };
   const configure = async (patch: { mode?: Mode; port?: number }) => {
+    if (busy) return;
     const n = view?.devices.filter((d) => d.online).length ?? 0;
     const who = n === 1 ? "Ein Gerät ist verbunden und wird" : `${n} Geräte sind verbunden und werden`;
     const lost = patch.mode === "off" ? "Anmeldung ausschalten?"
       : patch.mode === "local" && view?.mode === "lan" ? "Nur noch diesen Rechner zulassen?"
       : patch.port !== undefined && patch.port !== view?.port ? `Port auf ${patch.port} ändern? Er muss danach auch an jedem Gerät geändert werden.` : undefined;
-    if (lost && n && !await sure(`${lost} ${who} getrennt.`)) return;
+    if (lost && n && !await agreed(`${lost} ${who} getrennt.`)) return;
     await act(() => api("PUT", "/api/mqtt", patch).then(() => { if (patch.port !== undefined) setPort(undefined); }));
   };
   const reveal = (s: Secret) => setSecrets((all) => [s, ...all.filter((x) => x.name !== s.name)]);
   const hide = (n: string) => { setSecrets((all) => all.filter((x) => x.name !== n)); list.current?.focus(); };
   const renew = async (d: Device) => {
-    if (await sure(`Neues Passwort für „${d.name}“? Das bisherige gilt sofort nicht mehr${d.online ? ", das Gerät wird getrennt" : ""}. Trag danach das neue am Gerät ein.`))
+    if (!busy && await agreed(`Neues Passwort für „${d.name}“? Das bisherige gilt sofort nicht mehr${d.online ? ", das Gerät wird getrennt" : ""}. Trag danach das neue am Gerät ein.`))
       await act(() => api<Secret>("POST", `/api/mqtt/devices/${d.name}/password`).then(reveal));
   };
   const remove = async (d: Device) => {
-    if (await sure(`Zugang „${d.name}“ löschen? ${d.online ? "Das Gerät wird getrennt und" : "Das Gerät"} kann sich nicht mehr anmelden.`))
+    if (!busy && await agreed(`Zugang „${d.name}“ löschen? ${d.online ? "Das Gerät wird getrennt und" : "Das Gerät"} kann sich nicht mehr anmelden.`))
       await act(() => api("DELETE", `/api/mqtt/devices/${d.name}`).then(() => hide(d.name)));
   };
 
@@ -151,21 +179,21 @@ export function MqttPage({ run }: { run: Run }) {
           {view.mode !== "off" && <span className={`pill ${view.running ? "on" : "warn"}`} role="status">{view.running ? "Bereit" : view.problem ? "Gestört" : "Startet …"}</span>}
         </div>
         <div className="row" role="group" aria-labelledby="mqtt-from">
-          {MODES.map(([id, label]) => <button key={id} type="button" className={view.mode === id ? "active" : ""} aria-pressed={view.mode === id} disabled={busy} onClick={() => { if (id !== view.mode) void configure({ mode: id }); }}>{label}</button>)}
+          {MODES.map(([id, label]) => <button key={id} type="button" className={view.mode === id ? "active" : ""} ref={view.mode === id ? chosen : undefined} aria-pressed={view.mode === id} {...waiting(busy)} onClick={() => { if (id !== view.mode) void configure({ mode: id }); }}>{label}</button>)}
         </div>
         <p className="hint">{MODES.find(([id]) => id === view.mode)![2]}</p>
         {view.problem && (
           <div className="row" role="alert">
             <span className="hint warn">{view.problem}</span>
-            <button type="button" disabled={busy} onClick={() => void configure({ mode: view.mode })}>Erneut versuchen</button>
+            <button type="button" {...waiting(busy)} onClick={() => void configure({ mode: view.mode }).then(() => requestAnimationFrame(() => { if (document.activeElement === document.body) chosen.current?.focus(); }))}>Erneut versuchen</button>
           </div>
         )}
         {addresses.length > 0 && <p>Adresse für die Geräte: <strong className="mqtt-address">{addresses.join(" oder ")}</strong>, Port <strong>{view.port}</strong></p>}
         {view.mode === "lan" && addresses.length === 0 && <p className="hint warn">Dieser Rechner ist gerade in keinem Netz. Andere Geräte erreichen ihn nicht.</p>}
         {view.mode === "lan" && <p className="hint">Die Daten gehen unverschlüsselt durch dein Netz. Verwende die Passwörter von hier nirgends sonst, und gib den Port im Router nie für das Internet frei.</p>}
-        <form className="row" onSubmit={(e) => { e.preventDefault(); if (portOk) void configure({ port: typedPort }); }}>
+        <form className="row" onSubmit={(e) => { e.preventDefault(); if (portOk && typedPort !== view.port) void configure({ port: typedPort }); }}>
           <label>Port <input type="number" min={1024} max={65535} required value={port ?? view.port} className={portOk ? "" : "invalid"} aria-invalid={!portOk} aria-describedby="mqtt-port" onChange={(e) => setPort(e.target.value)} /></label>
-          <button type="submit" disabled={busy || !portOk || typedPort === view.port}>Port ändern</button>
+          <button type="submit" disabled={!portOk} {...waiting(busy || typedPort === view.port)}>Port ändern</button>
           <span id="mqtt-port" className={`hint${portOk ? "" : " warn"}`}>{portOk ? "Üblich ist 1883." : "Erlaubt sind 1024 bis 65535."}</span>
         </form>
       </div>
@@ -181,10 +209,10 @@ export function MqttPage({ run }: { run: Run }) {
               <div className="row tight"><strong>{d.name}</strong><span className={`pill ${d.online ? "on" : "off"}`}>{d.online ? "Verbunden" : "Nicht verbunden"}</span></div>
               {d.online && <span className="hint">{d.since ? `Seit ${dateTime(d.since)}, von` : "Von"} {d.address}</span>}
               <span className="hint">{d.last ? `Letzte Meldung: ${dateTime(d.last.at)}` : "Noch keine Meldung, seit der Server läuft"}</span>
-              {d.refused && <span className="hint warn">{dateTime(d.refused.at)}: {refusedText(d.name, d.refused)}</span>}
+              {d.refused && <span className={`hint${isPast(d.refused, d.last) ? "" : " warn"}`}>{isPast(d.refused, d.last) && "Früher: "}{dateTime(d.refused.at)}: {refusedText(d.name, d.refused)}</span>}
               <div className="row tight">
-                <button type="button" disabled={busy} aria-label={`Neues Passwort für ${d.name}`} onClick={() => void renew(d)}>Neues Passwort</button>
-                <button type="button" className="danger" disabled={busy} aria-label={`${d.name} löschen`} onClick={() => void remove(d)}>Löschen</button>
+                <button type="button" {...waiting(busy)} aria-label={`Neues Passwort für ${d.name}`} onClick={() => void renew(d)}>Neues Passwort</button>
+                <button type="button" className="danger" {...waiting(busy)} aria-label={`${d.name} löschen`} onClick={() => void remove(d)}>Löschen</button>
               </div>
             </li>
           ))}
@@ -193,12 +221,12 @@ export function MqttPage({ run }: { run: Run }) {
 
       <form className="panel" onSubmit={(e) => {
         e.preventDefault();
-        if (nameOk && !taken) void act(() => api<Secret>("POST", "/api/mqtt/devices", { name, kind: "vision" }).then((s) => { reveal(s); setName(""); }));
+        if (nameOk && !taken && !busy) void act(() => api<Secret>("POST", "/api/mqtt/devices", { name, kind: "vision" }).then((s) => { reveal(s); setName(""); }));
       }}>
         <h2>Neuer Zugang</h2>
         <div className="account-form">
           <label>Name <input value={name} maxLength={32} placeholder="z. B. kamera" autoComplete="off" autoCapitalize="none" spellCheck={false} aria-describedby="mqtt-name" onChange={(e) => setName(e.target.value.toLowerCase())} /></label>
-          <button type="submit" className="active" disabled={busy || !nameOk || taken}>Anlegen</button>
+          <button type="submit" className="active" disabled={!nameOk || taken} {...waiting(busy)}>Anlegen</button>
         </div>
         <p id="mqtt-name" className={`hint${name && (!nameOk || taken) ? " warn" : ""}`}>{taken ? `Einen Zugang „${name}“ gibt es schon.` : "Erlaubt sind Buchstaben ohne Umlaute, Ziffern, _ und -. Das Passwort denkt sich OpenStellwerk aus."}</p>
       </form>

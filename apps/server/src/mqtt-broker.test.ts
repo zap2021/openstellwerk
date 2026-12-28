@@ -107,6 +107,23 @@ it("interner Zugang: nur für den Server, nur von diesem Rechner, je Start neu",
   await expect(connect(e.port, e.username, e.password)).rejects.toThrow();
 });
 
+it("nennt, seit wann ein Gerät verbunden ist: bei mehreren Verbindungen die jüngste, die noch steht", async () => {
+  const { b, port } = await running();
+  const { password } = b.add("a", "vision");
+  const since = () => device(b, "a").since;
+  const c1 = await connect(port, "a", password, { clientId: "eins" });
+  await vi.waitFor(() => expect(since()).toEqual(expect.any(Number)));
+  const first = since()!;
+  await pause(20);
+  const c2 = await connect(port, "a", password, { clientId: "zwei" });
+  await vi.waitFor(() => expect(since()).toBeGreaterThan(first));
+  await c2.endAsync(true);
+  await vi.waitFor(() => expect(since()).toBe(first));
+  await c1.endAsync(true);
+  await vi.waitFor(() => expect(device(b, "a").online).toBe(false));
+  expect(device(b, "a")).not.toHaveProperty("since");
+});
+
 it("lässt nur bekannte Geräte mit richtigem Passwort herein und merkt sich die letzte Abweisung", async () => {
   const { b, port } = await running();
   const { password } = b.add("schranke", "vision");
