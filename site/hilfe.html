@@ -287,6 +287,7 @@ table.ht th{color:var(--muted);font-weight:500}
   <li><b>Anmelden.</b> Beim ersten Start gibt es den Benutzer <span class="k">admin</span> mit dem Passwort aus der Installation. Weitere Konten legst du unter Verwaltung → Anlage → Benutzer an.</li>
   <li><b>Verbinden.</b> Unter Verwaltung findest du die Z21 im Netz oder trägst ihre Adresse ein. Oben in der Kopfzeile siehst du Verbindung und Gleisspannung.</li>
   <li><b>Ausprobieren ohne Anlage.</b> Der <b>Demo-Modus</b> (Verwaltung) startet eine simulierte Zentrale mit Beispiel-Gleisbild, Zügen und Fahrplan. Zur Wahl stehen ein Bahnhof mit Zufahrt und ein Rundkurs.</li>
+  <li><b>Handy verbinden.</b> Am Rechner zeigt das Handy-Symbol in der Kopfzeile einen QR-Code mit der Adresse. Scanne ihn mit der Handykamera und melde dich an. Das Handy muss im selben Netz sein. Passwort und Anmeldung stehen nicht im Code.</li>
 </ol>
 <div class="tip">Die Gleisspannung ist oben rechts mit „Einschalten“ und „Ausschalten“ steuerbar. Der rote Knopf <b>Nothalt</b> unten rechts ist immer erreichbar.</div>
 </section>
@@ -341,15 +342,25 @@ table.ht th{color:var(--muted);font-weight:500}
 
 <section class="hsec" id="einstellungen">
 <h2>Einstellungen einer Lok</h2>
-<p>Unter <b>Fahren → Einstellungen</b> ist alles in vier Abschnitte sortiert:</p>
+<p>Unter <b>Fahren → Einstellungen</b> ist alles in Abschnitte sortiert:</p>
 <table class="ht">
   <tr><th>Abschnitt</th><th>Was du dort einstellst</th></tr>
   <tr><td><b>Allgemein</b></td><td>Name und Bild der Lok. Auf dem Handy kannst du das Bild direkt mit der Kamera aufnehmen. Der Browser verkleinert es, und es erscheint in der Lok-Liste und am Fahrregler.</td></tr>
   <tr><td><b>Fahrverhalten</b></td><td>Die Beschleunigung: Sofort, Rangierlok, Reisezug oder Güterzug (siehe oben).</td></tr>
   <tr><td><b>Funktionen</b></td><td>Namen und Symbole der Funktionstasten. Eine <b>Vorlage</b> für ein bekanntes Modell füllt sie für dich aus. Zuerst sind F0–F12 sichtbar, „Alle Funktionen anzeigen“ blendet den Rest ein. Mit der Option „nur beschriftete Funktionen zeigen“ bleibt der Fahrbildschirm aufgeräumt.</td></tr>
+  <tr><td><b>CV-Werte</b></td><td>Nur für Admins: die Einstellungen des Decoders auslesen, sichern und zurückspielen (<a href="#cv">siehe unten</a>).</td></tr>
   <tr><td><b>Zentrale (Experten)</b></td><td>Eingeklappt, weil selten nötig: Ausgabeformat DCC oder Motorola, „Lok abfragen“, Binärzustände und „Lok aus Zentrale entfernen“.</td></tr>
 </table>
 <p>Alles, was du hier einstellst, gehört zur Lok und ist Teil der Datensicherung.</p>
+
+<h3 id="cv">CV-Werte sichern und zurückspielen</h3>
+<p>Ein Decoder merkt sich Adresse, Höchstgeschwindigkeit, Bremsverhalten und mehr in nummerierten Werten, den CVs. Sichere sie, bevor du etwas änderst. Nach einem Reset oder Fehlgriff siehst du, was abweicht, und holst die alten Werte zurück.</p>
+<ol>
+  <li><b>Lesen:</b> auf dem Programmiergleis oder mit RailCom auf dem Hauptgleis. Danach <b>sichern</b>.</li>
+  <li><b>Vergleichen:</b> Später noch einmal lesen. Abweichende Werte werden angezeigt.</li>
+  <li><b>Zurückspielen:</b> nur auf dem Programmiergleis. Vorher prüft OpenStellwerk Hersteller und Adresse und schreibt nichts, wenn eines nicht passt. Die Adresse selbst wird nur mit eigenem Häkchen geschrieben.</li>
+</ol>
+<div class="tip">Am Programmiergleis hat die übrige Anlage keinen Strom, und danach schaltest du die Gleisspannung selbst wieder ein. Stell nur die richtige Lok auf das Gleis: Nach einem Reset haben alle Loks die Adresse 3 und sind bei gleichem Hersteller nicht zu unterscheiden. Die Funktion ist mit Tests und am Simulator geprüft, noch nicht an einem echten Decoder. Nimm für den ersten Versuch eine unkritische Lok.</div>
 </section>
 
 <section class="hsec" id="automatik">
@@ -382,6 +393,13 @@ table.ht th{color:var(--muted);font-weight:500}
   <li><b>Fahrten</b> (Verwaltung → Fahrplan): Ein Zug fährt zu einer Abfahrtszeit auf einer gesicherten Fahrstraße, mit Haltezeit und Zieltext. Mit <b>Takt</b> wiederholt sich die Fahrt alle N Minuten.</li>
   <li><b>Fahrplanuhr</b> (Bedienen → Fahrplan): eigene Modellzeit mit Faktor 1 bis 120, unabhängig von der Z21-Uhr.</li>
   <li><b>Abfahrtstafel:</b> Die Adresse <span class="k">/#/anzeige</span> deines Servers zeigt auf einem zweiten Bildschirm Fahrplanuhr, nächste Abfahrten, eingestellte Fahrstraßen und das Gleisbild live, ohne Bedienelemente.</li>
+</ul>
+<h3>Bildfahrplan</h3>
+<p>Der Bildfahrplan (Bedienen → Fahrplan und Verwaltung → Fahrplan) zeigt alle Fahrten als Linien: waagerecht die Zeit, senkrecht die Blöcke.</p>
+<ul>
+  <li><b>Rot</b> heißt möglicher Konflikt: Zwei Züge sind gleichzeitig in einem Block, oder ein Zug startet, wo er laut Fahrplan nicht steht. Gemeinsam benutzte Weichen prüft das Bild nicht.</li>
+  <li><b>Gestrichelt</b> heißt geschätzt. Trägst du bei der Fahrt keine „Fahrzeit“ ein, nimmt das Bild 2 Minuten an. Die Automatik richtet sich nicht nach der Fahrzeit.</li>
+  <li><b>Blöcke ordnen</b> ändert die Reihenfolge der Blöcke. In der Verwaltung öffnet ein Klick auf eine Linie die Fahrt.</li>
 </ul>
 </section>
 
@@ -485,10 +503,11 @@ table.ht th{color:var(--muted);font-weight:500}
 <table class="ht">
   <tr><th>Thema</th><th>Wo und was</th></tr>
   <tr><td><b>Benutzer und Rollen</b></td><td>Zwei Rollen: <b>Benutzer</b> dürfen fahren, schalten (auch das Licht) und ansehen. <b>Admin</b> darf zusätzlich die ganze Verwaltung nutzen. Passwörter liegen nur als Hash auf dem Server.</td></tr>
-  <tr><td><b>Datensicherung</b></td><td>Verwaltung → Datensicherung lädt Loks, Gleisbild, Züge, Fahrplan, Lok-Bilder, Automatismen, Regeln, Kennlinien, Erfolge, den Plan der Anlage, Lichtgeräte und Benutzer herunter. Beim Wiederherstellen wählst du die Teile einzeln aus, vorher wird alles geprüft.</td></tr>
+  <tr><td><b>Datensicherung</b></td><td>Verwaltung → Datensicherung lädt Loks, Gleisbild, Züge, Fahrplan, Lok-Bilder, Automatismen, Regeln, Kennlinien, CV-Werte, Erfolge, den Plan der Anlage, Lichtgeräte und Benutzer herunter. Beim Wiederherstellen wählst du die Teile einzeln aus, vorher wird alles geprüft.</td></tr>
   <tr><td><b>Verlauf</b></td><td>Verwaltung → Diagnose → Verlauf zeigt, was die Anlage getan hat, mit Zeit und Ergebnis. „nur Probleme“ filtert auf Fehlschläge.</td></tr>
   <tr><td><b>CV-Programmierung</b></td><td>Programmiergleis und Programmieren auf dem Hauptgleis (POM) für Loks und Zubehör.</td></tr>
   <tr><td><b>Kamera</b></td><td>Kameras richtest du in der Verwaltung ein. Der Schalter „Kamera“ in der Kopfzeile blendet sie ein und aus.</td></tr>
+  <tr><td><b>Aussehen</b></td><td>In der Kopfzeile wechselst du zwischen Tag und Nacht. Das Symbol mit den zwei Scheiben daneben schaltet das Glasdesign aus und ein. Ohne Glas läuft die Oberfläche auf älteren Tablets sparsamer.</td></tr>
   <tr><td><b>Als App</b></td><td>Auf dem Handy: im Browser „Zum Home-Bildschirm“. Das Vollbild-Symbol in der Kopfzeile blendet die Browserleisten aus.</td></tr>
   <tr><td><b>Erfolge</b></td><td>Eine kleine Wertung je Anlage und Benutzer, etwa „Anfahrer“ nach zehn Fahrten.</td></tr>
 </table>
