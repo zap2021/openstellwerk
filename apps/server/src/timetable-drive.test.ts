@@ -10,7 +10,7 @@ function setup() {
   let on = true;
   const calls: string[] = [];
   const train = { id: "t1", name: "RE 1", address: 3 };
-  const runner = new TimetableRunner({ addExtra: () => undefined } as unknown as Station, {} as SignalBox, { get: () => train } as unknown as TrainStore, undefined, {
+  const runner = new TimetableRunner({ addExtra: () => undefined, on: () => undefined } as unknown as Station, {} as SignalBox, { get: () => train } as unknown as TrainStore, undefined, {
     powered: () => on, onDeparture: (t) => calls.push(`fährt ${t.id}`), onNotDriven: (t) => calls.push(`fährt nicht ${t.id}`),
   });
   const inner = runner as unknown as { trips: Trip[]; instances: Instance[]; announce(): void };

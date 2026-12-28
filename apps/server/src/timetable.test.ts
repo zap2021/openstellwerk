@@ -276,7 +276,7 @@ async function byHand(over: Partial<Layout>, test: (tick: (live: Partial<Station
   runner.stop();
   await until(() => station.snapshot().loconetDetectors.every((d) => !d.occupied));
   box.save({ ...layout, ...over });
-  let live: Partial<StationState> = {}, clock = performance.now();
+  let live: Partial<StationState> = {}, clock = Math.ceil(performance.now()); // ganze Zahlen: Sonst fehlt an 2000 ms ein Rundungsfehler
   const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
   station.addExtra(() => live);
   const step = () => (runner as unknown as { step(): void }).step();

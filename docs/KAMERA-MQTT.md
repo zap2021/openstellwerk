@@ -50,11 +50,11 @@ Kamera-Software                                       OpenStellwerk
   report alle 500 ms                   ───────────▶   nach 1 s ununterbrochen „frei“: Zone ist frei
 ```
 
-1. **Verbinden.** Hinterlege als Last Will (Thema `status`, retain, QoS 1) einen Status mit `"online": false`. Reißt die Verbindung ab, verschickt ihn der Broker, und die Zonen sind sofort unbekannt.
-2. **Status senden**, nach jedem Verbinden. Vorher schickt OpenStellwerk keine `config` und verwirft jeden Report.
+1. **Verbinden.** Hinterlege als Last Will (Thema `status`, retain, QoS 1) einen Status mit `"online": false`. Reißt die Verbindung ab, verschickt ihn der Broker, und die Zonen sind sofort unbekannt. Nimm eine feste Client-Kennung: Mit einer neuen kann der Last Will der alten Verbindung noch nach deinem neuen Status eintreffen.
+2. **Status senden**, nach jedem Verbinden und wenn ein `bad_message` ihn verlangt. Vorher schickt OpenStellwerk keine `config` und verwirft jeden Report.
 3. **`config` abwarten.** Es gilt immer die zuletzt empfangene. Direkt nach dem Abonnieren kann noch eine gespeicherte von früher kommen, die neue folgt gleich danach.
 4. **Sofort einen Report senden**, der die `revision` dieser `config` nennt. Kommt er höchstens 2 s nach dem Absenden der `config` an, ist bewiesen, dass deine Meldungen pünktlich sind. Ohne diesen Nachweis wird keine Zone frei: `occupied` gilt sofort als belegt, alles andere als unbekannt. Gelingt er nicht, folgt nach 5, 10, 20 und dann alle 30 Sekunden eine neue `config` mit neuer `revision`, solange du meldest.
-5. **Weiter melden**, alle `reportMs`. Eine Zone wird frei, wenn sie mindestens 1 s ohne Unterbrechung sicher frei gemeldet war.
+5. **Weiter melden**, alle `reportMs`. Eine Zone wird frei, wenn sie mindestens 1 s ohne Unterbrechung und ohne Lücke in `seq` sicher frei gemeldet war.
 
 ## Nachrichten der Kamera-Software
 
@@ -70,7 +70,7 @@ Kamera-Software                                       OpenStellwerk
 | `online` | ja | `false` meldet ab: alle Zonen sofort unbekannt. Dann zählt sonst kein Feld. |
 | `version` | ja | Version dieses Protokolls, die Zahl `1` |
 | `session` | ja | 1 bis 64 Zeichen, bei jedem Start deiner Software neu und zufällig |
-| `software` | nein | Name und Version für die Anzeige, bis 64 Zeichen |
+| `software` | nein | Name und Version für die Anzeige. Gezeigt werden höchstens 60 druckbare Zeichen, ein Text mit `://` gar nicht. |
 | `cameras` | nein | IDs deiner Kameras, nur zur Information. Ausgewertet wird die Liste im `report`. |
 
 Last Will und ordentliche Abmeldung:
@@ -96,16 +96,16 @@ Last Will und ordentliche Abmeldung:
 |---|---|---|
 | `type` | ja | immer `"report"` |
 | `session` | ja | wie im letzten `status` |
-| `seq` | ja | ganze Zahl ab 0, mit jedem Report größer |
+| `seq` | ja | ganze Zahl ab 0, mit jedem gesendeten Report um genau 1 größer. Eine Lücke heißt: Ein Report ging verloren, die Sekunde für „frei“ beginnt neu. |
 | `uptimeMs` | ja | stetige Uhr in Millisekunden, abgelesen beim Erstellen des Reports |
 | `revision` | ja | `revision` der `config`, mit deren Zonen dieser Report entstand |
 | `cameras` | ja | jede Kamera, die du auswertest, höchstens 50 |
-| `cameras[].id` | ja | ID der Kamera, bis 64 Zeichen |
+| `cameras[].id` | ja | ID der Kamera, bis 64 Zeichen aus Buchstaben, Ziffern, `_` und `-` |
 | `cameras[].ok` | ja | `false`: kein brauchbares Bild, ihre Zonen sind sofort unbekannt |
 | `cameras[].ageMs` | bei `ok: true` | Alter des ausgewerteten Bildes beim Erstellen des Reports |
-| `cameras[].reason` | nein | Grund für die Anzeige, zum Beispiel `"zu dunkel"`, bis 100 Zeichen |
+| `cameras[].reason` | nein | Grund für die Anzeige: `"no_image"` (kein Bild), `"dark"` (zu dunkel) oder `"moved"` (Kamera verstellt). Alles andere erscheint als „unbekannter Grund“, denn die Anzeige sehen alle Benutzer. |
 | `zones` | ja | jede Zone deiner Kameras, höchstens 200, jede nur einmal. Eine fehlende ist sofort unbekannt. |
-| `zones[].id` | ja | ID aus der `config` |
+| `zones[].id` | ja | ID aus der `config`, dieselben Zeichen wie bei der Kamera |
 | `zones[].state` | ja | `"occupied"`, `"free"` oder `"unknown"` |
 | `zones[].confidence` | für `free` | Sicherheit von 0 bis 1. Fehlt sie, zählt sie als 0. |
 | `zones[].basis` | für `free` | `"seen"`, wenn die ganze Zone im Bild zu sehen ist. Jeder andere Text bis 64 Zeichen, etwa `"inferred"` für erschlossen, macht aus `free` ein „unbekannt“. |
@@ -156,7 +156,7 @@ Eine neue `config` kommt nach einer neuen `session`, wenn sich Zonen oder Loklis
 { "type": "drive", "locos": [{ "address": 23, "speed": 40, "forward": true }] }
 ```
 
-Was die Zentrale über die Loks weiß, als Hilfe beim Zuordnen: Von zwei Zügen im Bild ist der fahrende der mit `speed` über 0. Nach jeder `config` und jedem `status` kommen alle bekannten Loks, danach nur geänderte, höchstens viermal je Sekunde. `speed` ist die Fahrstufe (0 bis 126, bei Loks mit 14 oder 28 Stufen deren Wert), beim Nothalt 0. `forward` ist die Richtung aus Sicht der Lok, nicht im Bild. Ohne Verbindung zur Zentrale kommt nichts.
+Was die Zentrale über die Loks weiß, als Hilfe beim Zuordnen: Von zwei Zügen im Bild ist der fahrende der mit `speed` über 0. Nach jeder `config` und jedem `status` kommen alle bekannten Loks, danach nur geänderte, höchstens viermal je Sekunde. `speed` ist die Fahrstufe (0 bis 126, bei Loks mit 14 oder 28 Stufen deren Wert), bei Nothalt und ausgeschalteter Gleisspannung sofort 0. `forward` ist die Richtung aus Sicht der Lok, nicht im Bild. Ohne Verbindung zur Zentrale kommt nichts.
 
 ### `assign`
 
@@ -178,7 +178,8 @@ Jemand hat in OpenStellwerk von Hand eingetragen, dass diese Lok jetzt in diesen
 |---|---|---|---|
 | `bad_message` | kein JSON, Pflichtfeld fehlt, falscher Wert, doppelte Zone oder Kamera; `message` nennt das Feld | nach den Tabellen oben korrigieren | ja |
 | `bad_message` | „Unbekannte Sitzung“: kein `status` gesendet, oder ein zweites Programm nutzt denselben Zugang | `status` (noch einmal) senden; je Programm ein eigener Zugang | ja |
-| `bad_message` | „Meldung … kam nach Meldung …“: `seq` ist nicht gestiegen | je Report hochzählen, die Reihenfolge einhalten | ja |
+| `bad_message` | „Abgemeldet“: Nach dem Last Will kam kein neuer `status` | `status` noch einmal senden | ja |
+| `bad_message` | „Meldung … kam nach Meldung …“: `seq` ist nicht gestiegen | je Report um 1 hochzählen, die Reihenfolge einhalten | ja |
 | `unsupported_version` | `version` im `status` ist nicht 1 | Software oder OpenStellwerk aktualisieren | Sitzung beendet |
 | `stale_revision` | Der Report nennt nicht die zuletzt gesendete `revision` | neue `config` sofort übernehmen. Einzelne Fehler direkt nach einer neuen `config` sind normal, dauernde heißen: `config` nicht übernommen oder mehrere Sekunden Rückstau. | ja |
 | `late_report` | Der Report kam mehr als 2 s zu spät, oder die Uhr deiner Software geht falsch | Rückstau vermeiden: Kannst du nicht senden, wirf alte Reports weg | ja |
@@ -194,7 +195,7 @@ Kein `error` kommt, wenn schon der Broker etwas verwirft (falsches Thema, zu gro
 2. **`revision`, `seq` und `uptimeMs` beim Erstellen des Reports eintragen**, nicht beim Absenden. Nur so erkennt OpenStellwerk, dass ein Report in einer Warteschlange lag.
 3. **Neue `config` zügig übernehmen.** Bis du ihre `revision` nennst, wird jeder Report verworfen. Nach 3 s sind alle deine Zonen unbekannt und bleiben es. Nenne sie aber erst, wenn du auch mit den neuen Zonen rechnest.
 4. **Alle `reportMs` melden, bei einer Änderung sofort**, zusammen höchstens 20-mal je Sekunde. Mehr verwirft der eingebaute Broker.
-5. **Bei jedem Start eine neue `session`.** Nach einem Verbindungsabbruch darf sie bleiben, dann muss `seq` weiterzählen.
+5. **Bei jedem Start eine neue `session`.** Nach einem Verbindungsabbruch darf sie bleiben, dann muss `seq` weiterzählen. Zähl nur, was du wirklich sendest.
 6. **Je Zugang nur ein Programm.**
 7. **`ageMs` ehrlich angeben:** vom Moment der Aufnahme an, mit Übertragung und Puffer der Kamera, nicht ab dem Empfang des Bildes. Bleibt das Bild stehen, muss `ageMs` steigen.
 8. **Verdeckt ist `unknown`**, nicht `free`: eine Hand im Bild, ein Zug davor, Dunkelheit, ein Schwenk der Kamera.
@@ -206,24 +207,29 @@ Kein `error` kommt, wenn schon der Broker etwas verwirft (falsches Thema, zu gro
 | Meldung | Wirkung auf die Zone |
 |---|---|
 | `occupied` | sofort belegt, bei jeder `confidence` und jeder `basis` |
-| `free` mit `confidence` ab 0,9 und `basis: "seen"` | frei nach mindestens 1 s ohne Unterbrechung, bis dahin bleibt der alte Zustand. Die Sekunde muss auch zwischen den Bildern liegen: Ein stehendes Bild macht nichts frei. |
+| `free` mit `confidence` ab 0,9 und `basis: "seen"` | frei nach mindestens 1 s ohne Unterbrechung, bis dahin bleibt der alte Zustand. Die Sekunde muss auch zwischen den Bildern liegen: Ein stehendes Bild macht nichts frei, und ein Bild zählt nur, wenn es jünger ist als das letzte, das die Zone nicht frei zeigte. |
 | `unknown`, oder `free` ohne diese beiden Bedingungen | unbekannt nach 1 s ohne Unterbrechung, bis dahin bleibt der alte Zustand |
 | Zone fehlt, Kamera fehlt, `ok: false` oder `ageMs` über 2000 | sofort unbekannt |
 | Pünktlichkeit nicht nachgewiesen | `occupied` sofort belegt, alles andere sofort unbekannt |
-| 3 s kein gültiger Report, Last Will, neue `session`, Verbindung zum Broker 3 s weg | alle Zonen der Software unbekannt, danach ist ein neuer Nachweis nötig |
+| Last Will | alle Zonen der Software sofort unbekannt. Danach braucht es einen neuen `status` und einen Report auf die `config`, die darauf folgt; ältere Reports zählen nicht mehr. |
+| 3 s kein gültiger Report, neue `session`, Verbindung zum Broker 3 s weg | alle Zonen der Software unbekannt, danach ist ein neuer Nachweis nötig |
 | Kamera, Art oder Umriss der Zone geändert | diese Zone sofort unbekannt |
 | Lokadresse mit `confidence` ab 0,8, die in der Lokliste steht | übernommen, sonst belegt ohne Adresse |
 
-Jeder verworfene Report unterbricht die Sekunde für „frei“, denn er könnte „belegt“ enthalten haben.
+Jeder verworfene und jeder fehlende Report (Lücke in `seq`) unterbricht die Sekunde für „frei“, denn er könnte „belegt“ enthalten haben. Sie beginnt dann mit dem ersten Bild neu, das sicher danach entstand. Das gilt auch, wenn ihn schon der Broker verwarf. Eine Zone, die bereits frei ist, bleibt es dabei.
 
-**Folgen in der Anlage:** Ein Block mit einer unbekannten Zone gilt nicht als frei, auch wenn ein anderer Melder darin frei meldet. Fahrstraßen durch ihn werden abgelehnt, und eine Lok, die der Server gerade darüber fährt, hält an.
+**Bilder in falscher Reihenfolge** schaden nicht: Ein freies Bild, das älter ist als ein belegtes, wird übergangen. Schwankt `ageMs` zwischen 300 und 900 ms, wird eine Zone bei Reports alle 500 ms trotzdem in 1 bis 2 s frei.
+
+**Folgen in der Anlage:** Ein Block mit einer unbekannten Zone gilt nicht als frei, auch wenn ein anderer Melder darin frei meldet. Fahrstraßen durch ihn werden abgelehnt, und eine Lok, die der Server gerade darüber fährt, hält an. Dafür genügt ein einziger Report, in dem die Zone fehlt.
+
+**Zugstandort:** Eine Lokadresse, die nur Kameras nennen, versetzt den Zug erst, wenn derselbe Block sie 2 s ununterbrochen und als einziger meldet. Ein von Hand gesetzter Standort gilt 5 s lang gegen jede Kamera. LocoNet- und CAN-Melder gehen immer vor.
 
 ## Grenzen
 
 | Grenze | Wert | Darüber |
 |---|---|---|
-| Größe einer Meldung | 64 kB (65 536 Byte) | verworfen; über 256 kB trennt der eingebaute Broker |
-| Meldungen je Zugang und Thema | 20 je Sekunde (fremder Broker: 50) | verworfen |
+| Größe einer Meldung | 64 kB (65 536 Byte) Nutzdaten, ohne Thema | verworfen; über 256 kB trennt der eingebaute Broker |
+| Meldungen je Zugang und Thema | 20 je Sekunde (fremder Broker: 50); ein Last Will mit `online: false` zählt beim eingebauten nicht mit | verworfen |
 | Abos je Verbindung | 50 | weitere Abos abgelehnt |
 | Zugänge, Verbindungen | je 50 | abgelehnt |
 | Zonen der Anlage | 100 | lässt sich nicht anlegen |
@@ -284,7 +290,8 @@ pattern read openstellwerk/vision/%u/error
 
 Die Zeilen mit `pattern` gelten für alle Benutzer, der Name des Zugangs muss also der Name im Thema sein. Dieses Beispiel folgt der Dokumentation von Mosquitto, mit OpenStellwerk ist es noch nicht erprobt.
 
-Zwei Unterschiede zum eingebauten Broker:
+Drei Unterschiede zum eingebauten Broker:
 
 - Verbinde dich ausdrücklich mit Clean Session, sonst liefert der Broker nach einer Unterbrechung alte Nachrichten nach.
+- Die Größe einer Meldung prüft OpenStellwerk hier erst, wenn es sie ganz empfangen hat. Eine sehr große belastet also den Server selbst. Setz am Broker eine Grenze (Mosquitto: `message_size_limit 262144`; kleiner nicht, denn die `config` kann 200 kB groß werden), oder nimm den eingebauten Broker, der größere Meldungen selbst abfängt. Er ist die empfohlene Lösung.
 - Ein gelöschter Zugang hinterlässt seinen gespeicherten `status`. Eine leere, gespeicherte Nachricht an dieses Thema entfernt die Software aus der Anzeige.

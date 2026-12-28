@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import mqtt from "mqtt";
 import { Interlocking } from "@openstellwerk/interlocking";
 import type { Layout } from "@openstellwerk/protocol";
+import { AutoDriver } from "./auto-drive.js";
 import { JsonFile } from "./json-file.js";
 import { MqttBroker } from "./mqtt-broker.js";
 import { MqttLink } from "./mqtt-link.js";
@@ -413,6 +414,29 @@ describe("Dienst mit nachgestellter Verbindung", () => {
     expect(publish()).toBe(true);
     x.report("occupied");
     expect(wanted).toBe(1);
+  });
+
+  it("hält die Lok des Fahrautomaten auch dann an, wenn der Ausfall mit dem nächsten Report schon vorbei ist", () => {
+    const tile = (id: string, x: number) => ({ id, x, y: 0, kind: "straight", rot: 0, feedback: { bus: "camera", zone: id } });
+    const layout = { cols: 2, rows: 1, tiles: [tile("gleis1", 0), tile("gleis2", 1)], blocks: ["gleis1", "gleis2"].map((id) => ({ id, name: id, tileIds: [id] })), routes: [{ id: "r", name: "R", from: "gleis1", to: "gleis2", steps: [] }] } as unknown as Layout;
+    const il = new Interlocking(layout), speeds: number[] = [];
+    const driver = new AutoDriver({ layout: () => layout, routeStatus: (id) => il.states().find((r) => r.routeId === id)?.status, routeBlocks: (id) => il.routeBlocks(id), drive: (_a, v) => { speeds.push(v); } });
+    const x = fake({ changed: () => {}, zoneList: [zone("gleis1"), zone("gleis2")] });
+    const live = () => ({ connected: true, turnouts: {}, extAccessories: {}, rmbus: [], loconetDetectors: [], canDetectors: [], ...x.s.view() });
+    const publish = () => { const s = live(); il.step(live(), 0); driver.onState(s); x.s.published(s); };
+    const say = (a: string, b?: string) => x.report("", { zones: [{ id: "gleis1", state: a }, ...(b ? [{ id: "gleis2", state: b, confidence: 1, basis: "seen" }] : [])] });
+    x.status();
+    for (let n = 0; n < 5; n++) { say("occupied", "free"); vi.advanceTimersByTime(500); publish(); }
+    expect(il.request("r", live(), 0)).toMatchObject({ ok: true });
+    driver.assign({ trainId: "t", address: 23, routeId: "r", forward: true, speed: 60, stopDelayMs: 1000 });
+    for (let n = 0; n < 3; n++) publish();
+    expect(speeds).toEqual([60]);
+    say("occupied"); // die Zielzone fehlt …
+    say("occupied", "occupied"); // … und ist im selben Lesevorgang wieder da
+    publish();
+    expect(speeds).toEqual([60, 0]);
+    publish();
+    expect(x.occupied("gleis2")).toBe(true);
   });
 
   it("merkt sich auch einen Ausfall, den erst die nächste Meldung aufdeckt", () => {
