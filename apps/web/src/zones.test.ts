@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import type { Layout } from "@openstellwerk/protocol/layout";
 import type { StationState, VisionSource } from "./api";
 import { ADMIN_GROUPS, adminPages } from "./admin";
-import { cameraNote, detectors, fieldsOf, locoNames, sameZone, zoneChoices, zoneWord, type Zone } from "./zones";
+import { cameraNote, detectors, fieldsOf, locoNames, sameZone, staleNote, zoneChoices, zonesKey, zoneWord, type Zone } from "./zones";
 
 const source = (over: Partial<VisionSource> = {}): VisionSource => ({ name: "decke", online: true, cameras: [{ id: "k1", ok: true, ageMs: 100 }], ...over });
 
@@ -73,4 +73,20 @@ it("sameZone vergleicht den Inhalt, nicht die Reihenfolge der Felder", () => {
   const a: Zone = { id: "1", name: "Gleis 1", cameraId: "k", mode: "occupancy", polygon: [[0, 0], [1, 0], [1, 1]] };
   expect(sameZone(a, { polygon: [[0, 0], [1, 0], [1, 1]], mode: "occupancy", cameraId: "k", name: "Gleis 1" })).toBe(true);
   for (const other of [{ name: "x" }, { cameraId: "x" }, { mode: "identity" as const }, { polygon: [[0, 0], [1, 0], [1, 0.9]] as Zone["polygon"] }]) expect(sameZone(a, { ...a, ...other })).toBe(false);
+});
+
+it("zonesKey ändert sich mit der Änderungsnummer, auch bei gleichen Zonen", () => {
+  const zones = [{ id: "a", mode: "occupancy" }];
+  expect(zonesKey({ cameraZones: zones, zonesRev: 1 })).not.toBe(zonesKey({ cameraZones: zones, zonesRev: 2 }));
+  expect(zonesKey({ cameraZones: zones })).toBe(zonesKey({ cameraZones: zones }));
+  expect(zonesKey(undefined)).toBeTypeOf("string");
+});
+
+it("staleNote: Entwurf nur dann als veraltet, wenn die Zone anders oder weg ist", () => {
+  const z: Zone = { id: "a", name: "Gleis 1", cameraId: "k1", mode: "occupancy", polygon: [[0.1, 0.1], [0.5, 0.1], [0.5, 0.5]] };
+  expect(staleNote([z], z)).toBeUndefined();
+  expect(staleNote([], { ...z, id: undefined })).toBeUndefined(); // neu: nichts zu vergleichen
+  expect(staleNote([{ ...z, polygon: [[0.2, 0.2], [0.5, 0.1], [0.5, 0.5]] }], z)).toContain("geändert");
+  expect(staleNote([{ ...z, cameraId: "k2" }], z)).toContain("geändert");
+  expect(staleNote([], z)).toContain("gelöscht");
 });

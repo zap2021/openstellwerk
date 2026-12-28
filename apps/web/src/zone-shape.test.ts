@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ZoneStore } from "../../server/src/zones.js";
-import { crosses, fitRect, hitPoint, insertAfter, reveal, scrollFor, shapeProblem, toRelative, zoneLabel, type P } from "./zone-shape";
+import { crosses, fitRect, hitPoint, insertAfter, mouseReleased, pinchPhase, reveal, scrollFor, shapeProblem, toRelative, zoneLabel, type P } from "./zone-shape";
 
 const rect = { left: 100, top: 50, width: 400, height: 200 };
 
@@ -95,5 +95,21 @@ describe("Zoom", () => {
     expect(zoneLabel("Gleis 1", "frei", 60, 20)).toBe("frei");
     expect(zoneLabel("Gleis 1", "frei", 200, 9)).toBe("");
     expect(zoneLabel("Gleis 1", "unbekannt", 30, 20)).toBe("");
+  });
+});
+
+describe("Gesten", () => {
+  it("mouseReleased: nur die Maus ohne Taste", () => {
+    expect(mouseReleased({ pointerType: "mouse", buttons: 0 })).toBe(true);
+    expect(mouseReleased({ pointerType: "mouse", buttons: 1 })).toBe(false);
+    expect(mouseReleased({ pointerType: "touch", buttons: 0 })).toBe(false);
+  });
+  it("pinchPhase: mit zwei Fingern neu ansetzen, mit weniger enden, mit mehr stillhalten", () => {
+    expect(pinchPhase(1, 2)).toBe("start");
+    expect(pinchPhase(3, 2)).toBe("start");
+    expect(pinchPhase(2, 3)).toBe("keep");
+    expect(pinchPhase(3, 4)).toBe("keep");
+    expect(pinchPhase(2, 1)).toBe("end");
+    expect(pinchPhase(1, 0)).toBe("end");
   });
 });

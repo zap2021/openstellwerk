@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { brokerAddresses, inOrder, isPast, refusedText } from "./mqtt";
+import { brokerAddresses, holding, inOrder, isPast, refusedText } from "./mqtt";
 
 it("erklärt Verworfenes: fremdes Thema, zu groß, zu oft", () => {
   const topic = "openstellwerk/vision/kamera/report";
@@ -32,4 +32,10 @@ it("nennt Verworfenes erst „früher“, wenn das Gerät danach eine Weile rich
   expect(isPast(refused, { topic: "y", at: 9_000 })).toBe(false);
   expect(isPast(refused, { topic: "y", at: 10_050 })).toBe(false); // sendet abwechselnd Richtiges und Falsches
   expect(isPast(refused, { topic: "y", at: 15_001 })).toBe(true);
+});
+
+it("holding: Schutz schon während der Anfrage nach einem Passwort", () => {
+  expect(holding(0, 0)).toBe(false);
+  expect(holding(0, 1)).toBe(true);
+  expect(holding(1, 0)).toBe(true);
 });

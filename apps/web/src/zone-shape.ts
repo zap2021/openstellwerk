@@ -57,3 +57,12 @@ export const reveal = (at: number, scroll: number, frame: number, margin: number
 /** Beschriftung, die in die Fläche passt: mit Namen, sonst nur der Zustand, sonst nichts. */
 export const zoneLabel = (name: string, word: string, width: number, height: number) =>
   (height < 14 ? "" : [`${name}: ${word}`, word].find((text) => text.length * 7.5 <= width) ?? "");
+
+/** Maus ohne gedrückte Taste: Eine Geste, die noch läuft, hat ihr Loslassen außerhalb des Bildes verpasst. */
+export const mouseReleased = (e: { pointerType: string; buttons: number }) => e.pointerType === "mouse" && e.buttons === 0;
+
+/**
+ * Zwei-Finger-Zoom bei wechselnder Fingerzahl: Mit genau zwei Fingern (wieder) beginnt er neu mit Abstand, Zoom und Mitte von
+ * jetzt; bei weniger endet er; bei mehr hält er still.
+ */
+export const pinchPhase = (before: number, after: number): "start" | "keep" | "end" => (after < 2 ? "end" : after === 2 && before !== 2 ? "start" : "keep");
