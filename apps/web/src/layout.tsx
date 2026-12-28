@@ -534,6 +534,7 @@ function Editor({ saved, state, run, close, fresh }: { saved: Layout; state: Sta
                         <option value="rbus">R-BUS</option>
                         <option value="loconet">LocoNet</option>
                         <option value="can">CAN</option>
+                        {fb?.bus === "camera" && <option value="camera">Kamera</option>}
                       </select>
                     </label>
                     {fb?.bus === "rbus" && (
@@ -543,6 +544,7 @@ function Editor({ saved, state, run, close, fresh }: { saved: Layout; state: Sta
                       </>
                     )}
                     {fb?.bus === "loconet" && <Num label="Melderadresse" value={fb.feedbackAddress} set={(n) => setFeedback({ ...fb, feedbackAddress: n ?? 0 })} min={0} max={65535} />}
+                    {fb?.bus === "camera" && <p className="hint">Kamerazone „{fb.zone}“ (Auswahl folgt)</p>}
                     {fb?.bus === "can" && (
                       <>
                         <Num label="Netzwerk-ID" value={fb.nid} set={(n) => setFeedback({ ...fb, nid: n ?? 0 })} min={0} max={65535} />

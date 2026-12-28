@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  activePaths, blockOccupied, feedbackBuses, routeCommands, routeIsSet, stateCount, tileCommands, tileOccupied, tilePaths, tileState,
+  activePaths, blockHasCamera, blockOccupied, feedbackBuses, routeCommands, routeIsSet, stateCount, tileCommands, tileOccupied, tilePaths, tileState,
   turnoutAddresses, validateLayout, type Layout, type LayoutLiveState, type Tile,
 } from "./layout.js";
 
@@ -108,6 +108,64 @@ describe("routes", () => {
   it("lists addresses and buses in use", () => {
     expect(turnoutAddresses(sample)).toEqual([1, 2, 30]);
     expect([...feedbackBuses(sample)]).toEqual(["rbus"]);
+  });
+});
+
+describe("camera zones", () => {
+  const cam = (zone: string) => tile({ id: "c" + zone, feedback: { bus: "camera", zone } });
+  const l: Layout = {
+    cols: 10, rows: 5,
+    tiles: [cam("z1"), tile({ id: "r1", x: 1, feedback: { bus: "rbus", module: 1, input: 1 } }), cam("zi")],
+    routes: [],
+    blocks: [
+      { id: "kam", name: "Kamera", tileIds: ["cz1"] },
+      { id: "misch", name: "Gemischt", tileIds: ["r1", "cz1"] },
+      { id: "id", name: "Nur Lok", tileIds: ["czi"] },
+      { id: "ridi", name: "Melder und Lok", tileIds: ["r1", "czi"] },
+      { id: "ohne", name: "Ohne", tileIds: ["r1"] },
+    ],
+  };
+  const b = (id: string) => l.blocks!.find((x) => x.id === id)!;
+  const z = (id: string, mode: "occupancy" | "identity", occupied?: boolean) => ({ id, mode, occupied, locos: [] });
+  const rbus = (v: boolean) => [{ module: 1, inputs: [v] }];
+  it("reads occupied, free and unknown from the zone", () => {
+    expect(blockOccupied(l, b("kam"), live({ cameraZones: [z("z1", "occupancy", true)] }))).toBe(true);
+    expect(blockOccupied(l, b("kam"), live({ cameraZones: [z("z1", "occupancy", false)] }))).toBe(false);
+    expect(blockOccupied(l, b("kam"), live({ cameraZones: [z("z1", "occupancy")] }))).toBeUndefined();
+    expect(blockOccupied(l, b("kam"), live({ cameraZones: [] }))).toBeUndefined();
+    expect(blockOccupied(l, b("kam"), live())).toBeUndefined();
+    expect(tileOccupied(cam("zi"), live({ cameraZones: [z("zi", "identity", true)] }))).toBe(true);
+  });
+  it("never frees a block whose camera is unknown", () => {
+    const unk = [z("z1", "occupancy")];
+    expect(blockOccupied(l, b("misch"), live({ rmbus: rbus(false), cameraZones: unk }))).toBeUndefined();
+    expect(blockOccupied(l, b("misch"), live({ rmbus: rbus(true), cameraZones: unk }))).toBe(true);
+    expect(blockOccupied(l, b("misch"), live({ rmbus: rbus(false), cameraZones: [z("z1", "occupancy", false)] }))).toBe(false);
+  });
+  it("lets identity zones count for nothing", () => {
+    const id = (o?: boolean) => [z("zi", "identity", o)];
+    expect(blockOccupied(l, b("ridi"), live({ rmbus: rbus(false), cameraZones: id(true) }))).toBe(false);
+    expect(blockOccupied(l, b("ridi"), live({ rmbus: rbus(true), cameraZones: id(false) }))).toBe(true);
+    expect(blockOccupied(l, b("id"), live({ cameraZones: id(true) }))).toBeUndefined();
+    expect(blockOccupied(l, b("id"), live({ cameraZones: id(false) }))).toBeUndefined();
+    // zone missing: mode unknown, counts as unknown detector
+    expect(blockOccupied(l, b("ridi"), live({ rmbus: rbus(false) }))).toBeUndefined();
+    expect(blockOccupied(l, b("ridi"), live({ rmbus: rbus(true) }))).toBe(true);
+  });
+  it("knows blocks with a camera zone", () => {
+    expect(blockHasCamera(l, b("kam"))).toBe(true);
+    expect(blockHasCamera(l, b("id"))).toBe(true);
+    expect(blockHasCamera(l, b("ohne"))).toBe(false);
+  });
+  it("validates the zone name and lists the bus", () => {
+    const ok = validateLayout({ cols: 4, rows: 4, tiles: [{ id: "k", x: 0, y: 0, kind: "straight", rot: 0, feedback: { bus: "camera", zone: "gleis1" } }], routes: [] });
+    expect(ok.tiles[0]!.feedback).toEqual({ bus: "camera", zone: "gleis1" });
+    expect([...feedbackBuses(ok)]).toEqual(["camera"]);
+    const bad = (zone: unknown) => () => validateLayout({ cols: 4, rows: 4, tiles: [{ id: "k", x: 0, y: 0, kind: "straight", rot: 0, feedback: { bus: "camera", zone } }], routes: [] });
+    expect(bad("a b")).toThrow(/zone/);
+    expect(bad("x".repeat(25))).toThrow(/zone/);
+    expect(bad("")).toThrow(/zone/);
+    expect(bad(5)).toThrow(/zone/);
   });
 });
 

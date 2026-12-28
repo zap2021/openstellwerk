@@ -31,7 +31,8 @@ const BASE_PATHS: Record<TileKind, [Dir, Dir][]> = {
 export type FeedbackRef =
   | { bus: "rbus"; module: number; input: number }
   | { bus: "loconet"; feedbackAddress: number }
-  | { bus: "can"; nid: number; port: number };
+  | { bus: "can"; nid: number; port: number }
+  | { bus: "camera"; zone: string };
 
 export interface SignalAspect { name: string; value: number }
 
@@ -70,6 +71,14 @@ export interface Layout { cols: number; rows: number; tiles: Tile[]; routes: Rou
 
 export const EMPTY_LAYOUT: Layout = { cols: 24, rows: 12, tiles: [], routes: [] };
 
+/** State of one camera zone as the server evaluated it; `occupied` missing means unknown. */
+export interface CameraZoneState {
+  id: string;
+  mode: "occupancy" | "identity";
+  occupied?: boolean;
+  locos: { address: number; direction: "forward" | "backward" | "unknown" }[];
+}
+
 /** The part of the station state the diagram needs; both the server's and the browser's state type satisfy it. */
 export interface LayoutLiveState {
   turnouts: Record<number, string>;
@@ -78,6 +87,7 @@ export interface LayoutLiveState {
   loconetDetectors: { feedbackAddress: number; occupied: boolean }[];
   /** `occupancyKnown: false`: only a loco list arrived so far, `occupied` is a placeholder and not a report. */
   canDetectors: { nid: number; ports: { port: number; occupied: boolean; occupancyKnown?: boolean }[] }[];
+  cameraZones?: CameraZoneState[];
 }
 
 export type LayoutCommand = { type: "turnout"; address: number; output: 0 | 1 } | { type: "ext"; address: number; value: number };
@@ -173,6 +183,7 @@ export function tileOccupied(t: Tile, live: LayoutLiveState): boolean | undefine
   if (!f) return undefined;
   if (f.bus === "rbus") return live.rmbus.find((m) => m.module === f.module)?.inputs[f.input - 1];
   if (f.bus === "loconet") return live.loconetDetectors.find((d) => d.feedbackAddress === f.feedbackAddress)?.occupied;
+  if (f.bus === "camera") return live.cameraZones?.find((z) => z.id === f.zone)?.occupied; // display only, both modes
   const port = live.canDetectors.find((d) => d.nid === f.nid)?.ports.find((p) => p.port === f.port);
   return port?.occupancyKnown === false ? undefined : port?.occupied;
 }
@@ -189,12 +200,20 @@ export function blockOccupied(layout: Layout, block: Block, live: LayoutLiveStat
   for (const id of block.tileIds) {
     const t = byId.get(id);
     if (!t?.feedback) continue;
+    // identity zones only name locos: they neither occupy nor free a block; a missing zone has an unknown mode and counts as unknown
+    if (t.feedback.bus === "camera" && live.cameraZones?.find((z) => z.id === (t.feedback as { zone: string }).zone)?.mode === "identity") continue;
     linked++;
     const o = tileOccupied(t, live);
     if (o === true) return true;
     if (o === undefined) unknown++;
   }
   return linked > 0 && unknown === 0 ? false : undefined;
+}
+
+/** true as soon as a tile of the block carries a camera zone, whatever its mode. */
+export function blockHasCamera(layout: Layout, block: Block): boolean {
+  const byId = new Map(layout.tiles.map((t) => [t.id, t]));
+  return block.tileIds.some((id) => byId.get(id)?.feedback?.bus === "camera");
 }
 
 export function routeCommands(layout: Layout, route: Route): LayoutCommand[] {
@@ -246,6 +265,10 @@ function cleanFeedback(v: unknown, where: string): FeedbackRef | undefined {
   if (f.bus === "rbus") return { bus: "rbus", module: int(f.module, 1, 20, `${where}: R-BUS-Modul`), input: int(f.input, 1, 8, `${where}: R-BUS-Eingang`) };
   if (f.bus === "loconet") return { bus: "loconet", feedbackAddress: int(f.feedbackAddress, 0, 65535, `${where}: LocoNet-Melderadresse`) };
   if (f.bus === "can") return { bus: "can", nid: int(f.nid, 0, 65535, `${where}: CAN-Netzwerk-ID`), port: int(f.port, 0, 15, `${where}: CAN-Port`) };
+  if (f.bus === "camera") {
+    if (typeof f.zone !== "string" || !ID.test(f.zone)) fail(`${where}: Kamerazone fehlt oder ist ungültig`);
+    return { bus: "camera", zone: f.zone as string };
+  }
   return fail(`${where}: unbekannter Meldertyp`);
 }
 
