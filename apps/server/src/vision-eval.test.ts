@@ -162,6 +162,68 @@ describe("Frei", () => {
   });
 });
 
+describe("Frei: was die Folge unterbricht", () => {
+  it("ein überholter Report, der belegt enthält", () => {
+    const { ev, dev } = setup();
+    const at = (now: number, seq: number, uptimeMs: number, state: string) => dev.report(now, seen(state), { seq, uptimeMs });
+    at(100, 1, 100, "occupied");
+    at(600, 2, 600, "free");
+    at(1150, 4, 1100, "free");
+    expect(at(1200, 3, 1050, "occupied")).toEqual(["bad_message"]);
+    at(1650, 5, 1600, "free");
+    expect(occ(ev)).toBe(true);
+    at(2150, 6, 2100, "free");
+    at(2650, 7, 2600, "free");
+    expect(occ(ev)).toBe(false);
+  });
+
+  it.each<[string, object, boolean]>([
+    ["seq gleich", { seq: 12 }, false], ["fremde session", { session: "s0" }, false], ["gespeichert", {}, true],
+    ["alte revision", { revision: 7 }, false], ["verspätet", { uptimeMs: 1000 }, false], ["unlesbar", { cameras: "x" }, false],
+  ])("jeder verworfene Report: %s", (_, extra, retained) => {
+    const { ev, dev } = settled("occupied");
+    dev.report(11_000, seen("free"));
+    dev.report(11_500, seen("occupied"), extra, retained);
+    dev.seq = 100;
+    dev.report(12_000, seen("free"));
+    expect(occ(ev)).toBe(true);
+    dev.report(13_000, seen("free"));
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("dasselbe Bild zählt nur einmal", () => {
+    const { ev, dev } = settled("occupied");
+    const at = (t: number, ageMs: number) => dev.report(t, seen("free"), { cameras: [{ id: "cam", ok: true, ageMs }] });
+    for (const [t, age] of [[11_000, 100], [11_500, 600], [12_000, 1100], [12_500, 1600]]) at(t, age);
+    expect(occ(ev)).toBe(true);
+    at(12_600, 701); // Bild 999 ms nach dem ersten
+    expect(occ(ev)).toBe(true);
+    at(12_700, 800); // 1000 ms
+    expect(occ(ev)).toBe(false);
+  });
+
+  it("gesunder Betrieb mit schwankendem Bildalter wird in 1 bis 2 s frei", () => {
+    for (const ages of [[300, 900], [900, 300], [300, 900, 900, 900, 900], [900, 300, 500, 700], [300, 700, 900, 600]]) {
+      const { ev, dev } = settled("occupied");
+      let t = 11_000;
+      for (let i = 0; occ(ev) !== false && i < 20; i++, t += 500) dev.report(t, seen("free"), { cameras: [{ id: "cam", ok: true, ageMs: ages[i % ages.length] }] });
+      expect(t - 500 - 11_000).toBeGreaterThanOrEqual(1000);
+      expect(t - 500 - 11_000).toBeLessThanOrEqual(2000);
+    }
+  });
+
+  it("springt die Geräteuhr im Nachweisfenster zurück, beginnt sie neu und hängt nicht", () => {
+    const { ev, dev } = setup();
+    dev.report(0, seen("occupied"), { uptimeMs: 500_000 });
+    dev.report(500, seen("free"), { uptimeMs: 500_500 });
+    dev.report(1000, seen("free"), { uptimeMs: 1000 });
+    dev.report(1500, seen("free"), { uptimeMs: 1500 });
+    expect(occ(ev)).toBe(true);
+    dev.report(2000, seen("free"), { uptimeMs: 2000 });
+    expect(occ(ev)).toBe(false);
+  });
+});
+
 describe("Unsicher", () => {
   it.each([["unknown", seen("unknown")], ["free unter 0,9", seen("free", 0.899)], ["free ohne Sicherheit", [{ id: "a", state: "free", basis: "seen" }]],
     ["free nicht gesehen", seen("free", 1, { basis: "tracked" })], ["free ohne Grundlage", [{ id: "a", state: "free", confidence: 1 }]]])("%s wird nach 1 s unbekannt, auch ohne weiteren Report", (_, z) => {
@@ -436,6 +498,12 @@ describe("Nachweis der Pünktlichkeit über die revision", () => {
     }
     const { ev } = setup();
     expect(line(ev, { from: 0, to: 60_000, up: 5000, zones: seen("occupied") }).states).toContain(true);
+  });
+
+  it("entsteht der Rückstand erst im Betrieb, wird auch belegt verworfen: unbekannt", () => {
+    const { ev } = settled("occupied");
+    const { states } = line(ev, { from: 10_500, to: 120_000, up: 5000, zones: seen("occupied") });
+    expect(new Set(states.slice(60))).toEqual(new Set([undefined]));
   });
 
   it("Rückstand 1 s: frei möglich, und keine weitere revision", () => {

@@ -62,7 +62,7 @@ interface ZoneRun {
   occupied?: boolean;
   locos: Loco[];
   /** Erster Report einer ununterbrochenen Folge, die den Zustand ändern soll. */
-  pending?: { to: "free" | "unknown"; at: number; uptimeMs: number };
+  pending?: { to: "unknown"; at: number } | { to: "free"; at: number; uptimeMs: number; imageMs: number };
 }
 
 interface Source {
@@ -71,6 +71,7 @@ interface Source {
   software?: string;
   session?: string;
   seq: number;
+  uptimeMs: number;
   cameras: Map<string, { ok: boolean; reason?: string; ageMs: number; at: number }>;
   /** Letzter Aufruf überhaupt: Wer am längsten schweigt, macht Platz. */
   heardAt: number;
@@ -239,9 +240,10 @@ export class VisionEval {
 
   report(name: string, raw: unknown, retained: boolean, now: number): VisionError[] {
     this.tick(now);
-    if (retained) return []; // gespeichert heißt: beliebig alt
     const s = this.source(name, now);
     if (!s) return [];
+    // Wer hier aussteigt, verwirft einen Report, der „belegt“ enthalten könnte: Jeder Ausstieg ruft breakFree.
+    if (retained) { this.breakFree(s); return []; } // gespeichert heißt: beliebig alt
     let r: Report;
     try {
       r = parseReport(raw, this.limits);
@@ -249,19 +251,20 @@ export class VisionEval {
       this.breakFree(s);
       return this.unreadable(s, now, e);
     }
-    const reject = (code: VisionErrorCode, message: string) => this.errors(s, now, [{ code, seq: r.seq, message }]);
+    const reject = (code: VisionErrorCode, message: string) => {
+      this.breakFree(s);
+      return this.errors(s, now, [{ code, seq: r.seq, message }]);
+    };
     if (r.session !== s.session) return reject("bad_message", "Unbekannte Sitzung: Die Kamera-Software muss zuerst ihren Status senden");
     if (r.seq <= s.seq) return reject("bad_message", `Meldung ${r.seq} kam nach Meldung ${s.seq}`);
     s.seq = r.seq;
+    if (r.uptimeMs < s.uptimeMs) this.breakFree(s); // Uhr sprang zurück: Abstände zu früher sagen nichts mehr
+    s.uptimeMs = r.uptimeMs;
     s.answered = true;
     const current = r.revision === s.revision;
     const late = this.delayed(s, r.uptimeMs, current && now - s.sentAt <= this.limits.maxAgeMs, now);
-    if (late > 0) {
-      this.breakFree(s);
-      return reject("late_report", `Meldung kam ${(late / 1000).toFixed(1).replace(".", ",")} s zu spät`);
-    }
+    if (late > 0) return reject("late_report", `Meldung kam ${(late / 1000).toFixed(1).replace(".", ",")} s zu spät`);
     if (!current) {
-      this.breakFree(s);
       const { problem } = s;
       const errors = reject("stale_revision", `Die Kamera-Software arbeitet noch mit einem alten Stand der Zonen (${r.revision})`);
       // Kurz nach dem Senden ist das normal und kein Problem für die Oberfläche.
@@ -346,14 +349,18 @@ export class VisionEval {
       } else if (m.state === "unknown") {
         // Abgelaufen wird in tick().
         if (z.occupied === undefined) z.pending = undefined;
-        else if (z.pending?.to !== "unknown") z.pending = { to: "unknown", at: now, uptimeMs: r.uptimeMs };
+        else if (z.pending?.to !== "unknown") z.pending = { to: "unknown", at: now };
       } else if (z.occupied === false) z.pending = undefined;
-      else if (z.pending?.to !== "free") z.pending = { to: "free", at: now, uptimeMs: r.uptimeMs };
-      // Auch auf der Uhr des Geräts: Zwei fast gleichzeitige Bilder belegen keine Sekunde.
-      else if (Math.min(now - z.pending.at, r.uptimeMs - z.pending.uptimeMs) >= this.limits.holdMs) {
-        z.occupied = false;
-        z.locos = [];
-        z.pending = undefined;
+      else {
+        const imageMs = r.uptimeMs - s.cameras.get(z.zone.cameraId)!.ageMs;
+        const p = z.pending;
+        if (p?.to !== "free") z.pending = { to: "free", at: now, uptimeMs: r.uptimeMs, imageMs };
+        // Auch auf der Uhr des Geräts und zwischen den Bildern: Ein stehendes Bild belegt keine Sekunde.
+        else if (Math.min(now - p.at, r.uptimeMs - p.uptimeMs, imageMs - p.imageMs) >= this.limits.holdMs) {
+          z.occupied = false;
+          z.locos = [];
+          z.pending = undefined;
+        }
       }
     }
     return errors;
@@ -413,7 +420,7 @@ export class VisionEval {
       for (const [id, o] of this.owners) if (o.source === quiet.name) this.owners.delete(id);
       this.bySource.delete(quiet.name);
     }
-    const s: Source = { name, online: false, seq: -1, cameras: new Map(), heardAt: now, sentAt: now, answered: false, retryMs: this.limits.proofMs, proven: false, baseAt: now, errorAt: new Map() };
+    const s: Source = { name, online: false, seq: -1, uptimeMs: 0, cameras: new Map(), heardAt: now, sentAt: now, answered: false, retryMs: this.limits.proofMs, proven: false, baseAt: now, errorAt: new Map() };
     this.bySource.set(name, s);
     return s;
   }
