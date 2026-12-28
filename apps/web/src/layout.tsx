@@ -1,9 +1,9 @@
 import { saveOver, useUnsaved } from "./unsaved";
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  activePaths, blockOccupied, CENTER, EMPTY_LAYOUT, hasTrack, isSafeRoute, isSwitchable, needsSecondAddress, routeIsSet, signalAspects, stateCount, stateName,
+  activePaths, blockOccupied, cameraZone, CENTER, EMPTY_LAYOUT, hasTrack, isSafeRoute, isSwitchable, needsSecondAddress, routeIsSet, signalAspects, stateCount, stateName,
   tileCommands, tileOccupied, tilePaths, tileState, validateLayout,
-  type Block, type FeedbackRef, type Layout, type Route, type Tile, type TileKind,
+  type Block, type FeedbackRef, type Layout, type LayoutLiveState, type Route, type Tile, type TileKind,
 } from "@openstellwerk/protocol/layout";
 import { api, stationKey, type StationState } from "./api";
 import { AchievementBanner } from "./achievements";
@@ -38,8 +38,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const point = (cx: number, cy: number, d: number): [number, number] => (d === CENTER ? [cx, cy] : [cx + (VEC[d]![0] * S) / 2, cy + (VEC[d]![1] * S) / 2]);
 
+/** Ohne Meldung der Kamera sähe das Gleis aus wie frei. Zonen, die nur Loks erkennen, sagen darüber nichts. */
+export function cameraSilent(t: Tile, live: LayoutLiveState): boolean {
+  return t.feedback?.bus === "camera" && cameraZone(t, live)?.mode !== "identity" && tileOccupied(t, live) === undefined;
+}
+
 /** One tile. `state` undefined = position unknown. `wanted` marks tiles that belong to the route being edited. */
-function TileView({ tile, state, occupied, selected, hint, wanted, activate }: { tile: Tile; state?: number; occupied?: boolean; selected?: boolean; hint?: boolean; wanted?: boolean; activate?: () => void }) {
+function TileView({ tile, state, occupied, silent, selected, hint, wanted, activate }: { tile: Tile; state?: number; occupied?: boolean; /** die Kamera meldet dieses Feld gerade weder belegt noch frei */ silent?: boolean; selected?: boolean; hint?: boolean; wanted?: boolean; activate?: () => void }) {
   const cx = tile.x * S + S / 2;
   const cy = tile.y * S + S / 2;
   const paths = tilePaths(tile);
@@ -56,7 +61,7 @@ function TileView({ tile, state, occupied, selected, hint, wanted, activate }: {
   const cls = (i: number) => {
     if (switchable && state === undefined) return "trk unknown";
     if (!active.has(i)) return "trk idle";
-    return `trk${occupied ? " occ" : switchable ? " set" : ""}`;
+    return `trk${occupied ? " occ" : silent ? " unknown" : switchable ? " set" : ""}`;
   };
   // draw the branches that are not set first, so the set one lies on top
   const order = paths.map((_, i) => i).sort((a, b) => Number(active.has(a)) - Number(active.has(b)));
@@ -67,7 +72,7 @@ function TileView({ tile, state, occupied, selected, hint, wanted, activate }: {
     : `${KIND_LABEL[tile.kind]} ${tile.address ?? `(${tile.x + 1}, ${tile.y + 1})`}`;
   return (
     <g className={`tile${wanted ? " wanted" : ""}`} role={activate ? "button" : undefined} tabIndex={activate ? 0 : undefined}
-      aria-label={activate ? `${name}, ${state === undefined ? "Stellung unbekannt" : stateName(tile, state)}${occupied ? ", belegt" : ""}` : undefined}
+      aria-label={activate ? `${name}, ${state === undefined ? "Stellung unbekannt" : stateName(tile, state)}${occupied ? ", belegt" : silent ? ", belegt oder frei unbekannt" : ""}` : undefined}
       onClick={activate ? (event) => { event.stopPropagation(); activate(); } : undefined}
       onKeyDown={activate ? (event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
@@ -199,6 +204,7 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
             tile={t}
             state={routeSteps ? (routeSteps.has(t.id) ? routeSteps.get(t.id) : isSwitchable(t) ? undefined : 0) : tileState(t, live)}
             occupied={routeSteps ? undefined : tileOccupied(t, live)}
+            silent={!routeSteps && cameraSilent(t, live)}
             selected={selected === t.id}
             wanted={routeSteps?.has(t.id) || marked?.has(t.id)}
             hint={hint}
@@ -283,7 +289,7 @@ function Operate({ layout, state, run, toAdmin, fresh }: { layout: Layout; state
         : <Diagram layout={layout} live={state} onCell={fresh ? click : undefined} keyboard={fresh} trains />}
       <p className="hint">
         Weichen und Signale lassen sich per Klick, Eingabe- oder Leertaste umschalten. Felder in einer eingestellten Fahrstraße sind verriegelt.
-        Gelb = gestellter Weg, rot = belegt, gestrichelt = Lage noch nicht gemeldet.
+        Gelb = gestellter Weg, rot = belegt, gestrichelt = Lage oder Belegung nicht gemeldet.
         Ein Schild nennt den Zug im Block: ↔ = fährt, gestrichelter Rand mit „?“ = Standort unsicher.
       </p>
     </section>
