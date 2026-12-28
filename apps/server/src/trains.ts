@@ -103,7 +103,7 @@ export class TrainStore {
 export function registerTrainRoutes(
   app: FastifyInstance,
   store: TrainStore,
-  deps: { blockIds: () => Set<string>; onRemove: (trainId: string) => void; hasActiveDeparture: (trainId: string) => boolean },
+  deps: { blockIds: () => Set<string>; onRemove: (trainId: string) => void; hasActiveDeparture: (trainId: string) => boolean; /** a location was set by hand (not cleared, carried or detected) */ onPlaced?: (address: number, blockId: string) => void },
 ) {
   app.get("/api/trains", async () => store.list());
   app.post<{ Body: unknown }>("/api/trains", async (req) => store.save(req.body));
@@ -118,6 +118,8 @@ export function registerTrainRoutes(
     if (!req.body || typeof req.body !== "object" || req.body.blockId === undefined) throw err("blockId fehlt", 400); // null clears, a missing key does not
     const blockId = req.body.blockId;
     if (blockId !== null && (typeof blockId !== "string" || !deps.blockIds().has(blockId))) throw err("Block nicht gefunden", 400);
-    return store.setLocation(req.params.id, blockId);
+    const train = store.setLocation(req.params.id, blockId);
+    if (blockId !== null) try { deps.onPlaced?.(train.address, blockId); } catch (e) { console.error("Zugstandort:", (e as Error).message); }
+    return train;
   });
 }

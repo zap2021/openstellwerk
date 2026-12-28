@@ -135,6 +135,9 @@ describe("camera zones", () => {
     expect(blockOccupied(l, b("kam"), live({ cameraZones: [] }))).toBeUndefined();
     expect(blockOccupied(l, b("kam"), live())).toBeUndefined();
     expect(tileOccupied(cam("zi"), live({ cameraZones: [z("zi", "identity", true)] }))).toBe(true);
+    expect(tileOccupied(cam("zi"), live({ cameraZones: [z("zi", "identity", false)] }))).toBe(false);
+    expect(tileOccupied(cam("zi"), live({ cameraZones: [z("z1", "occupancy", true)] }))).toBeUndefined();
+    expect(tileOccupied(cam("zi"), live())).toBeUndefined();
   });
   it("never frees a block whose camera is unknown", () => {
     const unk = [z("z1", "occupancy")];

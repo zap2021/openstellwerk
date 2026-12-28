@@ -4,7 +4,7 @@ import path from "node:path";
 import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { Z21Simulator } from "@openstellwerk/simulator";
-import type { Layout } from "@openstellwerk/protocol";
+import type { CameraZoneState, Layout } from "@openstellwerk/protocol";
 import type { Instance } from "@openstellwerk/timetable";
 import { SignalBox } from "./layout.js";
 import { Station } from "./station.js";
@@ -264,6 +264,40 @@ it("(e) detection moves an idle train, but not one on a trip", async () => {
   await until(() => trains.get(t1)?.location?.blockId === "b4"); // after the trip it applies again
   sim.setLocoNetOccupancy(7, false, 3);
   await settle();
+});
+
+it("(e2) a loco reported in several blocks at once stays where it was; crossing a zone border moves it once", async () => {
+  await until(() => station.snapshot().loconetDetectors.every((d) => !d.occupied));
+  runner.stop(); // the ticks are made by hand
+  const cam = (id: string, x: number) => ({ id, x, y: 1, kind: "straight" as const, rot: 0 as const, feedback: { bus: "camera" as const, zone: id } });
+  box.save({ ...layout, tiles: [...layout.tiles, cam("z5", 0), cam("z6", 1), cam("z7", 2)], blocks: [...layout.blocks!, ...["5", "6", "7"].map((n) => ({ id: `b${n}`, name: `Gleis ${n}`, tileIds: [`z${n}`] }))] });
+  let zones: CameraZoneState[] = [];
+  const extras = (station as unknown as { extras: unknown[] }).extras;
+  station.addExtra(() => ({ cameraZones: zones }));
+  const moved = vi.spyOn(trains, "setDetected");
+  /** One tick with these zones occupied, each with or without the loco; returns the location of the train. */
+  const tick = (seen: Record<string, boolean>) => {
+    zones = Object.entries(seen).map(([id, loco]) => ({ id, mode: "occupancy", occupied: true, locos: loco ? [{ address: 3, direction: "unknown" }] : [] }));
+    (runner as unknown as { step(): void }).step();
+    return trains.get(t1)?.location?.blockId;
+  };
+  try {
+    trains.setLocation(t1, "b5");
+    expect(tick({ z5: true })).toBe("b5");
+    expect(tick({ z5: true, z6: true })).toBe("b5"); // both cameras see it
+    expect(tick({ z5: false, z6: true })).toBe("b6"); // the old zone is still occupied, but no longer names it
+    expect(tick({ z5: true, z6: true })).toBe("b6");
+    expect(tick({ z6: true })).toBe("b6");
+    expect(moved.mock.calls).toEqual([[t1, "b6"]]);
+    expect(tick({ z5: true, z7: true })).toBe("b6"); // neither is certain
+    expect(tick({ z7: true })).toBe("b7");
+    expect(moved).toHaveBeenCalledTimes(2);
+  } finally {
+    moved.mockRestore();
+    extras.pop();
+    box.save(layout);
+    runner.start();
+  }
 });
 
 it("(g) HTTP: validation, conflicts and the snapshot limit", async () => {

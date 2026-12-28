@@ -1,6 +1,7 @@
+import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Layout } from "@openstellwerk/protocol";
-import { CalibrationRunner, CalibrationStore, cmPerSec, kmh, validateCalibration } from "./calibration.js";
+import { CalibrationRunner, CalibrationStore, cmPerSec, kmh, registerCalibrationRoutes, validateCalibration } from "./calibration.js";
 
 const layout = {
   cols: 8, rows: 2,
@@ -99,6 +100,30 @@ describe("CalibrationRunner", () => {
     expect(() => runner.start({ ...req, startBlockId: "x" })).toThrow(/Startblock/);
     runner.start(req);
     expect(() => runner.start(req)).toThrow(/läuft schon/);
+  });
+
+  it("refuses blocks measured by a camera; zones that only name locos do no harm next to a real detector", async () => {
+    vi.useRealTimers(); // the routes need them
+    const cam = (id: string, zone: string) => ({ id, x: 0, y: 1, kind: "straight", rot: 0, feedback: { bus: "camera", zone } });
+    const cams = {
+      ...layout, tiles: [...layout.tiles, cam("k1", "belegt"), cam("k2", "lok"), cam("k3", "lok"), cam("k4", "weg")],
+      blocks: [{ id: "a", name: "Mess 1", tileIds: ["t1", "k2"] }, { id: "b", name: "Mess 2", tileIds: ["t2"] }, { id: "c", name: "Kamera", tileIds: ["k1"] }, { id: "d", name: "Nur Lok", tileIds: ["k3"] }, { id: "e", name: "Zone fehlt", tileIds: ["k4"] }],
+    } as unknown as Layout;
+    const store = new CalibrationStore();
+    const sent: number[] = [];
+    const runner = new CalibrationRunner(store, { layout: () => cams, drive: (_a, s) => { sent.push(s); } });
+    runner.onState({ ...live(false, false), cameraZones: [{ id: "belegt", mode: "occupancy", occupied: false, locos: [] }, { id: "lok", mode: "identity", locos: [] }] });
+    const app = Fastify();
+    registerCalibrationRoutes(app, store, runner);
+    const run = (over: object) => app.inject({ method: "POST", url: "/api/calibration/run", payload: { ...req, ...over } });
+    for (const [over, name] of [[{ endBlockId: "c" }, "Kamera"], [{ startBlockId: "c" }, "Kamera"], [{ endBlockId: "d" }, "Nur Lok"], [{ endBlockId: "e" }, "Zone fehlt"]] as const) {
+      const res = await run(over);
+      expect(res.statusCode).toBe(400);
+      expect(res.json().message).toBe(`Block „${name}“: Eine Kamera meldet für das Einmessen zu ungenau. Nimm Blöcke mit eigenem Gleisbesetztmelder.`);
+    }
+    expect(sent).toEqual([]);
+    expect((await run({})).json()).toMatchObject({ running: true });
+    runner.stop();
   });
 
   it("stops the loco on wrong direction, timeout, too short a time, a lost connection and on stop", () => {

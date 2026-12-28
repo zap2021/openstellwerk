@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { blockOccupied, stateCount, stateName, tileState, type Layout, type LayoutLiveState } from "@openstellwerk/protocol";
+import { blockOccupied, cameraZone, stateCount, stateName, tileState, type Block, type Layout, type LayoutLiveState } from "@openstellwerk/protocol";
 import { JsonFile } from "./json-file.js";
 
 /*
@@ -139,26 +139,36 @@ export function conditionsHold(rule: LayoutRule, layout: Layout, live: LayoutLiv
   });
 }
 
-/** Lokadressen, die in einem Block stehen: von Meldern mit Lokerkennung gemeldet oder als Standort eines Zuges geführt. */
-export function locosInBlock(
-  layout: Layout,
-  live: { loconetDetectors: { feedbackAddress: number; occupied: boolean; locoAddress?: number }[]; canDetectors: { nid: number; ports: { port: number; occupied: boolean; locos?: { address: number }[] }[] }[] },
-  trains: { address: number; location?: { blockId: string } }[],
-  blockId: string,
-): number[] {
-  const block = (layout.blocks ?? []).find((b) => b.id === blockId);
-  if (!block) return [];
+/** Zustand mit den Lokadressen, die Melder mit Lokerkennung nennen. */
+export interface LocoLiveState extends LayoutLiveState {
+  loconetDetectors: (LayoutLiveState["loconetDetectors"][number] & { locoAddress?: number })[];
+  canDetectors: { nid: number; ports: (LayoutLiveState["canDetectors"][number]["ports"][number] & { locos?: { address: number }[] })[] }[];
+}
+
+/** Lokadressen, die Melder und Kameras in einem Block melden. Kameras zählen nur, solange der Block sicher belegt ist. */
+export function locosReported(layout: Layout, block: Block, live: LocoLiveState): Set<number> {
   const out = new Set<number>();
   for (const tid of block.tileIds) {
-    const f = layout.tiles.find((t) => t.id === tid)?.feedback;
+    const t = layout.tiles.find((x) => x.id === tid), f = t?.feedback;
     if (f?.bus === "loconet") {
       const d = live.loconetDetectors.find((x) => x.feedbackAddress === f.feedbackAddress);
       if (d?.occupied && d.locoAddress) out.add(d.locoAddress);
     } else if (f?.bus === "can") {
       const p = live.canDetectors.find((x) => x.nid === f.nid)?.ports.find((x) => x.port === f.port);
       if (p?.occupied) for (const l of p.locos ?? []) if (l.address) out.add(l.address);
+    } else if (f?.bus === "camera") {
+      const locos = cameraZone(t!, live)?.locos;
+      if (locos?.length && blockOccupied(layout, block, live) === true) for (const l of locos) out.add(l.address);
     }
   }
+  return out;
+}
+
+/** Lokadressen, die in einem Block stehen: gemeldet oder als Standort eines Zuges geführt. */
+export function locosInBlock(layout: Layout, live: LocoLiveState, trains: { address: number; location?: { blockId: string } }[], blockId: string): number[] {
+  const block = (layout.blocks ?? []).find((b) => b.id === blockId);
+  if (!block) return [];
+  const out = locosReported(layout, block, live);
   for (const t of trains) if (t.location?.blockId === blockId) out.add(t.address);
   return [...out].sort((a, b) => a - b);
 }

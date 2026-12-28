@@ -55,6 +55,29 @@ it("sets and clears the location by route", async () => {
   expect((await put("zzz", "b1")).statusCode).toBe(404);
 });
 
+it("reports only a location set by hand, and never fails because of the listener", async () => {
+  const store = new TrainStore();
+  const placed = vi.fn();
+  const app = Fastify();
+  registerTrainRoutes(app, store, { blockIds: () => new Set(["b1", "b2"]), onRemove: () => {}, hasActiveDeparture: () => false, onPlaced: placed });
+  const t = store.save({ name: "A", address: 3 });
+  const put = (blockId: string | null) => app.inject({ method: "PUT", url: `/api/trains/${t.id}/location`, payload: { blockId } });
+  await put("b1");
+  expect(placed.mock.calls).toEqual([[3, "b1"]]);
+  await put(null);
+  await put("nope");
+  store.setDetected(t.id, "b2");
+  store.setCarried(t.id, "b1");
+  store.setLocation(t.id, "b2");
+  expect(placed).toHaveBeenCalledTimes(1);
+  placed.mockImplementation(() => { throw new Error("kaputt"); });
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    expect((await put("b1")).json().location).toMatchObject({ blockId: "b1" });
+    expect(log).toHaveBeenCalledTimes(1);
+  } finally { log.mockRestore(); }
+});
+
 it("marks locations uncertain after a reload; carried clears it; dropUnknownBlocks; replaceAll", async () => {
   const { store } = await setup(file);
   const t = store.save({ name: "A", address: 3 });

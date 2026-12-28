@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { blockOccupied, type Layout, type LayoutLiveState } from "@openstellwerk/protocol";
+import { blockHasCamera, blockOccupied, cameraZone, type Block, type Layout, type LayoutLiveState } from "@openstellwerk/protocol";
 import { JsonFile } from "./json-file.js";
 
 /*
@@ -127,6 +127,13 @@ export interface MeasureDeps {
 
 type Live = LayoutLiveState & { connected: boolean; power?: string };
 
+/** Misst hier keine Kamera mit? Zonen, die nur Loks nennen, stören neben einem echten Melder nicht; eine unbekannte Zone schon. */
+function exact(layout: Layout, block: Block, live: Live): boolean {
+  if (!blockHasCamera(layout, block)) return true;
+  const linked = layout.tiles.filter((t) => t.feedback && block.tileIds.includes(t.id));
+  return linked.some((t) => t.feedback!.bus !== "camera") && linked.every((t) => t.feedback!.bus !== "camera" || cameraZone(t, live)?.mode === "identity");
+}
+
 /**
  * Messreihe: je Fahrstufe eine Messfahrt vom Startblock in den Zielblock, danach fährt die Lok selbst zurück vor die
  * Messstrecke. Jede Phase hat eine Zeitgrenze; bei jedem Fehler hält die Lok an.
@@ -156,7 +163,11 @@ export class CalibrationRunner {
     const int = (v: unknown, min: number, max: number, what: string) => (Number.isInteger(v) && (v as number) >= min && (v as number) <= max ? (v as number) : fail(`${what} muss ${min}..${max} sein`));
     const address = int(o.address, 1, 9999, "Lokadresse");
     const layout = this.deps.layout();
-    const block = (id: unknown, what: string) => (layout.blocks ?? []).find((b) => b.id === id)?.id ?? fail(`${what} nicht gefunden`);
+    const block = (id: unknown, what: string) => {
+      const b = (layout.blocks ?? []).find((x) => x.id === id) ?? fail(`${what} nicht gefunden`);
+      if (!exact(layout, b, this.live!)) fail(`Block „${b.name}“: Eine Kamera meldet für das Einmessen zu ungenau. Nimm Blöcke mit eigenem Gleisbesetztmelder.`);
+      return b.id;
+    };
     const startBlockId = block(o.startBlockId, "Startblock");
     const endBlockId = block(o.endBlockId, "Zielblock");
     if (startBlockId === endBlockId) fail("Start- und Zielblock müssen verschieden sein");

@@ -270,10 +270,34 @@ describe("manual rules (buttons)", () => {
 
 describe("locosInBlock", () => {
   it("collects locos from detectors and from train locations", () => {
-    const state = { loconetDetectors: [{ feedbackAddress: 9, occupied: true, locoAddress: 44 }], canDetectors: [] };
+    const state = { ...live(), loconetDetectors: [{ feedbackAddress: 9, occupied: true, locoAddress: 44 }] };
     expect(locosInBlock(layout, state, [{ address: 12, location: { blockId: "b3" } }, { address: 8, location: { blockId: "b1" } }], "b3")).toEqual([12, 44]);
     expect(locosInBlock(layout, { ...state, loconetDetectors: [{ feedbackAddress: 9, occupied: false, locoAddress: 44 }] }, [], "b3")).toEqual([]);
     expect(locosInBlock(layout, state, [], "nope")).toEqual([]);
+  });
+  it("names the loco of a camera zone only while its block is occupied", () => {
+    const tile = (id: string, feedback: object) => ({ id, x: 0, y: 0, kind: "straight", rot: 0, feedback });
+    const cams = {
+      ...layout,
+      tiles: [tile("m", { bus: "rbus", module: 1, input: 1 }), tile("c1", { bus: "camera", zone: "z1" }), tile("c2", { bus: "camera", zone: "z2" }), tile("c3", { bus: "camera", zone: "z3" })],
+      blocks: [{ id: "melder", name: "A", tileIds: ["m", "c2"] }, { id: "kamera", name: "B", tileIds: ["c1"] }, { id: "nurLok", name: "C", tileIds: ["c3"] }],
+    } as unknown as Layout;
+    const loco = (address: number) => [{ address, direction: "unknown" as const }];
+    const state = (detector: boolean, z1?: boolean) => ({
+      ...live(detector, false),
+      cameraZones: [
+        { id: "z1", mode: "occupancy" as const, occupied: z1, locos: loco(23) },
+        { id: "z2", mode: "identity" as const, occupied: true, locos: loco(8) },
+        { id: "z3", mode: "identity" as const, occupied: true, locos: loco(5) },
+      ],
+    });
+    expect(locosInBlock(cams, state(false, true), [], "kamera")).toEqual([23]);
+    expect(locosInBlock(cams, state(false, false), [], "kamera")).toEqual([]);
+    expect(locosInBlock(cams, state(false), [], "kamera")).toEqual([]);
+    expect(locosInBlock(cams, state(true), [], "melder")).toEqual([8]);
+    expect(locosInBlock(cams, state(false), [], "melder")).toEqual([]);
+    expect(locosInBlock(cams, state(true), [], "nurLok")).toEqual([]); // no detector: never known to be occupied
+    expect(locosInBlock(cams, live(true, false), [], "melder")).toEqual([]);
   });
 });
 

@@ -373,7 +373,7 @@ station.addExtra(() => ({ journeys: journeys.list(), autoDrive: driver.view(), c
 registerJourneyRoutes(app, journeys);
 registerCalibrationRoutes(app, calibrationStore, calibrationRunner);
 registerCvRoutes(app, cvProfiles, cvJob, (v, min, max, name = "value") => int(v, min, max, name));
-registerTrainRoutes(app, trains, { blockIds: () => new Set((box.get().blocks ?? []).map((b) => b.id)), onRemove: (id) => runner.removeTripsOf(id), hasActiveDeparture: (id) => runner.trainHasActiveDeparture(id) || journeys.isActive(id) });
+registerTrainRoutes(app, trains, { blockIds: () => new Set((box.get().blocks ?? []).map((b) => b.id)), onRemove: (id) => runner.removeTripsOf(id), hasActiveDeparture: (id) => runner.trainHasActiveDeparture(id) || journeys.isActive(id), onPlaced: (address, blockId) => vision.assign(address, blockId) });
 box.inUse = () => (journeys.list().some((j) => j.status === "waiting" || j.status === "set") ? "Es läuft eine Zielfahrt; zuerst beenden" : undefined);
 registerTimetableRoutes(app, runner);
 runner.start();

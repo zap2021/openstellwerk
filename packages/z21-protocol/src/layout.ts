@@ -177,13 +177,19 @@ export function tileCommands(t: Tile, state: number): LayoutCommand[] {
   }
 }
 
+/** The camera zone a tile is linked to; undefined without such a link and while the server does not report the zone. */
+export function cameraZone(t: Tile, live: LayoutLiveState): CameraZoneState | undefined {
+  const f = t.feedback;
+  return f?.bus === "camera" ? live.cameraZones?.find((z) => z.id === f.zone) : undefined;
+}
+
 /** true/false from the linked detector, undefined if none is linked or it has not reported yet. */
 export function tileOccupied(t: Tile, live: LayoutLiveState): boolean | undefined {
   const f = t.feedback;
   if (!f) return undefined;
   if (f.bus === "rbus") return live.rmbus.find((m) => m.module === f.module)?.inputs[f.input - 1];
   if (f.bus === "loconet") return live.loconetDetectors.find((d) => d.feedbackAddress === f.feedbackAddress)?.occupied;
-  if (f.bus === "camera") return live.cameraZones?.find((z) => z.id === f.zone)?.occupied; // display only, both modes
+  if (f.bus === "camera") return cameraZone(t, live)?.occupied; // display only, both modes
   const port = live.canDetectors.find((d) => d.nid === f.nid)?.ports.find((p) => p.port === f.port);
   return port?.occupancyKnown === false ? undefined : port?.occupied;
 }
@@ -201,7 +207,7 @@ export function blockOccupied(layout: Layout, block: Block, live: LayoutLiveStat
     const t = byId.get(id);
     if (!t?.feedback) continue;
     // identity zones only name locos: they neither occupy nor free a block; a missing zone has an unknown mode and counts as unknown
-    if (t.feedback.bus === "camera" && live.cameraZones?.find((z) => z.id === (t.feedback as { zone: string }).zone)?.mode === "identity") continue;
+    if (cameraZone(t, live)?.mode === "identity") continue;
     linked++;
     const o = tileOccupied(t, live);
     if (o === true) return true;

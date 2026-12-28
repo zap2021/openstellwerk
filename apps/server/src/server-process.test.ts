@@ -309,6 +309,19 @@ it("macht Kamerazonen zu Meldern, auch ohne Zentrale, und beendet sich mit einge
   await until(async () => (await state()).cameraZones[0].occupied === false);
   cam.set("gleis1", "occupied", 8);
   await until(async () => (await state()).cameraZones[0].locos[0]?.address === 8);
+  const field = (id: string, x: number, feedback: object) => ({ id, x, y: 0, kind: "straight", rot: 0, feedback });
+  expect((await call("PUT", "/api/layout", {
+    cols: 4, rows: 4, routes: [], tiles: [field("k", 0, { bus: "camera", zone: "gleis1" }), field("m", 1, { bus: "rbus", module: 1, input: 1 })],
+    blocks: [{ id: "b1", name: "Gleis 1", tileIds: ["k"] }, { id: "b2", name: "Gleis 2", tileIds: ["m"] }],
+  })).status).toBe(200);
+  const train = (await call("POST", "/api/trains", { name: "RE 1", address: 8 })).json;
+  await until(async () => (await call("GET", "/api/trains")).json[0].location?.blockId === "b1"); // von der Kamera erkannt
+  expect(cam.assigned).toEqual([]);
+  expect((await call("PUT", `/api/trains/${train.id}/location`, { blockId: "b1" })).status).toBe(200);
+  await until(() => cam.assigned.length > 0);
+  expect(cam.assigned).toMatchObject([{ address: 8, zones: ["gleis1"] }]);
+  expect(await call("POST", "/api/calibration/run", { address: 8, startBlockId: "b2", endBlockId: "b1", distanceCm: 100, steps: [30] }))
+    .toMatchObject({ status: 400, json: { message: expect.stringContaining("Block „Gleis 1“: Eine Kamera") } });
   await call("POST", "/api/disconnect");
   expect(await state()).toMatchObject({ connected: false, cameraZones: [{ occupied: true }], visionSources: [{ name: "decke", online: true }] });
   const start = performance.now();

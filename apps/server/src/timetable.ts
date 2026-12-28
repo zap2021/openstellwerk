@@ -7,6 +7,7 @@ import {
 } from "@openstellwerk/timetable";
 import { JsonFile } from "./json-file.js";
 import type { SignalBox } from "./layout.js";
+import { locosReported } from "./layout-rules.js";
 import type { Station } from "./station.js";
 import type { TrainStore } from "./trains.js";
 
@@ -304,36 +305,20 @@ export class TimetableRunner {
     return results;
   }
 
-  /** Loco addresses reported in occupied blocks move trains that are not on a trip. */
+  /**
+   * Loco addresses reported in occupied blocks move trains that are not on a trip. While several blocks report the same
+   * loco (two cameras see it, or it stands across a border) nobody knows which is right: the train stays where it was.
+   */
   private detect() {
-    const layout = this.box.get();
-    const blockOf = new Map<string, string>();
-    for (const b of layout.blocks ?? []) {
-      for (const tid of b.tileIds) {
-        const f = layout.tiles.find((t) => t.id === tid)?.feedback;
-        if (f?.bus === "loconet") blockOf.set(`loconet:${f.feedbackAddress}`, b.id);
-        else if (f?.bus === "can") blockOf.set(`can:${f.nid}:${f.port}`, b.id);
-      }
-    }
-    if (!blockOf.size) return;
-    const seen = new Map<number, string>();
-    const s = this.station.snapshot();
-    for (const d of s.loconetDetectors) {
-      const block = blockOf.get(`loconet:${d.feedbackAddress}`);
-      if (block && d.occupied && d.locoAddress) seen.set(d.locoAddress, block);
-    }
-    for (const d of s.canDetectors) {
-      for (const p of d.ports) {
-        const block = blockOf.get(`can:${d.nid}:${p.port}`);
-        if (block && p.occupied) for (const l of p.locos) if (l.address) seen.set(l.address, block);
-      }
-    }
+    const layout = this.box.get(), live = this.station.snapshot();
+    const seen = new Map<number, string[]>();
+    for (const b of layout.blocks ?? []) for (const a of locosReported(layout, b, live)) seen.set(a, [...(seen.get(a) ?? []), b.id]);
     if (!seen.size) return;
     const tripTrain = new Map(this.trips.map((t) => [t.id, t.trainId]));
     const busy = new Set(this.instances.filter((i) => i.status === "set" || i.status === "running").map((i) => tripTrain.get(i.tripId)));
     for (const train of this.trains.list()) {
-      const block = seen.get(train.address);
-      if (block && !busy.has(train.id) && train.location?.blockId !== block) this.trains.setDetected(train.id, block);
+      const [block, another] = seen.get(train.address) ?? [];
+      if (block && !another && !busy.has(train.id) && train.location?.blockId !== block) this.trains.setDetected(train.id, block);
     }
   }
 
