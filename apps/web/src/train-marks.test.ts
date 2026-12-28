@@ -70,6 +70,22 @@ describe("Züge im Gleisbild", () => {
       }
     }
   });
+  it("lässt dem wartenden Zug seinen Platz, gleich wo der ankommende in der Zugliste steht", () => {
+    const l = layout(line);
+    const at = (id: string, since: number) => train({ id, location: { blockId: "b", source: "carried", since } });
+    const spot = (trains: Train[], id: string) => { const m = trainMarks(l, live(trains)).find((q) => q.trainId === id)!; return [m.x, m.y]; };
+    const alone = spot([at("m", 100)], "m");
+    expect(spot([at("a", 200), at("m", 100)], "m")).toEqual(alone);
+    expect(spot([at("m", 100), at("z", 200)], "m")).toEqual(alone);
+    // gleich lange da: die id entscheidet, nicht die Liste
+    expect(spot([at("z", 100), at("m", 100)], "m")).toEqual(alone);
+    // die Reihenfolge der Schilder bleibt die der Zugliste, sonst bräche das Umhängen im DOM das Gleiten ab
+    expect(trainMarks(l, live([at("a", 200), at("m", 100)])).map((m) => m.trainId)).toEqual(["a", "m"]);
+  });
+  it("bildet die Mitte nur aus Feldern mit Gleis", () => {
+    const text = [13, 14, 15].map((x) => tile(`x${x}`, x, 4, { kind: "text" }));
+    expect(trainMarks(layout([...line, ...text]), live([train()]))[0]!.x).toBe(5.5);
+  });
   it("weicht einem Signal über dem Gleis nach unten aus", () => {
     const m = trainMarks(layout([tile("t", 5, 4), tile("s", 6, 4, { kind: "signal" })], ["t"]), live([train({ number: "RE 12345678" })]))[0]!;
     expect(m.x).toBe(5.5);

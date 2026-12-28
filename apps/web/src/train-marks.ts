@@ -34,12 +34,13 @@ export const signWidth = (m: { name: string; moving: boolean; uncertain: boolean
 const shorten = (s: string) => (s.length > 12 ? `${s.slice(0, 11)}…` : s);
 const around = (x: number, y: number, w: number, h: number, weight: number): Box => ({ x0: x - w / 2, y0: y - h / 2, x1: x + w / 2, y1: y + h / 2, weight });
 
-/** Das Gleisfeld, das der Mitte aller Felder des Blocks am nächsten liegt; bei Gleichstand das erste. */
-function middleTile(tiles: Tile[]): Tile | undefined {
+/** Das Gleisfeld, das der Mitte aller Gleisfelder des Blocks am nächsten liegt; bei Gleichstand das erste. */
+function middleTile(all: Tile[]): Tile | undefined {
+  const tiles = all.filter(hasTrack);
   const mx = tiles.reduce((n, t) => n + t.x, 0) / tiles.length;
   const my = tiles.reduce((n, t) => n + t.y, 0) / tiles.length;
   const far = (t: Tile) => (t.x - mx) ** 2 + (t.y - my) ** 2;
-  return tiles.filter(hasTrack).reduce<Tile | undefined>((best, t) => (best && far(best) <= far(t) + 1e-9 ? best : t), undefined);
+  return tiles.reduce<Tile | undefined>((best, t) => (best && far(best) <= far(t) + 1e-9 ? best : t), undefined);
 }
 
 /** Was ein Schild nicht verdecken soll: Gleis, Signallampe und Beschriftung eines Felds, so wie TileView sie zeichnet. */
@@ -93,7 +94,10 @@ export function trainMarks(layout: Layout, live: Live): TrainMark[] {
   const blocks = new Map((layout.blocks ?? []).map((b) => [b.id, b]));
   const byId = new Map(layout.tiles.map((t) => [t.id, t]));
   const taken: Box[] = [];
-  return (live.timetable?.trains ?? []).flatMap((train) => {
+  const trains = live.timetable?.trains ?? [];
+  // Wer länger im Block steht, wählt zuerst: Ein ankommender Zug schiebt den wartenden nicht weg.
+  const waiting = [...trains].sort((a, b) => (a.location?.since ?? 0) - (b.location?.since ?? 0) || (a.id < b.id ? -1 : 1));
+  const marks = new Map(waiting.flatMap((train): [string, TrainMark][] => {
     const block: Block | undefined = train.location && blocks.get(train.location.blockId);
     const tile = block && middleTile(block.tileIds.flatMap((id) => byId.get(id) ?? []));
     if (!block || !tile) return [];
@@ -101,13 +105,15 @@ export function trainMarks(layout: Layout, live: Live): TrainMark[] {
     const box = place(layout, tile, signWidth({ name, moving: true, uncertain: true }), taken);
     taken.push(box);
     const loco = live.locos.find((l) => l.address === train.address);
-    return [{
+    return [[train.id, {
       trainId: train.id, name, title: train.name + (train.number ? ` (${train.number})` : ""), blockId: block.id,
       x: (box.x0 + box.x1) / 2 / TILE, y: (box.y0 + box.y1) / 2 / TILE,
       uncertain: !!train.location!.uncertain || blockOccupied(layout, block, live) === false,
       moving: !!loco && loco.speed > 0 && !loco.emergencyStop,
-    }];
-  });
+    }]];
+  }));
+  // Zurück in der Reihenfolge der Zugliste: Umgehängte Elemente brächen das Gleiten ab.
+  return trains.flatMap((t) => marks.get(t.id) ?? []);
 }
 
 /** Dieselbe Auskunft als Satz, für Screenreader. */
