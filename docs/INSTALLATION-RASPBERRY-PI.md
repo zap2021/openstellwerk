@@ -75,7 +75,7 @@ Das Skript:
 
 **Das dauert auf einem Pi 3 einige Minuten.** Das Fenster dabei nicht schließen. Am Ende steht „Installation abgeschlossen“.
 
-Das Skript ist für eine **Erstinstallation** gedacht und überschreibt nichts Vorhandenes. Bei einem Fehler bleiben angelegte Dateien erhalten; für einen neuen Versuch müssen sie gezielt geprüft und gegebenenfalls entfernt werden (siehe README, „Raspberry Pi: Installation per Kommandozeile“).
+Das Skript ist für eine **Erstinstallation** gedacht und überschreibt nichts Vorhandenes. Bei einem Fehler bleiben angelegte Dateien erhalten; für einen neuen Versuch müssen sie gezielt geprüft und gegebenenfalls entfernt werden (siehe [Betrieb](BETRIEB.md#raspberry-pi-installation-per-kommandozeile)).
 
 ## Schritt 6: Prüfen
 
@@ -105,7 +105,7 @@ Wer erst ausprobieren will, startet den **Demo-Modus**: eine simulierte Zentrale
 - **Weitere Benutzer** (Kinder, Gäste) legst du unter Verwaltung → Anlage → Benutzer an.
 - **Updates** kommen aus der Oberfläche (Verwaltung → Verbindung → Update, nur Admin) direkt von GitHub. Vor dem Einspielen läuft ein Probelauf, deine Daten bleiben unangetastet.
 - **Sicherung:** Unter Verwaltung gibt es die Datensicherung als eine Datei zum Herunterladen.
-- **Sicherheit:** OpenStellwerk gehört ins Heimnetz. Ohne HTTPS ist das Passwort im Netzwerk mitlesbar. Den Pi nicht ungeschützt aus dem Internet erreichbar machen. Wer HTTPS möchte, nimmt Caddy davor (siehe README, „HTTPS“).
+- **Sicherheit:** OpenStellwerk gehört ins Heimnetz. Ohne HTTPS ist das Passwort im Netzwerk mitlesbar. Den Pi nicht ungeschützt aus dem Internet erreichbar machen. Wer HTTPS möchte, nimmt Caddy davor (siehe [Betrieb](BETRIEB.md#raspberry-pi-installation-per-kommandozeile), „HTTPS“).
 
 ## Nützliche Befehle
 
