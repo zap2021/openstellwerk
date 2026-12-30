@@ -459,6 +459,21 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
 /* ---- Fahren + Stellwerk (#34): Lok schmal links, Stellwerk breit rechts; die Fahransicht stapelt sich in ihrer Spalte ---- */
 .split.wide { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(0, 1.7fr); gap: 16px; align-items: start; }
 .split.wide .split-drive, .split.wide .split-layout { min-width: 0; }
+.split.wide .split-locos { grid-column: 1 / -1; min-width: 0; }
+.loco-strip { display: flex; align-items: center; gap: 10px; margin: 0; padding: 8px 10px; min-width: 0; }
+.loco-strip ul { flex: 1; min-width: 0; display: flex; gap: 6px; margin: 0; padding: 2px; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.loco-strip li { flex: none; }
+.loco-strip .loco-item { min-height: 44px; gap: 8px; padding: 4px 10px; white-space: nowrap; }
+.loco-strip .loco-item .addr { font-size: 20px; min-width: 0; }
+.loco-strip .loco-item .name { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
+.loco-strip .loco-item .thumb { width: 32px; height: 32px; }
+.loco-strip .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1px solid currentColor; opacity: .7; }
+.loco-strip .dot.ok { background: var(--ok); border-color: var(--ok); opacity: 1; }
+.loco-strip .dot.warn { background: var(--warn); border-color: var(--warn); opacity: 1; }
+.loco-strip .active .dot { border-color: currentColor; }
+.loco-strip form { flex: none; flex-wrap: nowrap; margin: 0; }
+.loco-strip form input { width: 112px; }
+@media (max-width: 600px) { .loco-strip ul:has(.loco-item) + form { display: none; } }
 .split .drive { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .split .throttle-heading { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .split .throttle-heading .head { min-width: 0; overflow-wrap: anywhere; }

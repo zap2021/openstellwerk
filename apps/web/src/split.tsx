@@ -10,14 +10,16 @@ const KEY = "openstellwerk.splitSide";
 const read = (): Side => { try { return localStorage.getItem(KEY) === "layout" ? "layout" : "drive"; } catch { return "drive"; } };
 
 /**
- * Fahren und Stellwerk zusammen (#34). Auf breiten Bildschirmen stehen Lok und Stellwerk nebeneinander;
- * auf schmalen zeigt ein Umschalter „Lok | Stellwerk“ immer eine der beiden Ansichten. Die Wahl merkt sich der Browser.
+ * Fahren und Stellwerk zusammen (#34). Auf breiten Bildschirmen stehen Lok und Stellwerk nebeneinander,
+ * darüber liegt die Lokleiste. Auf schmalen zeigt ein Umschalter „Lok | Stellwerk“ immer eine der beiden Ansichten. Die Wahl merkt sich der Browser.
  */
 export function SplitTab({ state, run, toAdmin, fresh }: { state: StationState; run: Run; toAdmin?: (page: string) => void; fresh: boolean }) {
   const narrow = useNarrow("(max-width: 1099px)");
   const [side, setSide] = useState<Side>(read);
   const pick = (s: Side) => { setSide(s); try { localStorage.setItem(KEY, s); } catch { /* private mode */ } };
-  const drive = <DriveTab state={state} run={run} toAdmin={toAdmin} fresh={fresh} compact />;
+  /** Platz der Lokleiste über beiden Spalten; erst nach dem ersten Zeichnen bekannt. */
+  const [bar, setBar] = useState<HTMLDivElement | null>(null);
+  const drive = <DriveTab state={state} run={run} toAdmin={toAdmin} fresh={fresh} strip={(!narrow && bar) || "inline"} />;
   const layout = <LayoutTab state={state} run={run} toAdmin={toAdmin} fresh={fresh} />;
   if (narrow) {
     return (
@@ -30,5 +32,5 @@ export function SplitTab({ state, run, toAdmin, fresh }: { state: StationState; 
       </div>
     );
   }
-  return <div className="split wide"><div className="split-drive">{drive}</div><div className="split-layout">{layout}</div></div>;
+  return <div className="split wide"><div className="split-locos" ref={setBar} /><div className="split-drive">{drive}</div><div className="split-layout">{layout}</div></div>;
 }

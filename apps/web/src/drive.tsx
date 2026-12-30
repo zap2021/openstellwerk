@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { imageUrl } from "./loco-image";
 import { LocoPicture } from "./loco-picture";
 import { kmh } from "./calibration";
@@ -168,7 +169,11 @@ export function useAutoLocoScan(state: StationState | undefined, fresh: boolean,
   }, [sessionKey, hasScan, enabled, fresh]);
 }
 
-export function DriveTab({ state, run, toAdmin, fresh, compact = false }: { state: StationState; run: Run; toAdmin?: (page: string) => void; fresh: boolean; compact?: boolean }) {
+/**
+ * `strip` ersetzt die Lokliste durch eine waagerechte Leiste (Ansicht „Fahren + Stellwerk“): "inline" über dem Fahrpult,
+ * ein Element = dorthin, damit sie über Fahrpult und Gleisbild reicht.
+ */
+export function DriveTab({ state, run, toAdmin, fresh, strip }: { state: StationState; run: Run; toAdmin?: (page: string) => void; fresh: boolean; strip?: "inline" | HTMLElement }) {
   const candidates = useCandidates(state);
   const [selected, setSelected] = useState<number>(remembered);
   const [manual, setManual] = useState("");
@@ -190,9 +195,24 @@ export function DriveTab({ state, run, toAdmin, fresh, compact = false }: { stat
   const leave = async (next: () => void) => { if (await mayLeave()) next(); };
   const select = (a: number) => {
     setSelected(a); remember(a);
-    if (narrow || compact) requestAnimationFrame(() => controlsRef.current?.scrollIntoView({ block: "start" }));
+    if (narrow && !strip) requestAnimationFrame(() => controlsRef.current?.scrollIntoView({ block: "start" }));
   };
 
+  const add = (
+    <form
+      className="row tight"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const a = Number(manual);
+        if (!Number.isInteger(a) || a < 1 || a > 9999) return;
+        // Only admins keep a list of locos; everybody may drive any address.
+        void leave(() => { if (canAdmin) void run(post("/api/garage", { address: a }).then(() => { select(a); setManual(""); })); else { select(a); setManual(""); } });
+      }}
+    >
+      <input type="number" min={1} max={9999} aria-label="Lokadresse" placeholder="Adresse" value={manual} onChange={(e) => setManual(e.target.value)} />
+      <button type="submit" className="icon-button" aria-label={canAdmin ? "Lok hinzufügen" : "Lok wählen"} title={canAdmin ? "Lok hinzufügen" : "Lok wählen"}><UiIcon name="add" /></button>
+    </form>
+  );
   const locos = (
     <aside className="panel locos">
       <h2>Loks</h2>
@@ -230,19 +250,7 @@ export function DriveTab({ state, run, toAdmin, fresh, compact = false }: { stat
           );
         })}
       </ul>
-      <form
-        className="row tight"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const a = Number(manual);
-          if (!Number.isInteger(a) || a < 1 || a > 9999) return;
-          // Only admins keep a list of locos; everybody may drive any address.
-          void leave(() => { if (canAdmin) void run(post("/api/garage", { address: a }).then(() => { select(a); setManual(""); })); else { select(a); setManual(""); } });
-        }}
-      >
-        <input type="number" min={1} max={9999} aria-label="Lokadresse" placeholder="Adresse" value={manual} onChange={(e) => setManual(e.target.value)} />
-        <button type="submit" className="icon-button" aria-label={canAdmin ? "Lok hinzufügen" : "Lok wählen"} title={canAdmin ? "Lok hinzufügen" : "Lok wählen"}><UiIcon name="add" /></button>
-      </form>
+      {add}
     </aside>
   );
   const controls = selected ? (
@@ -266,10 +274,48 @@ export function DriveTab({ state, run, toAdmin, fresh, compact = false }: { stat
   ) : (
     <div className="panel"><p>Wähle eine Lok aus der Liste oder trage eine Adresse ein.</p></div>
   );
+  if (strip) {
+    const bar = <LocoStrip candidates={candidates} state={state} selected={selected} onSelect={(a) => void leave(() => select(a))} toAdmin={toAdmin}>{add}</LocoStrip>;
+    return <section className="drive">{strip === "inline" ? bar : createPortal(bar, strip)}{controls}</section>;
+  }
+  return <section className="drive">{locos}{controls}</section>;
+}
+
+/** Die Loks als eine Zeile: Bild, Adresse, Name, Zustandspunkt und Fahrstufe. Entfernen geht nur in der großen Liste. */
+function LocoStrip({ candidates, state, selected, onSelect, toAdmin, children }: { candidates: Candidate[]; state: StationState; selected: number; onSelect: (a: number) => void; toAdmin?: (page: string) => void; children: React.ReactNode }) {
+  const list = useRef<HTMLUListElement>(null);
+  // Nur die Leiste rollen, nie die Seite.
+  useEffect(() => {
+    const ul = list.current, on = ul?.querySelector<HTMLElement>(".active");
+    if (!ul || !on) return;
+    const a = ul.getBoundingClientRect(), b = on.getBoundingClientRect();
+    if (b.left < a.left) ul.scrollLeft -= a.left - b.left; else if (b.right > a.right) ul.scrollLeft += b.right - a.right;
+  }, [selected, candidates.length]);
   return (
-    <section className="drive">
-      {compact && selected ? <>{controls}{locos}</> : <>{locos}{controls}</>}
-    </section>
+    <aside className="panel loco-strip" aria-label="Loks">
+      <ul ref={list}>
+        {candidates.length === 0 && (
+          <li className="hint">{state.scan?.running ? "Loks werden gesucht …" : "Noch keine Lok erkannt."}{" "}
+            {toAdmin && !state.scan?.running && <button type="button" className="linkish" onClick={() => toAdmin("locos")}>Loks suchen</button>}</li>
+        )}
+        {candidates.map((c) => {
+          const st = status(c);
+          const live = state.locos.find((l) => l.address === c.address);
+          return (
+            <li key={c.address}>
+              <button className={`loco-item ${selected === c.address ? "active" : ""}`} aria-pressed={selected === c.address} title={`${c.name || "Lok"} (Adresse ${c.address}): ${st.text}`} onClick={() => onSelect(c.address)}>
+                {c.imageVersion ? <img className="thumb" src={imageUrl(c.address, c.imageVersion)} alt="" loading="lazy" /> : null}
+                <span className="addr">{c.address}</span>
+                {c.name && <span className="name">{c.name}</span>}
+                <i className={`dot ${st.cls}`} role="img" aria-label={st.text} />
+                {live && live.speed > 0 && <span className="speed">{live.forward ? "▶" : "◀"} {live.speed}</span>}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {children}
+    </aside>
   );
 }
 
