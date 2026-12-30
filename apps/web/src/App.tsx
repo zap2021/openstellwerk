@@ -115,6 +115,18 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
                 {station && !state?.demo && <span className="connection-detail">· {station}</span>}
               </span>
             </div>
+            <nav className="areas" aria-label="Hauptbereiche">
+              <button type="button" className={!admin && !profile ? "active" : ""} aria-current={!admin && !profile ? "page" : undefined}
+                onClick={() => go({ area: "operate", page: lastOperate.current })}><UiIcon name="operate" />Bedienen</button>
+              {isAdmin && (
+                <button type="button" className={admin ? "active" : ""} aria-current={admin ? "page" : undefined}
+                  onClick={() => go({ area: "admin" })}><UiIcon name="settings" />Verwaltung</button>
+              )}
+            </nav>
+            {isAdmin && state?.update?.available && (
+              <button type="button" className="update-badge" onClick={() => go({ area: "admin", page: "update" })} title="Zur Update-Seite">Update v{state.update.latest}</button>
+            )}
+            {connected && kind !== "decoder" && state && <PowerBar state={state} fresh={fresh} run={run} />}
             <div className="header-tools" role="group" aria-label="Werkzeuge und Konto">
               {!admin && !profile && camAvailable && <CameraToggle on={cam.on} toggle={cam.toggle} />}
               <ReportButton by={user?.displayName} emergencyStop={emergencyStop} />
@@ -130,20 +142,6 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
                 <button type="button" className="icon-button" onClick={logout} aria-label="Abmelden" title="Abmelden"><UiIcon name="logout" /></button>
               )}
             </div>
-          </div>
-          <div className="header-row header-controls">
-            <nav className="areas" aria-label="Hauptbereiche">
-              <button type="button" className={!admin && !profile ? "active" : ""} aria-current={!admin && !profile ? "page" : undefined}
-                onClick={() => go({ area: "operate", page: lastOperate.current })}><UiIcon name="operate" />Bedienen</button>
-              {isAdmin && (
-                <button type="button" className={admin ? "active" : ""} aria-current={admin ? "page" : undefined}
-                  onClick={() => go({ area: "admin" })}><UiIcon name="settings" />Verwaltung</button>
-              )}
-            </nav>
-            {isAdmin && state?.update?.available && (
-              <button type="button" className="update-badge" onClick={() => go({ area: "admin", page: "update" })} title="Zur Update-Seite">Update v{state.update.latest}</button>
-            )}
-            {connected && kind !== "decoder" && state && <PowerBar state={state} fresh={fresh} run={run} />}
           </div>
         </header>
         {!fresh && state && <p className="stale-state" role="status">

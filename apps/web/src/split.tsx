@@ -20,7 +20,7 @@ export function SplitTab({ state, run, toAdmin, fresh }: { state: StationState; 
   /** Platz der Lokleiste über beiden Spalten; erst nach dem ersten Zeichnen bekannt. */
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
   const drive = <DriveTab state={state} run={run} toAdmin={toAdmin} fresh={fresh} strip={(!narrow && bar) || "inline"} />;
-  const layout = <LayoutTab state={state} run={run} toAdmin={toAdmin} fresh={fresh} />;
+  const layout = <LayoutTab state={state} run={run} toAdmin={toAdmin} fresh={fresh} slim />;
   if (narrow) {
     return (
       <div className="split narrow">

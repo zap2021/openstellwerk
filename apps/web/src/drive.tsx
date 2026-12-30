@@ -304,7 +304,7 @@ function LocoStrip({ candidates, state, selected, onSelect, toAdmin, children }:
           return (
             <li key={c.address}>
               <button className={`loco-item ${selected === c.address ? "active" : ""}`} aria-pressed={selected === c.address} title={`${c.name || "Lok"} (Adresse ${c.address}): ${st.text}`} onClick={() => onSelect(c.address)}>
-                {c.imageVersion ? <img className="thumb" src={imageUrl(c.address, c.imageVersion)} alt="" loading="lazy" /> : null}
+                {c.imageVersion ? <img className="thumb" src={imageUrl(c.address, c.imageVersion)} alt="" loading="lazy" /> : <span className="thumb none"><UiIcon name="drive" /></span>}
                 <span className="addr">{c.address}</span>
                 {c.name && <span className="name">{c.name}</span>}
                 <i className={`dot ${st.cls}`} role="img" aria-label={st.text} />

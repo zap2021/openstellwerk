@@ -41,12 +41,12 @@
 :root[data-glass] .light-panel { background: var(--field); }
 @media (max-width: 600px), (max-width: 900px) and (orientation: portrait) { :root[data-glass] .light-panel { border-radius: var(--glass-radius) var(--glass-radius) 0 0; } }
 :root[data-glass] .light-undo { background: #0c1828; }
-:root[data-glass] .app-header { margin-top: 12px; padding: 12px 18px; }
+:root[data-glass] .app-header { margin-top: 8px; padding: 6px 14px; }
 :root[data-glass] .operatenav { width: fit-content; max-width: 100%; padding: 5px; border-radius: 17px; }
 :root[data-glass] :is(.operatenav, .subnav) button:not(.active) { background: transparent; border-color: transparent; }
 :root[data-glass] .pill { border-radius: 99px; }
 :root[data-glass] option { background: var(--field); color: var(--field-fg); }
-@media (max-width: 600px) { :root[data-glass] .app-header { padding: 10px 12px; } :root[data-glass] .operatenav { width: auto; } }
+@media (max-width: 600px) { :root[data-glass] .app-header { padding: 8px 12px; } :root[data-glass] .operatenav { width: auto; } }
 
 /* ---- Gewählt = ganz gelb, alles darauf dunkel ---- */
 :root[data-glass] :is(button.active, .areas button.active, .adminnav button.active, .inertia-tile.active) { --muted: var(--on-lit); --ramp: var(--on-lit); --warn: var(--on-lit); background: linear-gradient(180deg, #ffce5c, #ffb42a); border-color: #ffe6a8; color: var(--on-lit); box-shadow: 0 3px 14px rgba(255,180,40,.28), inset 0 1px 0 rgba(255,255,255,.55); }

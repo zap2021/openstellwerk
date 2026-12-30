@@ -219,9 +219,9 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
   );
 }
 
-/** Signal box for everyday use: set routes, switch, look at the diagram. Editing lives in the administration. */
-export function LayoutTab({ state, run, toAdmin, fresh }: { state: StationState; run: Run; toAdmin?: (page: string) => void; fresh: boolean }) {
-  return <Operate layout={state.layout ?? EMPTY_LAYOUT} state={state} run={run} toAdmin={toAdmin} fresh={fresh} />;
+/** Signal box for everyday use: set routes, switch, look at the diagram. Editing lives in the administration. `slim`: Fahrstraßen als kleine Tasten. */
+export function LayoutTab({ state, run, toAdmin, fresh, slim }: { state: StationState; run: Run; toAdmin?: (page: string) => void; fresh: boolean; slim?: boolean }) {
+  return <Operate layout={state.layout ?? EMPTY_LAYOUT} state={state} run={run} toAdmin={toAdmin} fresh={fresh} slim={slim} />;
 }
 
 /** Administration page: edit the track diagram, its blocks and routes. `done` leaves the page, `toZones` opens the camera zones. */
@@ -232,7 +232,7 @@ export function LayoutEditorPage({ state, run, done, toZones, fresh }: { state: 
 const STATUS: Record<string, string> = { setting: "wird gestellt …", set: "Fahrt frei", running: "befahren", fault: "Störung" };
 
 
-function Operate({ layout, state, run, toAdmin, fresh }: { layout: Layout; state: StationState; run: Run; toAdmin?: (page: string) => void; fresh: boolean }) {
+function Operate({ layout, state, run, toAdmin, fresh, slim }: { layout: Layout; state: StationState; run: Run; toAdmin?: (page: string) => void; fresh: boolean; slim?: boolean }) {
   const running = state.routeRun?.running ? state.routeRun : undefined;
   const il = new Map((state.interlocking ?? []).map((r) => [r.routeId, r]));
   const click = (_x: number, _y: number, tile?: Tile) => {
@@ -246,9 +246,10 @@ function Operate({ layout, state, run, toAdmin, fresh }: { layout: Layout; state
   return (
     <section>
       {safe.length > 0 && (
-        <div className="routes">
+        <div className={`routes${slim ? " slim" : ""}`}>
           {safe.map((r) => {
             const s = il.get(r.id);
+            if (slim && !s) return <button key={r.id} type="button" title={`Fahrstraße „${r.name}“ einstellen`} onClick={() => run(api("POST", `/api/interlocking/${r.id}/request`))}>{r.name}</button>;
             return (
               <div key={r.id} className={`route ${s?.status ?? "idle"}`}>
                 <strong>{r.name}</strong>
