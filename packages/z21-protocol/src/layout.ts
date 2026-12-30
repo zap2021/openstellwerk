@@ -63,8 +63,9 @@ export interface RouteStep { tileId: string; state: number }
  * `from`/`to` are the first and last block, `signal` the start signal (it only clears once everything else is set),
  * `blocks` the blocks in between, in driving order (blocks without a turnout cannot be derived from `steps`),
  * `flank` positions of turnouts that are not driven over but must be locked to keep other movements away.
+ * `way` remembers start, target and blocks of a plain switch list. It secures nothing; the editor uses it to show the way again.
  */
-export interface Route { id: string; name: string; steps: RouteStep[]; from?: string; to?: string; blocks?: string[]; signal?: string; flank?: RouteStep[] }
+export interface Route { id: string; name: string; steps: RouteStep[]; from?: string; to?: string; blocks?: string[]; signal?: string; flank?: RouteStep[]; way?: { from: string; to: string; blocks?: string[] } }
 /** A track section that is reported occupied as soon as one of its tiles' detectors says so. */
 export interface Block { id: string; name: string; tileIds: string[] }
 export interface Layout { cols: number; rows: number; tiles: Tile[]; routes: Route[]; blocks?: Block[] }
@@ -384,6 +385,11 @@ export function validateLayout(input: unknown): Layout {
     }
     const flank = cleanSteps(r.flank);
     if (flank.length) route.flank = flank;
+    const way = r.way && typeof r.way === "object" ? (r.way as Record<string, unknown>) : undefined;
+    if (way && !from && !to && blockIds.has(String(way.from)) && blockIds.has(String(way.to))) { // only a note: refers to a deleted block = dropped
+      const via = [...new Set((Array.isArray(way.blocks) ? way.blocks : []).map(String))].filter((b) => blockIds.has(b) && b !== way.from && b !== way.to);
+      route.way = { from: String(way.from), to: String(way.to), ...(via.length ? { blocks: via } : {}) };
+    }
     return route;
   });
   return blocks.length ? { cols, rows, tiles, routes, blocks } : { cols, rows, tiles, routes };

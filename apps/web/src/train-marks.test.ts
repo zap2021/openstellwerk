@@ -134,6 +134,6 @@ describe("Anzeige der Schilder", () => {
   });
   it("steht auf der Anzeige, aber nicht im Editor", () => {
     expect(renderToStaticMarkup(createElement(DisplayView, { state, fresh: true }))).toContain("train-mark");
-    expect(renderToStaticMarkup(createElement(LayoutEditorPage, { state, run, done: () => {}, fresh: true }))).not.toContain("train-mark");
+    expect(renderToStaticMarkup(createElement(LayoutEditorPage, { state, run, done: () => {}, toRoutes: () => {}, fresh: true }))).not.toContain("train-mark");
   });
 });

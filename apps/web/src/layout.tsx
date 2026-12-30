@@ -3,7 +3,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   activePaths, blockOccupied, cameraZone, CENTER, EMPTY_LAYOUT, hasTrack, isSafeRoute, isSwitchable, needsSecondAddress, routeIsSet, signalAspects, stateCount, stateName,
   tileCommands, tileOccupied, tilePaths, tileState, validateLayout,
-  type Block, type FeedbackRef, type Layout, type LayoutLiveState, type Route, type Tile, type TileKind,
+  type Block, type FeedbackRef, type Layout, type LayoutLiveState, type Tile, type TileKind,
 } from "@openstellwerk/protocol/layout";
 import { api, stationKey, type StationState } from "./api";
 import { AchievementBanner } from "./achievements";
@@ -144,7 +144,7 @@ function loadZoom(): Zoom {
   } catch { return "auto"; }
 }
 
-function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCell, keyboard, trains = false, zoomable = true }: {
+export function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCell, keyboard, trains = false, zoomable = true, overlay, whole }: {
   layout: Layout; live: StationState; grid?: boolean; selected?: string; hint?: boolean;
   /** show the zoom buttons (off for the read-only second screen) */
   zoomable?: boolean;
@@ -156,12 +156,16 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
   routeSteps?: Map<string, number>;
   onCell?: (x: number, y: number, tile?: Tile) => void;
   keyboard?: boolean;
+  /** zusätzliche Zeichnung über den Feldern (Fahrstraßen-Editor) */
+  overlay?: React.ReactNode;
+  /** beim Öffnen ganz sichtbar, auch in der Höhe; der Zoom wird nicht gemerkt */
+  whole?: boolean;
 }) {
   const ref = useRef<SVGSVGElement>(null);
   const marks = useTrainMarks(layout, live, trains);
   const textId = useId();
   const natural = layout.cols * S;
-  const [zoom, setZoomState] = useState<Zoom>(loadZoom);
+  const [zoom, setZoomState] = useState<Zoom>(() => (whole ? "fit" : loadZoom()));
   const [shown, setShown] = useState(1); // factor actually on screen, whatever the mode
   useEffect(() => {
     const el = ref.current;
@@ -172,10 +176,11 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
   }, [natural]);
   const setZoom = (z: Zoom) => {
     setZoomState(z);
+    if (whole) return;
     try { localStorage.setItem("os.zoom2", String(z)); } catch { /* optional */ }
   };
   const zoomStyle: React.CSSProperties = !zoomable || zoom === "auto" ? {}
-    : zoom === "fit" ? { width: "100%", minWidth: 0, maxWidth: `${natural * 2}px` }
+    : zoom === "fit" ? { width: whole ? `min(100%, calc(var(--plan-height, 70vh) * ${layout.cols / layout.rows}))` : "100%", minWidth: 0, maxWidth: `${natural * 2}px` }
     : { width: natural * zoom, minWidth: 0, maxWidth: "none" };
   const click = (e: React.MouseEvent) => {
     const r = ref.current!.getBoundingClientRect();
@@ -211,6 +216,7 @@ function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCel
             activate={keyboard && onCell && isSwitchable(t) ? () => onCell(t.x, t.y, t) : undefined}
           />
         ))}
+        {overlay}
         {marks.length > 0 && <TrainSigns marks={marks} />}
       </svg>
     </div>
@@ -225,8 +231,8 @@ export function LayoutTab({ state, run, toAdmin, fresh, slim }: { state: Station
 }
 
 /** Administration page: edit the track diagram, its blocks and routes. `done` leaves the page, `toZones` opens the camera zones. */
-export function LayoutEditorPage({ state, run, done, toZones, fresh }: { state: StationState; run: Run; done: () => void; toZones?: () => void; fresh: boolean }) {
-  return <Editor saved={state.layout ?? EMPTY_LAYOUT} state={state} run={run} close={done} toZones={toZones} fresh={fresh} />;
+export function LayoutEditorPage({ state, run, done, toZones, toRoutes, fresh }: { state: StationState; run: Run; done: () => void; toZones?: () => void; toRoutes: () => void; fresh: boolean }) {
+  return <Editor saved={state.layout ?? EMPTY_LAYOUT} state={state} run={run} close={done} toZones={toZones} toRoutes={toRoutes} fresh={fresh} />;
 }
 
 const STATUS: Record<string, string> = { setting: "wird gestellt …", set: "Fahrt frei", running: "befahren", fault: "Störung" };
@@ -367,7 +373,7 @@ function Num({ label, value, set, min, max, optional }: { label: string; value?:
   );
 }
 
-function Editor({ saved, state, run, close, toZones, fresh }: { saved: Layout; state: StationState; run: Run; close: () => void; toZones?: () => void; fresh: boolean }) {
+function Editor({ saved, state, run, close, toZones, toRoutes, fresh }: { saved: Layout; state: StationState; run: Run; close: () => void; toZones?: () => void; toRoutes: () => void; fresh: boolean }) {
   const commandSession = useRef<AbortController>();
   const connection = stationKey(state);
   useLayoutEffect(() => {
@@ -382,31 +388,17 @@ function Editor({ saved, state, run, close, toZones, fresh }: { saved: Layout; s
   useUnsaved(dirty);
   const [tool, setTool] = useState<Tool>("select");
   const [selected, setSelected] = useState<string>();
-  const [routeId, setRouteId] = useState<string>();
   const [blockId, setBlockId] = useState<string>();
   const lastRot = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const change = (fn: (l: Layout) => void) => { setDraft((d) => { const n = structuredClone(d); fn(n); return n; }); setDirty(true); };
   const tile = draft.tiles.find((t) => t.id === selected);
-  const route = draft.routes.find((r) => r.id === routeId);
   const block = (draft.blocks ?? []).find((b) => b.id === blockId);
-  const routeSteps = useMemo(() => (route ? new Map(route.steps.map((s) => [s.tileId, s.state])) : undefined), [route]);
   const patch = (p: Partial<Tile>) => change((l) => { const t = l.tiles.find((x) => x.id === selected); if (t) Object.assign(t, p); });
   const removeTile = (id: string) => change((l) => dropTiles(l, new Set([id])));
 
   const onCell = (x: number, y: number, hit?: Tile) => {
-    if (route) { // editing a route: clicking cycles the wanted position, the last click takes the tile out again
-      if (!hit || !isSwitchable(hit)) return;
-      change((l) => {
-        const r = l.routes.find((q) => q.id === routeId)!;
-        const step = r.steps.find((s) => s.tileId === hit.id);
-        if (!step) r.steps.push({ tileId: hit.id, state: 0 });
-        else if (step.state + 1 < stateCount(hit)) step.state += 1;
-        else r.steps = r.steps.filter((s) => s !== step);
-      });
-      return;
-    }
     if (block) { // editing a block: clicking track tiles adds or removes them
       if (!hit || !hasTrack(hit)) return;
       change((l) => {
@@ -452,7 +444,7 @@ function Editor({ saved, state, run, close, toZones, fresh }: { saved: Layout; s
   const save = () => {
     const open = draft.tiles.find((t) => t.feedback?.bus === "camera" && !t.feedback.zone);
     if (open) {
-      setRouteId(undefined); setBlockId(undefined); setSelected(open.id);
+      setBlockId(undefined); setSelected(open.id);
       void run(Promise.reject(new Error("Nicht gespeichert: Wähle für das markierte Feld eine Kamerazone oder einen anderen Meldertyp.")));
       return;
     }
@@ -470,7 +462,7 @@ function Editor({ saved, state, run, close, toZones, fresh }: { saved: Layout; s
     a.click();
     URL.revokeObjectURL(a.href);
   };
-  const importFile = async (f?: File) => f && (draft.tiles.length === 0 || await sure("Das aktuelle Gleisbild im Editor wird durch die Datei ersetzt (gespeichert wird erst mit „Speichern“). Fortfahren?")) && run(f.text().then((t) => { setDraft(validateLayout(JSON.parse(t))); setDirty(true); setSelected(undefined); setRouteId(undefined); }));
+  const importFile = async (f?: File) => f && (draft.tiles.length === 0 || await sure("Das aktuelle Gleisbild im Editor wird durch die Datei ersetzt (gespeichert wird erst mit „Speichern“). Fortfahren?")) && run(f.text().then((t) => { setDraft(validateLayout(JSON.parse(t))); setDirty(true); setSelected(undefined); }));
   /** Send the commands of one position straight to the station, without saving the diagram first. */
   const test = (t: Tile, s: number) => run((async () => {
     const session = commandSession.current;
@@ -502,7 +494,7 @@ function Editor({ saved, state, run, close, toZones, fresh }: { saved: Layout; s
       <div className="row palette">
         <button className={tool === "select" ? "active" : ""} onClick={() => setTool("select")} title="Feld auswählen">Auswählen</button>
         {PALETTE.map((k) => (
-          <button key={k} className={`pal ${tool === k ? "active" : ""}`} onClick={() => { setTool(k); setRouteId(undefined); setBlockId(undefined); }} title={KIND_LABEL[k]}>
+          <button key={k} className={`pal ${tool === k ? "active" : ""}`} onClick={() => { setTool(k); setBlockId(undefined); }} title={KIND_LABEL[k]}>
             <svg width={S * 0.7} height={S * 0.7} viewBox={`0 0 ${S} ${S}`}>
               {k === "text" ? <text className="lbl big" x={S / 2} y={S / 2 + 5}>Abc</text> : <TileView tile={{ id: "p", x: 0, y: 0, kind: k, rot: 0 }} state={0} />}
             </svg>
@@ -512,15 +504,14 @@ function Editor({ saved, state, run, close, toZones, fresh }: { saved: Layout; s
       </div>
       <p className="hint">
         Art wählen und ins Raster klicken. Ein weiterer Klick auf dasselbe Feld dreht es (auch Taste R), Entf löscht das gewählte Feld.
-        {route && <strong> Fahrstraße „{route.name}“: Weichen und Signale anklicken, bis die gewünschte Stellung gezeigt wird.</strong>}
         {block && <strong> Block „{block.name}“: Gleisfelder anklicken, um sie aufzunehmen oder zu entfernen (ein Feld gehört zu höchstens einem Block).</strong>}
       </p>
 
       <div className="editor">
-        <Diagram layout={draft} live={state} grid hint selected={selected} routeSteps={routeSteps} marked={block ? new Set(block.tileIds) : undefined} onCell={onCell} />
+        <Diagram layout={draft} live={state} grid hint selected={selected} marked={block ? new Set(block.tileIds) : undefined} onCell={onCell} />
 
         <div className="inspector">
-          {tile && !route && !block && (
+          {tile && !block && (
             <div className="panel">
               <h2>{KIND_LABEL[tile.kind]}</h2>
               <div className="form">
@@ -621,23 +612,20 @@ function Editor({ saved, state, run, close, toZones, fresh }: { saved: Layout; s
                 <li key={b.id}>
                   {blockId === b.id
                     ? <input className="grow" value={b.name} maxLength={40} autoFocus onChange={(e) => change((l) => { l.blocks!.find((q) => q.id === b.id)!.name = e.target.value; })} />
-                    : <button className="loco-item" onClick={() => { setBlockId(b.id); setRouteId(undefined); setSelected(undefined); }}><span className="meta"><strong>{b.name}</strong><small>{b.tileIds.length} Felder, {{ some: "mit Melder", identity: "ohne Melder, nur Lok-Erkennung", none: "ohne Melder" }[detectors(draft, b, state)]}</small></span></button>}
+                    : <button className="loco-item" onClick={() => { setBlockId(b.id); setSelected(undefined); }}><span className="meta"><strong>{b.name}</strong><small>{b.tileIds.length} Felder, {{ some: "mit Melder", identity: "ohne Melder, nur Lok-Erkennung", none: "ohne Melder" }[detectors(draft, b, state)]}</small></span></button>}
                   {blockId === b.id && <button onClick={() => setBlockId(undefined)}>Fertig</button>}
                   <button className="x" title="Block löschen" onClick={() => { change((l) => { l.blocks = l.blocks!.filter((q) => q.id !== b.id); for (const r of l.routes) { if (r.from === b.id) delete r.from; if (r.to === b.id) delete r.to; if (r.blocks) { r.blocks = r.blocks.filter((x) => x !== b.id); if (!r.blocks.length) delete r.blocks; } } if (!l.blocks.length) delete l.blocks; }); if (blockId === b.id) setBlockId(undefined); }}>×</button>
                 </li>
               ))}
             </ul>
             {lokOnly.length > 0 && <p className="hint warn">{lokOnly.map((b) => `„${b.name}“`).join(", ")} {lokOnly.length === 1 ? "wird" : "werden"} nie frei: Die Kamera erkennt dort nur die Lok. Gib einem Feld im Block einen Melder für belegt und frei.</p>}
-            <button onClick={() => { const id = newId(); change((l) => { l.blocks = [...(l.blocks ?? []), { id, name: `Block ${(l.blocks?.length ?? 0) + 1}`, tileIds: [] }]; }); setBlockId(id); setRouteId(undefined); }}>+ Neuer Block</button>
+            <button onClick={() => { const id = newId(); change((l) => { l.blocks = [...(l.blocks ?? []), { id, name: `Block ${(l.blocks?.length ?? 0) + 1}`, tileIds: [] }]; }); setBlockId(id); }}>+ Neuer Block</button>
           </div>
 
           <div className="panel">
             <h2>Fahrstraßen</h2>
-            <ul className="loco-list">
-              {draft.routes.length === 0 && <li className="empty">Noch keine Fahrstraße.</li>}
-              {draft.routes.map((r) => <RouteRow key={r.id} route={r} blocks={draft.blocks ?? []} signals={draft.tiles.filter((t) => t.kind === "signal")} active={routeId === r.id} select={() => { setRouteId(routeId === r.id ? undefined : r.id); setBlockId(undefined); }} change={change} />)}
-            </ul>
-            <button onClick={() => { const id = newId(); change((l) => { l.routes.push({ id, name: `Fahrstraße ${l.routes.length + 1}`, steps: [] }); }); setRouteId(id); }}>+ Neue Fahrstraße</button>
+            <p className="hint">Fahrstraßen haben eine eigene Seite: Start und Ziel antippen, den Weg sucht das Programm.{dirty ? " Speichere vorher das Gleisbild." : ""}</p>
+            <button type="button" onClick={toRoutes}>Zu den Fahrstraßen{draft.routes.length ? ` (${draft.routes.length})` : ""}</button>
           </div>
 
           <div className="panel">
@@ -655,53 +643,5 @@ function Editor({ saved, state, run, close, toZones, fresh }: { saved: Layout; s
         </div>
       </div>
     </section>
-  );
-}
-
-function RouteRow({ route, blocks, signals, active, select, change }: {
-  route: Route; blocks: Block[]; signals: Tile[]; active: boolean; select: () => void; change: (fn: (l: Layout) => void) => void;
-}) {
-  const edit = (fn: (r: Route) => void) => change((l) => fn(l.routes.find((r) => r.id === route.id)!));
-  const pick = (key: "from" | "to" | "signal", list: { id: string; name: string }[], label: string) => (
-    <label>{label}
-      <select value={route[key] ?? ""} onChange={(e) => edit((r) => { if (e.target.value) r[key] = e.target.value; else delete r[key]; })}>
-        <option value="">–</option>
-        {list.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-      </select>
-    </label>
-  );
-  return (
-    <li className={active ? "open" : ""}>
-      {active
-        ? <input className="grow" value={route.name} maxLength={40} autoFocus onChange={(e) => edit((r) => { r.name = e.target.value; })} />
-        : <button className="loco-item" onClick={select}><span className="meta"><strong>{route.name}</strong><small>{route.steps.length} Felder{route.from || route.to ? ", gesichert" : ", ungesichert"}</small></span></button>}
-      {active && <button onClick={select}>Fertig</button>}
-      <button className="x" title="Fahrstraße löschen" onClick={() => change((l) => { l.routes = l.routes.filter((r) => r.id !== route.id); })}>×</button>
-      {active && (
-        <div className="form wide">
-          {pick("from", blocks, "Start (Block)")}
-          {pick("to", blocks, "Ziel (Block)")}
-          {pick("signal", signals.map((t) => ({ id: t.id, name: t.label ?? `Signal ${t.address ?? t.id}` })), "Startsignal")}
-          <fieldset className="between">
-            <legend>Blöcke dazwischen (in Fahrtrichtung anklicken)</legend>
-            {blocks.filter((b) => b.id !== route.from && b.id !== route.to).map((b) => {
-              const pos = route.blocks?.indexOf(b.id) ?? -1;
-              return (
-                <label key={b.id} className="check">
-                  <input
-                    type="checkbox"
-                    checked={pos >= 0}
-                    onChange={(e) => edit((r) => { r.blocks = e.target.checked ? [...(r.blocks ?? []), b.id] : (r.blocks ?? []).filter((x) => x !== b.id); if (!r.blocks.length) delete r.blocks; })}
-                  />
-                  {pos >= 0 ? `${pos + 1}. ` : ""}{b.name}
-                </label>
-              );
-            })}
-            {blocks.length <= 2 && <small className="hint">Weitere Blöcke legst du oben unter „Blöcke“ an.</small>}
-          </fieldset>
-          <p className="hint">Mit Start- oder Ziel-Block wird die Fahrstraße gesichert: Besetzt-Prüfung, Verriegelung, automatische Auflösung. Streckenblöcke ohne Weiche müssen unter „Blöcke dazwischen“ eingetragen werden, sonst werden sie nicht geprüft. Die Fahrstraße löst sich erst auf, wenn der Zug den Zielblock erreicht hat.</p>
-        </div>
-      )}
-    </li>
   );
 }

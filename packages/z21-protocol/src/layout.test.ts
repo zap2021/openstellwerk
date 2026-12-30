@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  activePaths, blockHasCamera, blockOccupied, feedbackBuses, routeCommands, routeIsSet, stateCount, tileCommands, tileOccupied, tilePaths, tileState,
+  activePaths, blockHasCamera, blockOccupied, feedbackBuses, isSafeRoute, routeCommands, routeIsSet, stateCount, tileCommands, tileOccupied, tilePaths, tileState,
   turnoutAddresses, validateLayout, type Layout, type LayoutLiveState, type Tile,
 } from "./layout.js";
 
@@ -241,4 +241,13 @@ describe("example layout", () => {
     expect(v.blocks).toHaveLength(3);
     expect(v.routes.map((r) => [r.from, r.to])).toEqual([["zufahrt", "g1"], ["zufahrt", "g2"], ["g1", "zufahrt"], ["g2", "zufahrt"]]);
   });
+});
+
+it("keeps the noted way of a plain switch list, but never as securing data and never to a missing block", () => {
+  const tiles = [{ id: "a", x: 0, y: 0, kind: "straight", rot: 0 }, { id: "b", x: 1, y: 0, kind: "straight", rot: 0 }];
+  const blocks = [{ id: "A", name: "A", tileIds: ["a"] }, { id: "B", name: "B", tileIds: ["b"] }];
+  const clean = (route: object) => { const l = validateLayout({ cols: 4, rows: 4, tiles, blocks, routes: [{ id: "r", name: "R", steps: [], ...route }] }); return { route: l.routes[0]!, safe: isSafeRoute(l, l.routes[0]!) }; };
+  expect(clean({ way: { from: "A", to: "B", blocks: ["B", "X"] } })).toEqual({ route: { id: "r", name: "R", steps: [], way: { from: "A", to: "B" } }, safe: false });
+  expect(clean({ way: { from: "A", to: "X" } }).route.way).toBeUndefined();
+  expect(clean({ from: "A", way: { from: "A", to: "B" } }).route.way).toBeUndefined();
 });

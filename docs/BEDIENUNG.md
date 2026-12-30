@@ -12,9 +12,22 @@ Im Menü rechts in der Kopfzeile stehen Kamera, Darstellung, „Handy verbinden�
 
 Schrift ist Barlow (SIL Open Font License), sie wird mit der App ausgeliefert und braucht kein Internet. Auf schmalen Bildschirmen bleibt der Nothalt am unteren Rand stehen. Farben und Maße stehen als Variablen am Anfang von `apps/web/src/styles.css`.
 
+## Fahrstraßen anlegen
+
+Unter **Verwaltung → Anlage → Fahrstraßen** tippst du im Gleisbild den Startblock und danach den Zielblock an. Das Programm sucht den Weg und trägt Weichenlagen, Blöcke dazwischen, Startsignal und Namen ein.
+
+- **Mehrere Wege:** Der kürzeste ist vorgewählt. Eine Weiche im Plan oder „Anderer Zweig“ in der Liste wechselt den Weg.
+- **Mehrere Ziele auf einmal** legt von einem Start aus mehrere Fahrstraßen an, auf Wunsch jeweils mit Gegenrichtung.
+- **Kein Weg:** Der Editor zeigt, wo das Gleis endet, oder sagt, dass der Zug unterwegs umkehren müsste.
+- **Sicherung:** Sie ist vorgewählt, wenn alle Blöcke auf dem Weg einen Melder haben. Sonst entsteht eine einfache Fahrstraße, die nur die Weichen stellt; Zielfahrt, Fahrplan und Fahrautomat brauchen gesicherte.
+- **Auf der Anlage testen** stellt die Weichen des Wegs und zeigt, ob jede die richtige Lage meldet.
+- **Einzelheiten:** Startsignal ändern oder Weichen und Blöcke von Hand festlegen.
+
+Jede Fahrstraße wird einzeln gespeichert. In der Demo ist das Speichern gesperrt.
+
 ## Gesicherte Fahrstraßen und Anzeige
 
-Im Gleisbild-Editor fasst du Gleisfelder zu **Blöcken** zusammen; ein Block gilt als belegt, sobald einer seiner Melder belegt meldet. Eine Fahrstraße mit Start- oder Ziel-Block ist **gesichert**. Streckenblöcke ohne Weiche trägst du bei der Fahrstraße unter „Blöcke dazwischen“ ein, sonst werden sie weder geprüft noch verriegelt. Schritte einer Fahrstraße müssen schaltbare Felder sein (Weiche, Signal):
+Im Gleisbild-Editor fasst du Gleisfelder zu **Blöcken** zusammen; ein Block gilt als belegt, sobald einer seiner Melder belegt meldet. Eine Fahrstraße mit Start- oder Ziel-Block ist **gesichert**. Blöcke dazwischen übernimmt der Editor aus dem gefundenen Weg; legst du eine Fahrstraße von Hand fest, trägst du sie selbst ein, sonst werden sie weder geprüft noch verriegelt. Schritte einer Fahrstraße müssen schaltbare Felder sein (Weiche, Signal):
 
 - Sie wird nur eingestellt, wenn alle ihre Blöcke sicher frei sind. Einzige Ausnahme ist der Startblock: Er darf belegt sein, denn dort steht der Zug, für den die Fahrstraße ist. Ein Melder, der noch nichts gemeldet hat, zählt nicht als frei.
 - Weichen werden zuerst gestellt, das Startsignal erst, wenn alle Lagen zurückgemeldet sind. Sie bleiben verriegelt: Handschaltung (auch über den Weichen-Tab, die Signal-Seite und „Testen“ im Editor) und ungesicherte Fahrstraßen auf diese Adressen werden abgelehnt. Halt-Befehle der Sicherung überholen andere Schaltaufträge in der Warteschlange.

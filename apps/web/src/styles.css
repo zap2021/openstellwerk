@@ -404,6 +404,33 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 .usage-sums dt { font-size: 13px; color: var(--muted); }
 .usage-sums dd { margin: 0; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
+/* ---- Fahrstraßen-Editor: Plan und Eingaben immer zugleich sichtbar ---- */
+.route-editor { --plan-height: max(300px, calc(100dvh - 330px)); display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
+.route-ask { margin: 0 0 6px; min-height: 2.8em; max-width: none; }
+.route-side { margin: 0; display: flex; flex-direction: column; max-height: max(420px, calc(100dvh - 230px)); }
+.route-side .route-scroll { overflow-y: auto; min-height: 0; flex: 1; padding-right: 4px; }
+.route-side .form.route-ends { grid-template-columns: 1fr 1fr; gap: 8px; } .route-ends select { width: 100%; min-height: 44px; } .route-side h3 { margin: 12px 0 4px; } .route-side .check { display: flex; gap: 8px; align-items: center; min-height: 40px; }
+.route-side .ok { color: var(--ok); } .route-side .warn { color: var(--warn); }
+.route-name { display: grid; gap: 4px; margin-top: 10px; }
+.route-actions { margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); } .route-actions .active { flex: 1; min-height: 44px; }
+.route-group ul, .route-steps, .route-made { list-style: none; margin: 0; padding: 0; } .route-group li { margin-bottom: 6px; }
+.route-group li > button { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; align-items: baseline; text-align: left; min-height: 44px; }
+.route-steps li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); counter-increment: weiche; } .route-steps { counter-reset: weiche; }
+.route-steps li::before { content: counter(weiche); font-weight: 700; color: var(--accent); min-width: 1.2em; } .route-steps li > span:first-of-type { flex: 1 1 110px; }
+.route-made li { padding: 6px 0; border-top: 1px solid var(--line); }
+.route-problem { border-left: 4px solid var(--danger); padding: 4px 0 4px 12px; margin: 10px 0; } .route-problem p { margin: 4px 0 8px; }
+.route-more { margin-top: 10px; } .route-more summary { min-height: 40px; display: list-item; align-content: center; cursor: pointer; }
+.route-plan .tile { cursor: pointer; } .route-plan .tile.wanted .trk { animation: none; }
+.way-overlay { pointer-events: none; } .way-overlay path { fill: none; stroke-width: 9; stroke-linejoin: round; }
+.way-overlay { --way-from: #2f9e5e; --way-to: #2f7fd6; --way: #d99400; } .way-overlay path.way-from { stroke: var(--way-from); } .way-overlay path.way-to { stroke: var(--way-to); } .way-overlay path.way-line { stroke: var(--way); }
+.route-plan .lbl:not(.big):not(.sig) { display: none; } .way-name { fill: var(--fg); font: 600 19px/1 var(--narrow); text-anchor: middle; paint-order: stroke; stroke: var(--field, var(--surface)); stroke-width: 4px; stroke-linejoin: round; }
+.way-badge circle { stroke: #fff; stroke-width: 2; } .way-badge text { fill: #fff; font: 700 17px/1 var(--narrow); text-anchor: middle; }
+.way-badge.way-from circle { fill: #1d7743; } .way-badge.way-to circle { fill: #1f62ab; } .way-badge.way-turnout circle { fill: #1b1400; stroke: var(--way); } .way-badge.way-end circle { fill: #b3121b; }
+@media (max-width: 1000px) {
+  .route-editor { --plan-height: 42dvh; grid-template-columns: minmax(0, 1fr); }
+  .route-side { max-height: none; } .route-side .route-scroll { overflow: visible; }
+}
+
 /* ---- Stelltisch: Leuchtband, Blinken, Nothalt ---- */
 @keyframes melder { 50% { opacity: .35; } }
 /* Fahrstufe als Leuchtband im Schlitz; --lo und --hi (0..1) setzt smooth-slider.tsx bei jedem Bild */
