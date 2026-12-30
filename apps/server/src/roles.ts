@@ -21,6 +21,7 @@ const USER_ROUTES: [method: string, pattern: RegExp][] = [
   ["PUT", /^\/api\/me$/],
   ["POST", /^\/api\/me\/password$/],
   ["POST", /^\/api\/feedback$/],
+  ["POST", /^\/api\/usage$/],
   ["POST", /^\/api\/reconnect$/],
 ];
 

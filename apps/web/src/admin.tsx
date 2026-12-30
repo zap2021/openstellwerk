@@ -20,6 +20,7 @@ import { LocoSearch } from "./drive";
 import { TrainsPage } from "./trains";
 import type { Route } from "./route";
 import { UiIcon, type IconName } from "./ui-icon";
+import { UsagePage } from "./usage-page";
 import { ZonesPage } from "./zones";
 
 type Run = (p: Promise<unknown>) => Promise<void>;
@@ -37,7 +38,7 @@ const LightDevicesPage = lazy(() => import("./light-devices").then((m) => ({ def
 
 export type AdminPage =
   | "station" | "network" | "update" | "history" | "layout" | "scenery" | "lightDevices" | "rules" | "trains" | "locos" | "timetable" | "cameras" | "users" | "achievements" | "backup" | "cv" | "calibration" | "rmbus" | "clock" | "boosters" | "device"
-  | "railcom" | "loconet" | "detectors" | "monitor" | "system" | "mqtt" | "zones";
+  | "railcom" | "loconet" | "detectors" | "monitor" | "system" | "mqtt" | "zones" | "usage";
 
 /** The administration area, grouped; the order here is the order in the navigation. */
 export const ADMIN_GROUPS: { title: string; icon: IconName; pages: [AdminPage, string][] }[] = [
@@ -46,14 +47,14 @@ export const ADMIN_GROUPS: { title: string; icon: IconName; pages: [AdminPage, s
   { title: "Licht", icon: "light", pages: [["scenery", "Plan bearbeiten"], ["lightDevices", "Lichtgeräte"]] },
   { title: "Programmieren", icon: "program", pages: [["cv", "CV-Programmierung"], ["calibration", "Einmessen"]] },
   { title: "Hardware", icon: "hardware", pages: [["rmbus", "R-BUS"], ["clock", "Modellbahn-Uhr"], ["boosters", "Booster"], ["device", "Gerät"]] },
-  { title: "Diagnose", icon: "diagnostics", pages: [["history", "Verlauf"], ["railcom", "RailCom"], ["loconet", "LocoNet"], ["detectors", "Melder"], ["monitor", "Rohdaten"]] },
+  { title: "Diagnose", icon: "diagnostics", pages: [["history", "Verlauf"], ["usage", "Nutzung"], ["railcom", "RailCom"], ["loconet", "LocoNet"], ["detectors", "Melder"], ["monitor", "Rohdaten"]] },
 ];
 
 /** Selten gebrauchte Gruppen: eingeklappt, solange keine ihrer Seiten offen ist. */
 const COLLAPSIBLE = ["Hardware", "Diagnose"];
 
 /** Pages that start with a heading of their own; the others get the page title from the navigation. */
-const HAS_OWN_HEADING: AdminPage[] = ["station", "update", "history", "layout", "scenery", "lightDevices", "rules", "calibration", "trains", "timetable", "cameras", "backup"];
+const HAS_OWN_HEADING: AdminPage[] = ["station", "update", "history", "usage", "layout", "scenery", "lightDevices", "rules", "calibration", "trains", "timetable", "cameras", "backup"];
 
 /** Der Server lehnt Änderungen hier ab, solange die Demo läuft (demoRefuses in demo.ts). */
 const FIXED_IN_DEMO: AdminPage[] = ["layout", "zones", "rules", "trains", "timetable", "scenery", "backup"];
@@ -61,7 +62,7 @@ const FIXED_IN_DEMO: AdminPage[] = ["layout", "zones", "rules", "trains", "timet
 /** A Z21 offers everything; zLink boosters/decoders (behind a 10838 Z21 pro LINK) only a small part of the protocol. */
 export function adminPages(state?: StationState): AdminPage[] {
   const kind = state?.hw?.kind;
-  const always: AdminPage[] = ["station", "update", "system", "history", "cameras", "users", "achievements", "backup", "monitor", "scenery", "lightDevices", "mqtt", "zones"];
+  const always: AdminPage[] = ["station", "update", "system", "history", "usage", "cameras", "users", "achievements", "backup", "monitor", "scenery", "lightDevices", "mqtt", "zones"];
   if (!state?.connected) return [...always, ...(state ? (["layout", "rules", "trains", "timetable"] as AdminPage[]) : [])];
   if (kind === "booster") return [...always, "device"];
   if (kind === "decoder") return [...always, "device", "cv"];
@@ -271,7 +272,7 @@ export function AdminView({ me, state, wire, watchWire, loconet, clearWire, clea
   })).filter((group) => group.pages.length > 0);
   const label = groups.flatMap((group) => group.pages).find(([id]) => id === current)?.[1];
   return (
-    <div className="admin">
+    <div className="admin" data-use="verwaltung">
       <nav className="adminnav" aria-label="Verwaltung">
         <label className="admin-page-picker">
           Verwaltungsseite
@@ -317,6 +318,7 @@ export function AdminView({ me, state, wire, watchWire, loconet, clearWire, clea
           {current === "system" && <SystemStatusPage />}
           {current === "mqtt" && <MqttPage run={run} />}
           {current === "history" && <HistoryPage run={run} />}
+          {current === "usage" && <UsagePage run={run} demo={state?.demo} />}
           {current === "users" && <UsersPage me={me} run={run} />}
           {current === "achievements" && <AchievementsPanel view={state?.achievements} run={run} />}
           {current === "backup" && <BackupPanel run={run} />}

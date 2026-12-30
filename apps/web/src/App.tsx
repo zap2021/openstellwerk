@@ -16,6 +16,7 @@ import { FullscreenButton, GlassButton, HeaderMenu, MacroBar, NightButton } from
 import { ReportButton } from "./feedback";
 import { PhoneButton } from "./phone";
 import { UiIcon } from "./ui-icon";
+import { useUsage } from "./usage";
 import { ActionDialog } from "./action-dialog";
 import { LoadFailed } from "./load-failed";
 
@@ -38,6 +39,9 @@ const OPERATE: [OperatePage, string, string?][] = [
   ["signals", "Signale", "Signale nach Adresse schalten"],
   ["light", "Licht", "Lichter der Häuser und Laternen schalten"],
 ];
+
+/** Nutzungszählung: alles auf diesen Seiten ohne eigene Kennung (usage.ts) */
+const PAGE_USE: Partial<Record<OperatePage, string>> = { timetable: "fahrplan", turnouts: "weichen", signals: "signale", light: "licht" };
 
 /** A Z21 offers everything; a zLink decoder only its signals, a booster nothing to operate. „Licht“ braucht keine Zentrale. */
 export function operatePages(state?: StationState): typeof OPERATE {
@@ -72,6 +76,7 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
     if (!state.connected && !state.demo && state.lastHost) void reconnect(true);
   }, [state, fresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useUsage(!!state?.usage);
   const connected = !!state?.connected;
   const kind = state?.hw?.kind;
   const isAdmin = !user || user.role === "admin"; // without accounts (shared password) everybody administers
@@ -90,7 +95,7 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
   const emergencyStop = canStop ? (
     <div className="emergency-stop">
       {stopError && <p className="stop-error" role="alert">{stopError}</p>}
-      <button type="button" className="estop" onClick={() => {
+      <button type="button" data-use="nothalt" className="estop" onClick={() => {
         setStopError(undefined);
         void sendEmergencyStop().catch((reason: Error) => setStopError(`Nothalt nicht bestätigt! Im Zweifel an der Zentrale oder am Handregler anhalten. ${reason.message}`));
       }}>Nothalt</button>
@@ -116,10 +121,10 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
               </span>
             </div>
             <nav className="areas" aria-label="Hauptbereiche">
-              <button type="button" className={!admin && !profile ? "active" : ""} aria-current={!admin && !profile ? "page" : undefined}
+              <button type="button" data-use="bereich-bedienen" className={!admin && !profile ? "active" : ""} aria-current={!admin && !profile ? "page" : undefined}
                 onClick={() => go({ area: "operate", page: lastOperate.current })} title="Bedienen"><UiIcon name="operate" /><span>Bedienen</span></button>
               {isAdmin && (
-                <button type="button" className={admin ? "active" : ""} aria-current={admin ? "page" : undefined}
+                <button type="button" data-use="bereich-verwaltung" className={admin ? "active" : ""} aria-current={admin ? "page" : undefined}
                   onClick={() => go({ area: "admin" })} title="Verwaltung"><UiIcon name="settings" /><span>Verwaltung</span></button>
               )}
             </nav>
@@ -184,12 +189,12 @@ function Operate({ state, online, fresh, page, run, go, canAdmin, reconnect }: {
     <>
       <nav className="operatenav" aria-label="Anlagenbedienung">
         {pages.map(([id, label, title]) => (
-          <button key={id} type="button" className={current === id ? "active" : ""} aria-current={current === id ? "page" : undefined}
+          <button key={id} type="button" data-use={`seite-${id}`} className={current === id ? "active" : ""} aria-current={current === id ? "page" : undefined}
             title={title} onClick={() => setTab(id)}><UiIcon name={id} />{label}</button>
         ))}
       </nav>
       {!current ? notReady : <main>
-        <fieldset className="command-surface" disabled={!fresh} aria-label="Anlagensteuerung">
+        <fieldset className="command-surface" disabled={!fresh} aria-label="Anlagensteuerung" data-use={PAGE_USE[current]}>
           {!onlyLight && <MacroBar state={state} run={run} />}
           {!state.connected && <p className="hint">Keine Zentrale verbunden, das Licht geht trotzdem. <button type="button" className="linkish" onClick={() => go({ area: "operate" })}>Zentrale verbinden</button></p>}
           {current === "drive" && <DriveTab state={state} run={run} toAdmin={toAdmin} fresh={fresh} />}
@@ -279,7 +284,7 @@ function PowerBar({ state, fresh, run }: { state: StationState; fresh: boolean; 
   return (
     <div className="power">
       <span className={`pill ${fresh ? state.power ?? "" : "warn"}`}>{fresh ? POWER[state.power ?? ""] ?? "Zustand unbekannt" : "Gleisspannung unbekannt"}</span>
-      <button type="button" disabled={!fresh || locked} title={on ? "Gleisspannung ausschalten" : "Gleisspannung einschalten"} onClick={() => run(post("/api/power", { on: !on }))}><UiIcon name="power" /><span>{on ? "Ausschalten" : "Einschalten"}</span></button>
+      <button type="button" data-use="gleisspannung" disabled={!fresh || locked} title={on ? "Gleisspannung ausschalten" : "Gleisspannung einschalten"} onClick={() => run(post("/api/power", { on: !on }))}><UiIcon name="power" /><span>{on ? "Ausschalten" : "Einschalten"}</span></button>
     </div>
   );
 }

@@ -35,7 +35,7 @@ export function useCameraColumn(available: boolean): { on: boolean; shown: boole
 /** Schalter in der Kopfzeile: Kamera zu- oder abschalten. */
 export function CameraToggle({ on, toggle }: { on: boolean; toggle: () => void }) {
   return (
-    <button type="button" className={`icon-button${on ? " active" : ""}`} onClick={toggle} aria-pressed={on}
+    <button type="button" data-use="kamera" className={`icon-button${on ? " active" : ""}`} onClick={toggle} aria-pressed={on}
       aria-label="Kamera" title={on ? "Kamera ausblenden" : "Kamera einblenden"}><UiIcon name="camera" /><span>Kamera</span></button>
   );
 }

@@ -395,6 +395,13 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 .history td { padding: 4px 8px; border-top: 1px solid var(--line); vertical-align: top; }
 .history td:first-child, .history td:nth-child(2) { white-space: nowrap; color: var(--muted); }
 .history tr.problem td:last-child { color: var(--warn); }
+.usage { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.usage :is(th, td) { padding: 6px 10px; border-top: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.usage :is(th:first-child, thead th:nth-child(2), td:nth-child(2)) { text-align: left; }
+.usage tbody th { font-weight: 500; }
+.usage-sums { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 14px 0 6px; }
+.usage-sums dt { font-size: 13px; color: var(--muted); }
+.usage-sums dd { margin: 0; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* ---- Stelltisch: Leuchtband, Blinken, Nothalt ---- */
 @keyframes melder { 50% { opacity: .35; } }

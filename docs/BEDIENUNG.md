@@ -130,3 +130,9 @@ Das erste Lesen der Melder nach dem Verbinden löst nichts aus, ein ausgefallene
 ## Verlauf
 
 Unter **Verwaltung → Diagnose → Verlauf** steht, was die Anlage und der Server getan haben: Verbindung, Ende jeder Fahrstraße, Zielfahrten, Fahrautomat, Regeln und Abläufe, Ausfall und Rückkehr von Lichtgeräten, MQTT-Broker und Kamera-Software, beendete oder gestörte Fahrplanfahrten, Messreihen und Updates, jeweils mit Zeit und Ergebnis; „nur Probleme“ filtert auf das, was nicht gelungen ist. Der Server behält die letzten 500 Einträge (`history.json` im Datenordner, nicht Teil der Datensicherung). REST: `GET /api/history`, `DELETE /api/history` (Admin).
+
+## Nutzung
+
+Unter **Verwaltung → Diagnose → Nutzung** lässt sich zählen, welche Bedienelemente wie oft benutzt werden, getrennt nach Handy, Tablet und PC. Die Zählung ist ab Werk aus. Die Seite zeigt den Anteil von Fahren, Stellwerk und Übrigem, die Wechsel zwischen Lok und Stellwerk, was erst nach Rollen erreicht wurde und was vermutlich ein Fehlgriff war (innerhalb von drei Sekunden zurückgenommen).
+
+Gespeichert werden nur Tagessummen, ohne Benutzer, Uhrzeit, Loknamen oder Eingaben. Sie bleiben auf dem Server (`usage.json` im Datenordner, nicht Teil der Datensicherung), werden höchstens alle fünf Minuten geschrieben und verfallen nach 90 Tagen. In der Demo wird nicht gezählt. REST: `GET`, `PUT` (`{"enabled": true}`) und `DELETE /api/usage` (Admin), `POST /api/usage` (Meldung der Oberfläche).

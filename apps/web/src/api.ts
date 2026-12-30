@@ -76,6 +76,8 @@ export interface StationState {
   /** Dateien, die der Server gerade nicht schreiben kann */
   unsavedFiles?: string[];
   update?: { current: string; latest?: string; available: boolean };
+  /** Die Nutzung der Bedienelemente wird gezählt (usage.ts) */
+  usage?: boolean;
   /** Abläufe mit Taster: Regeln der Anlage mit Auslöser „von Hand“ */
   macros?: { id: string; name: string }[];
   /** Stand des Plans der Anlage; ändert er sich, lädt der Browser den Plan neu */

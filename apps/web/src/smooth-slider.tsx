@@ -10,8 +10,8 @@ const still = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matc
  * Schieberegler ohne Stufen: Der Griff folgt dem Finger genau und gleitet zu Werten, die von außen kommen. Gemeldet werden nur ganze Zahlen.
  * Mit `actual` zeigt das Leuchtband gelb den Ist-Wert und blau den Weg zum Ziel. Bewegt wird direkt am Element, ohne React bei jedem Bild.
  */
-export function SmoothSlider({ label, min, max, value, actual, valueText, onSlide, onRelease }: {
-  label: string; min: number; max: number; value: number; actual?: number; valueText?: string;
+export function SmoothSlider({ label, min, max, value, actual, valueText, use, onSlide, onRelease }: {
+  label: string; min: number; max: number; value: number; actual?: number; valueText?: string; /** Kennung für die Nutzungszählung (usage.ts) */ use?: string;
   onSlide: (value: number) => void;
   onRelease?: (event: SyntheticEvent<HTMLInputElement>) => void;
 }) {
@@ -94,7 +94,7 @@ export function SmoothSlider({ label, min, max, value, actual, valueText, onSlid
   return (
     <input
       ref={el} className="slider" type="range" min={min} max={max} step="any" defaultValue={first.value} style={first.style}
-      aria-label={label} aria-valuetext={valueText ?? String(value)}
+      data-use={use} aria-label={label} aria-valuetext={valueText ?? String(value)}
       onChange={(event) => {
         const at = Number(event.target.value);
         finger.current = true;

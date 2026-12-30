@@ -8,7 +8,7 @@ export const zoomStep = (steps: number[], shown: number, d: 1 | -1): number | un
 export function ZoomBar({ steps, shown, set, fit, fitting, what }: { steps: number[]; shown: number; set: (zoom: number) => void; fit: () => void; fitting: boolean; /** z. B. „Gleisbild“ */ what: string }) {
   const less = zoomStep(steps, shown, -1), more = zoomStep(steps, shown, 1);
   return (
-    <div className="zoombar" role="group" aria-label="Zoom">
+    <div className="zoombar" role="group" aria-label="Zoom" data-use="zoom">
       <button type="button" className={`icon-button${fitting ? " active" : ""}`} aria-label={`${what} einpassen`} title={`${what} einpassen`} aria-pressed={fitting} onClick={fit}><UiIcon name="fit" /></button>
       <button type="button" className="icon-button" aria-label="Verkleinern" title="Verkleinern" disabled={less === undefined} onClick={() => set(less!)}>−</button>
       <span>{Math.round(shown * 100)} %</span>

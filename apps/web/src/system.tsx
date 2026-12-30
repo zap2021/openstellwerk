@@ -119,7 +119,7 @@ export function MacroBar({ state, run }: { state: StationState; run: Run }) {
     }),
   );
   return (
-    <div className="macrobar" role="group" aria-label="Abläufe">
+    <div className="macrobar" data-use="ablauf" role="group" aria-label="Abläufe">
       {macros.map((m) => <button key={m.id} type="button" onClick={() => void press(m.id)} title="Ablauf auslösen">▶ {m.name}</button>)}
       {note && <span className={`hint${note.ok ? "" : " warn"}`}>{macros.find((m) => m.id === note.id)?.name}: {note.text}</span>}
     </div>
@@ -147,8 +147,8 @@ export function HeaderMenu({ children }: { children: (close: () => void) => Reac
   }, [open]);
   return (
     <div className="header-menu" ref={box}>
-      <button ref={trigger} type="button" className="icon-button" aria-label="Menü" title="Menü" aria-expanded={open} aria-controls="header-menu" onClick={() => setOpen(!open)}><UiIcon name={open ? "close" : "menu"} /></button>
-      <div id="header-menu" className="header-tools" role="group" aria-label="Werkzeuge und Konto" hidden={!open}>{children(() => setOpen(false))}</div>
+      <button ref={trigger} type="button" data-use="menue" className="icon-button" aria-label="Menü" title="Menü" aria-expanded={open} aria-controls="header-menu" onClick={() => setOpen(!open)}><UiIcon name={open ? "close" : "menu"} /></button>
+      <div id="header-menu" data-use="menue-inhalt" className="header-tools" role="group" aria-label="Werkzeuge und Konto" hidden={!open}>{children(() => setOpen(false))}</div>
     </div>
   );
 }

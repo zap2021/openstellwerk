@@ -16,6 +16,7 @@ import { JourneyRunner, registerJourneyRoutes } from "./journeys.js";
 import { CalibrationRunner, CalibrationStore, registerCalibrationRoutes } from "./calibration.js";
 import type { Train } from "@openstellwerk/timetable";
 import { EventLog, registerHistoryRoutes } from "./history.js";
+import { registerUsageRoutes, UsageStore } from "./usage.js";
 import { UpdateService, registerUpdateRoutes } from "./update.js";
 import { SystemInfoService, registerSystemRoutes } from "./system-info.js";
 import { registerSceneryRoutes, SceneryStore } from "./scenery.js";
@@ -250,6 +251,7 @@ app.put<{ Params: { addr: string }; Body: { mode: string } }>("/api/turnout/:add
 /* ---------- history: what the layout and the server did ---------- */
 const history = new EventLog(path.join(dataDir, "history.json"));
 registerHistoryRoutes(app, history);
+const usage = new UsageStore(path.join(dataDir, "usage.json"));
 let wasConnected = false;
 station.on("state", (st) => {
   if (st.connected === wasConnected) return;
@@ -483,6 +485,8 @@ const updates = new UpdateService({
   restart: () => { setTimeout(() => { void shutdown(75); }, 1500); }, // not 0: systemd (Restart=on-failure) starts the new version
 });
 registerUpdateRoutes(app, updates);
+registerUsageRoutes(app, usage, { demo: () => demo.active, changed: () => station.notify() });
+station.addExtra(() => (usage.on && !demo.active ? { usage: true } : {}));
 registerSystemRoutes(app, new SystemInfoService(undefined, dataDir));
 app.get("/api/access", async () => ({ urls: accessUrls({ host: HOST, port: PORT, https: !!tlsFiles, interfaces: networkInterfaces() }) }));
 station.addExtra(() => ({ update: updates.summary(), ...(JsonFile.failingFiles.size ? { unsavedFiles: [...JsonFile.failingFiles] } : {}) }));

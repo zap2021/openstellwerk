@@ -25,8 +25,8 @@ export function SplitTab({ state, run, toAdmin, fresh }: { state: StationState; 
     return (
       <div className="split narrow">
         <nav className="subnav split-nav" aria-label="Teilansicht">
-          <button type="button" className={side === "drive" ? "active" : ""} aria-pressed={side === "drive"} onClick={() => pick("drive")}><UiIcon name="drive" />Lok</button>
-          <button type="button" className={side === "layout" ? "active" : ""} aria-pressed={side === "layout"} onClick={() => pick("layout")}><UiIcon name="layout" />Stellwerk</button>
+          <button type="button" data-use="teil-lok" className={side === "drive" ? "active" : ""} aria-pressed={side === "drive"} onClick={() => pick("drive")}><UiIcon name="drive" />Lok</button>
+          <button type="button" data-use="teil-stellwerk" className={side === "layout" ? "active" : ""} aria-pressed={side === "layout"} onClick={() => pick("layout")}><UiIcon name="layout" />Stellwerk</button>
         </nav>
         {side === "drive" ? drive : layout}
       </div>

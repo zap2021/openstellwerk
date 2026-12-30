@@ -210,7 +210,7 @@ export function DriveTab({ state, run, toAdmin, fresh, strip }: { state: Station
       }}
     >
       <input type="number" min={1} max={9999} aria-label="Lokadresse" placeholder="Adresse" value={manual} onChange={(e) => setManual(e.target.value)} />
-      <button type="submit" className="icon-button" aria-label={canAdmin ? "Lok hinzufügen" : "Lok wählen"} title={canAdmin ? "Lok hinzufügen" : "Lok wählen"}><UiIcon name="add" /></button>
+      <button type="submit" data-use="lok-adresse" className="icon-button" aria-label={canAdmin ? "Lok hinzufügen" : "Lok wählen"} title={canAdmin ? "Lok hinzufügen" : "Lok wählen"}><UiIcon name="add" /></button>
     </form>
   );
   const locos = (
@@ -233,7 +233,7 @@ export function DriveTab({ state, run, toAdmin, fresh, strip }: { state: Station
           const live = state.locos.find((l) => l.address === c.address);
           return (
             <li key={c.address}>
-              <button className={`loco-item ${selected === c.address ? "active" : ""}`} aria-pressed={selected === c.address} onClick={() => void leave(() => select(c.address))}>
+              <button data-use="lok-wahl" data-use-id={c.address} className={`loco-item ${selected === c.address ? "active" : ""}`} aria-pressed={selected === c.address} onClick={() => void leave(() => select(c.address))}>
                 {c.imageVersion ? <img className="thumb" src={imageUrl(c.address, c.imageVersion)} alt="" loading="lazy" /> : null}
                 <span className="addr">{c.address}</span>
                 <span className="meta">
@@ -243,7 +243,7 @@ export function DriveTab({ state, run, toAdmin, fresh, strip }: { state: Station
                 {live && live.speed > 0 && <span className="speed">{live.forward ? "▶" : "◀"} {live.speed}</span>}
               </button>
               {canAdmin && c.saved && (
-                <button type="button" className="icon-button" aria-label={`Lok ${c.address} aus der Liste entfernen`} title="Aus der Liste entfernen"
+                <button type="button" data-use="lok-entfernen" className="icon-button" aria-label={`Lok ${c.address} aus der Liste entfernen`} title="Aus der Liste entfernen"
                   onClick={() => run(api("DELETE", `/api/garage/${c.address}`))}><UiIcon name="close" /></button>
               )}
             </li>
@@ -256,9 +256,9 @@ export function DriveTab({ state, run, toAdmin, fresh, strip }: { state: Station
   const controls = selected ? (
     <div className="controls" ref={controlsRef}>
       <nav className="subnav loco-nav" aria-label="Ansicht der Lok">
-        <button className={view === "drive" ? "active" : ""} aria-current={view === "drive" ? "page" : undefined} onClick={() => void leave(() => setView("drive"))}>Fahren</button>
-        {canAdmin && <button className={view === "automation" ? "active" : ""} aria-current={view === "automation" ? "page" : undefined} onClick={() => setView("automation")}>Automatik</button>}
-        <button className={view === "settings" ? "active" : ""} aria-current={view === "settings" ? "page" : undefined} onClick={() => void leave(() => setView("settings"))}>{canAdmin ? "Einstellungen" : "Bild"}</button>
+        <button data-use="lok-fahren" className={view === "drive" ? "active" : ""} aria-current={view === "drive" ? "page" : undefined} onClick={() => void leave(() => setView("drive"))}>Fahren</button>
+        {canAdmin && <button data-use="lok-automatik" className={view === "automation" ? "active" : ""} aria-current={view === "automation" ? "page" : undefined} onClick={() => setView("automation")}>Automatik</button>}
+        <button data-use="lok-einstellungen" className={view === "settings" ? "active" : ""} aria-current={view === "settings" ? "page" : undefined} onClick={() => void leave(() => setView("settings"))}>{canAdmin ? "Einstellungen" : "Bild"}</button>
       </nav>
       {view === "drive" ? (
         <>
@@ -303,7 +303,7 @@ function LocoStrip({ candidates, state, selected, onSelect, toAdmin, children }:
           const live = state.locos.find((l) => l.address === c.address);
           return (
             <li key={c.address}>
-              <button className={`loco-item ${selected === c.address ? "active" : ""}`} aria-pressed={selected === c.address} title={`${c.name || "Lok"} (Adresse ${c.address}): ${st.text}`} onClick={() => onSelect(c.address)}>
+              <button data-use="lok-wahl" data-use-id={c.address} className={`loco-item ${selected === c.address ? "active" : ""}`} aria-pressed={selected === c.address} title={`${c.name || "Lok"} (Adresse ${c.address}): ${st.text}`} onClick={() => onSelect(c.address)}>
                 {c.imageVersion ? <img className="thumb" src={imageUrl(c.address, c.imageVersion)} alt="" loading="lazy" /> : <span className="thumb none"><UiIcon name="drive" /></span>}
                 <span className="addr">{c.address}</span>
                 {c.name && <span className="name">{c.name}</span>}
@@ -380,9 +380,9 @@ function Throttle({ addr, state, run, garage, fresh }: { addr: number; state: St
         <span className="dir">{actual === 0 ? "steht" : forward ? "vorwärts" : "rückwärts"}{actual > 0 && cal ? `, ≈ ${kmh(cal, actual)} km/h` : ""}</span>
         {target !== undefined && <span className="dir ramp-target"><i className="ramp-swatch" aria-hidden="true" />Ziel {target}</span>}
       </div>
-      <SmoothSlider label="Fahrstufe" min={0} max={126} value={speed} actual={actual} onSlide={slide} onRelease={release} />
+      <SmoothSlider use="regler" label="Fahrstufe" min={0} max={126} value={speed} actual={actual} onSlide={slide} onRelease={release} />
       <div className="row throttle-actions">
-        <div className="throttle-keys" role="group" aria-label="Fahrstufe ändern">
+        <div className="throttle-keys" role="group" aria-label="Fahrstufe ändern" data-use="stufen">
           <button aria-label="Fahrstufe um 10 senken" onClick={() => drive(known - 10, forward)}>−10</button>
           <button aria-label="Fahrstufe um 1 senken" onClick={() => drive(known - 1, forward)}>−1</button>
           <button aria-label="Fahrstufe um 1 erhöhen" onClick={() => drive(known + 1, forward)}>+1</button>
@@ -390,18 +390,18 @@ function Throttle({ addr, state, run, garage, fresh }: { addr: number; state: St
         </div>
         {/* Richtungswechsel mit der Ist-Geschwindigkeit, damit die Lok nicht auf die Zielstufe springt. */}
         <div className="throttle-keys" role="group" aria-label="Fahrtrichtung">
-          <button className={`icon-button${!forward ? " active" : ""}`} aria-label="Rückwärts" aria-pressed={!forward} title="Rückwärts"
+          <button data-use="richtung" data-use-id="zurueck" className={`icon-button${!forward ? " active" : ""}`} aria-label="Rückwärts" aria-pressed={!forward} title="Rückwärts"
             onClick={() => drive(actual, false)}><UiIcon name="backward" /></button>
-          <button className={`icon-button${forward ? " active" : ""}`} aria-label="Vorwärts" aria-pressed={forward} title="Vorwärts"
+          <button data-use="richtung" data-use-id="vor" className={`icon-button${forward ? " active" : ""}`} aria-label="Vorwärts" aria-pressed={forward} title="Vorwärts"
             onClick={() => drive(actual, true)}><UiIcon name="forward" /></button>
         </div>
       </div>
       <div className="row">
         {/* Mit Trägheit bremst Stopp entlang der Rampe; läuft schon eine Bremsrampe auf 0, hält der zweite Druck sofort an. */}
-        <button className="big-stop"
+        <button data-use="stopp" className="big-stop"
           title={target === 0 ? "Bremst schon auf Fahrstufe 0. Nochmal drücken: sofort anhalten" : "Lok anhalten (Fahrstufe 0). Mit eingestellter Beschleunigung bremst sie entlang der Rampe, doppelt so schnell wie normales Langsamerwerden. Nochmal drücken: sofort anhalten"}
           onClick={() => { dropSlider(); void (target === 0 ? run(post(`/api/loco/${addr}/stop`, { forward })) : drive(0, forward)); }}>Stopp</button>
-        <button className="danger" onClick={() => { dropSlider(); void run(post(`/api/loco/${addr}/estop`)); }} title="DCC-Not-Halt nur für diese Lok (Firmware ab 1.43)">Lok-Nothalt</button>
+        <button data-use="lok-nothalt" className="danger" onClick={() => { dropSlider(); void run(post(`/api/loco/${addr}/estop`)); }} title="DCC-Not-Halt nur für diese Lok (Firmware ab 1.43)">Lok-Nothalt</button>
       </div>
     </div>
   );
@@ -577,14 +577,14 @@ function FnButton({ n, name, icon, active, onToggle }: { n: number; name?: strin
   const label = name ? `F${n} – ${name}` : `F${n}`;
   if (!icon) {
     return (
-      <button className={`fn ${active ? "active" : ""}`} title={label} aria-pressed={active} onClick={onToggle}>
+      <button data-use={`funktion-${n}`} className={`fn ${active ? "active" : ""}`} title={label} aria-pressed={active} onClick={onToggle}>
         <span className="fn-no">F{n}</span>
         {name ? <span className="fn-name">{name}</span> : null}
       </button>
     );
   }
   return (
-    <button className={`fn has-icon ${active ? "active" : ""}`} title={label} aria-label={label} aria-pressed={active} onClick={onToggle}>
+    <button data-use={`funktion-${n}`} className={`fn has-icon ${active ? "active" : ""}`} title={label} aria-label={label} aria-pressed={active} onClick={onToggle}>
       <span className="fn-no">F{n}</span>
       <FnIcon id={icon} />
       {name && <span className="fn-name">{name}</span>}

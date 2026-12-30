@@ -71,7 +71,7 @@ function TileView({ tile, state, occupied, silent, selected, hint, wanted, activ
   const name = tile.label ? `${KIND_LABEL[tile.kind]} ${tile.label}`
     : `${KIND_LABEL[tile.kind]} ${tile.address ?? `(${tile.x + 1}, ${tile.y + 1})`}`;
   return (
-    <g className={`tile${wanted ? " wanted" : ""}`} role={activate ? "button" : undefined} tabIndex={activate ? 0 : undefined}
+    <g className={`tile${wanted ? " wanted" : ""}`} data-use={!activate ? undefined : tile.kind === "signal" ? "signal" : "weiche"} data-use-id={activate && stateCount(tile) === 2 ? tile.id : undefined} role={activate ? "button" : undefined} tabIndex={activate ? 0 : undefined}
       aria-label={activate ? `${name}, ${state === undefined ? "Stellung unbekannt" : stateName(tile, state)}${occupied ? ", belegt" : silent ? ", belegt oder frei unbekannt" : ""}` : undefined}
       onClick={activate ? (event) => { event.stopPropagation(); activate(); } : undefined}
       onKeyDown={activate ? (event) => {
@@ -249,18 +249,18 @@ function Operate({ layout, state, run, toAdmin, fresh, slim }: { layout: Layout;
         <div className={`routes${slim ? " slim" : ""}`}>
           {safe.map((r) => {
             const s = il.get(r.id);
-            if (slim && !s) return <button key={r.id} type="button" title={`Fahrstraße „${r.name}“ einstellen`} onClick={() => run(api("POST", `/api/interlocking/${r.id}/request`))}>{r.name}</button>;
+            if (slim && !s) return <button key={r.id} type="button" data-use="fahrstrasse" title={`Fahrstraße „${r.name}“ einstellen`} onClick={() => run(api("POST", `/api/interlocking/${r.id}/request`))}>{r.name}</button>;
             return (
               <div key={r.id} className={`route ${s?.status ?? "idle"}`}>
                 <strong>{r.name}</strong>
                 <span className="status">{s ? STATUS[s.status] : "frei"}</span>
                 {s?.message && <small className="msg">{s.message}</small>}
-                {!s && <button onClick={() => run(api("POST", `/api/interlocking/${r.id}/request`))}>Fahrstraße einstellen</button>}
-                {s && s.status !== "running" && <button onClick={() => run(api("POST", `/api/interlocking/${r.id}/release`))}>Auflösen</button>}
+                {!s && <button data-use="fahrstrasse" onClick={() => run(api("POST", `/api/interlocking/${r.id}/request`))}>Fahrstraße einstellen</button>}
+                {s && s.status !== "running" && <button data-use="fahrstrasse-aufloesen" onClick={() => run(api("POST", `/api/interlocking/${r.id}/release`))}>Auflösen</button>}
                 {s && s.status === "running" && (
-                  <button className="danger" onClick={async () => await sure(`Notauflösung „${r.name}“? Das hebt die Verriegelung auf, obwohl ein Zug in der Fahrstraße ist.`) && run(api("POST", `/api/interlocking/${r.id}/release`, { force: true }))}>Notauflösung</button>
+                  <button data-use="notaufloesung" className="danger" onClick={async () => await sure(`Notauflösung „${r.name}“? Das hebt die Verriegelung auf, obwohl ein Zug in der Fahrstraße ist.`) && run(api("POST", `/api/interlocking/${r.id}/release`, { force: true }))}>Notauflösung</button>
                 )}
-                {s?.status === "fault" && <button className="danger" onClick={() => run(api("POST", `/api/interlocking/${r.id}/release`, { force: true }))}>Störung quittieren</button>}
+                {s?.status === "fault" && <button data-use="stoerung-quittieren" className="danger" onClick={() => run(api("POST", `/api/interlocking/${r.id}/release`, { force: true }))}>Störung quittieren</button>}
               </div>
             );
           })}
@@ -272,6 +272,7 @@ function Operate({ layout, state, run, toAdmin, fresh, slim }: { layout: Layout;
           {plain.map((r) => (
             <button
               key={r.id}
+              data-use="fahrstrasse"
               className={routeIsSet(layout, r, state) ? "active" : ""}
               disabled={!!running}
               onClick={() => run(api("POST", `/api/layout/route/${r.id}/run`))}
