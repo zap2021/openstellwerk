@@ -244,7 +244,7 @@ export function DriveTab({ state, run, toAdmin, fresh, strip }: { state: Station
               </button>
               {canAdmin && c.saved && (
                 <button type="button" data-use="lok-entfernen" className="icon-button" aria-label={`Lok ${c.address} aus der Liste entfernen`} title="Aus der Liste entfernen"
-                  onClick={() => run(api("DELETE", `/api/garage/${c.address}`))}><UiIcon name="close" /></button>
+                  onClick={async () => await sure(`„${c.name || `Lok ${c.address}`}“ (Adresse ${c.address}) aus der Liste entfernen? Name, Bild und Einstellungen dieser Lok werden gelöscht.${live && live.speed > 0 ? " Sie fährt gerade und wird dadurch nicht angehalten." : ""}`) && run(api("DELETE", `/api/garage/${c.address}`))}><UiIcon name="close" /></button>
               )}
             </li>
           );
@@ -380,7 +380,7 @@ function Throttle({ addr, state, run, garage, fresh }: { addr: number; state: St
         <span className="dir">{actual === 0 ? "steht" : forward ? "vorwärts" : "rückwärts"}{actual > 0 && cal ? `, ≈ ${kmh(cal, actual)} km/h` : ""}</span>
         {target !== undefined && <span className="dir ramp-target"><i className="ramp-swatch" aria-hidden="true" />Ziel {target}</span>}
       </div>
-      <SmoothSlider use="regler" label="Fahrstufe" min={0} max={126} value={speed} actual={actual} onSlide={slide} onRelease={release} />
+      <SmoothSlider use="regler" dragOnly label="Fahrstufe" min={0} max={126} value={speed} actual={actual} onSlide={slide} onRelease={release} />
       <div className="row throttle-actions">
         <div className="throttle-keys" role="group" aria-label="Fahrstufe ändern" data-use="stufen">
           <button aria-label="Fahrstufe um 10 senken" onClick={() => drive(known - 10, forward)}>−10</button>

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { LogoMark } from "./logo";
-import { api, sendEmergencyStop, stationKey, useStation, type LocoNetLine, type SessionUser, type StationState } from "./api";
+import { api, stationKey, useStation, type LocoNetLine, type SessionUser, type StationState } from "./api";
 import { ProfilePage } from "./profile";
 import { AdminView } from "./admin";
 import { SignalsTab, ToStellwerkHint } from "./devices";
@@ -16,6 +16,7 @@ import { FullscreenButton, GlassButton, HeaderMenu, MacroBar, NightButton } from
 import { ReportButton } from "./feedback";
 import { PhoneButton } from "./phone";
 import { UiIcon } from "./ui-icon";
+import { EmergencyStop } from "./emergency-stop";
 import { useUsage } from "./usage";
 import { ActionDialog } from "./action-dialog";
 import { LoadFailed } from "./load-failed";
@@ -57,7 +58,6 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
   const [route, go] = useRoute();
   const { cameras, reload: reloadCameras } = useCameras();
   const [error, setError] = useState<string>();
-  const [stopError, setStopError] = useState<string>();
   const [version, setVersion] = useState<string>();
   useEffect(() => { if (online) api<{ version: string }>("GET", "/api/version").then((v) => setVersion(v.version), () => {}); }, [online]);
   const run: Run = async (p) => { try { setError(undefined); await p; } catch (e) { setError((e as Error).message); } };
@@ -91,16 +91,10 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
   const connection = !online ? "Server offline" : !fresh ? "Zustand wird geladen" : state?.demo ? "Demo" : connected ? "Verbunden" : "Zentrale getrennt";
   const station = !fresh ? undefined : state?.demo ? "Simulierte Zentrale" : connected ? [state?.hw?.hwName ?? "Z21", state?.host].filter(Boolean).join(" · ") : undefined;
   const profileLabel = user ? `Profil und Erfolge · ${user.displayName}${isAdmin ? " (Admin)" : ""}` : "";
-  const canStop = !fresh || (connected && kind !== "decoder");
-  const emergencyStop = canStop ? (
-    <div className="emergency-stop">
-      {stopError && <p className="stop-error" role="alert">{stopError}</p>}
-      <button type="button" data-use="nothalt" className="estop" onClick={() => {
-        setStopError(undefined);
-        void sendEmergencyStop().catch((reason: Error) => setStopError(`Nothalt nicht bestätigt! Im Zweifel an der Zentrale oder am Handregler anhalten. ${reason.message}`));
-      }}>Nothalt</button>
-    </div>
-  ) : undefined;
+  // Bei getrennter Zentrale bleibt der Platz stehen und sagt, wo jetzt anzuhalten ist.
+  const knowsStation = !fresh || connected || !!state?.lastHost;
+  const emergencyStop = knowsStation && kind !== "decoder"
+    ? <EmergencyStop available={!fresh || connected} active={fresh && state?.power === "emergencyStop"} /> : undefined;
 
   return (
     <div className={`shell${admin ? " wide" : ""}${cam.shown ? "" : " nocam"}`}>

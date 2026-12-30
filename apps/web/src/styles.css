@@ -300,7 +300,8 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 .header-tools .version { padding: 6px 12px 2px; color: var(--muted); }
 .operatenav { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
 @media (max-width: 600px) {
-  .operatenav button { flex: 1 1 calc((100% - 12px) / 3); padding-inline: 5px; gap: 4px; }
+  .operatenav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+  .operatenav button { flex-direction: column; padding: 4px 2px; gap: 2px; font-size: 13px; line-height: 1.15; }
   .operatenav .ui-icon { width: 17px; height: 17px; }
 }
 .subnav { display: flex; gap: 6px; margin-bottom: 10px; }
@@ -422,10 +423,17 @@ button.danger, .big-stop { font-weight: 600; }
   width: min(185px, calc(100vw - 24px)); border-radius: var(--radius); box-shadow: 0 0 0 4px var(--bg); background: var(--bg); }
 .shell:has(.estop-dock) { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
 html:has(.estop-dock) { scroll-padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+.slider.drag-only { touch-action: pan-y; } /* senkrecht rollt die Seite, siehe slider-drag.ts */
+.stop-note { margin: 0; padding: 4px 6px; font-size: 13px; text-align: center; } .stop-note:empty { display: none; }
+.estop-off { margin: 0; padding: 6px 10px; min-height: 48px; box-sizing: border-box; display: grid; align-content: center; font-size: 13px; line-height: 1.3; border: 2px dashed var(--danger); border-radius: inherit; } .estop-off strong { color: var(--danger); font-size: 14px; }
+/* Handy und Tablet: eigener Streifen. Der Rand über der Taste fängt Tipps ab, die dem Knopf darüber galten. */
+@media (max-width: 1099px) {
+  .estop-dock, :root[data-glass] .estop-dock { left: 0; right: 0; bottom: 0; width: auto; border-radius: 0; box-shadow: none; border-top: 1px solid var(--line);
+    padding: 11px max(12px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
+}
 .stop-error { margin: 0; padding: 6px; color: var(--danger); background: var(--bg); }
 .fn.active .fn-name { opacity: 1; }
 @media (max-width: 600px) {
-  .estop-dock { left: max(12px, env(safe-area-inset-left, 0px)); width: auto; }
   .estop { min-height: 52px; }
 }
 /* Zustände blenden kurz über statt umzuspringen; der Druck auf eine Taste bleibt sofort sichtbar. */

@@ -83,7 +83,7 @@ export function startUsage(): () => void {
   let grip: { el: HTMLInputElement; value: number } | undefined;
   const click = quiet((e) => { const el = control(e); if (!isRange(el)) count(el); });
   const down = quiet((e) => { const el = control(e); grip = isRange(el) ? { el, value: Number(el.value) } : undefined; });
-  const up = quiet(() => { const g = grip; grip = undefined; if (g) count(g.el, Number(g.el.value) - g.value); });
+  const up = quiet(() => { const g = grip; grip = undefined; if (g && Math.round(Number(g.el.value)) !== Math.round(g.value)) count(g.el, Number(g.el.value) - g.value); }); // nur berührt oder gerollt: nicht benutzt
   const key = quiet<KeyboardEvent>((e) => {
     if (e.repeat) return;
     const el = control(e);

@@ -131,6 +131,10 @@ Das erste Lesen der Melder nach dem Verbinden löst nichts aus, ein ausgefallene
 
 Unter **Verwaltung → Diagnose → Verlauf** steht, was die Anlage und der Server getan haben: Verbindung, Ende jeder Fahrstraße, Zielfahrten, Fahrautomat, Regeln und Abläufe, Ausfall und Rückkehr von Lichtgeräten, MQTT-Broker und Kamera-Software, beendete oder gestörte Fahrplanfahrten, Messreihen und Updates, jeweils mit Zeit und Ergebnis; „nur Probleme“ filtert auf das, was nicht gelungen ist. Der Server behält die letzten 500 Einträge (`history.json` im Datenordner, nicht Teil der Datensicherung). REST: `GET /api/history`, `DELETE /api/history` (Admin).
 
+## Fahrregler und Nothalt
+
+**Bedienung mit dem Finger:** Der Fahrregler folgt nur waagerechtem Ziehen, und zwar um den Weg des Fingers. Antippen oder senkrechtes Rollen über ihm verstellt die Lok nicht. Mit der Maus springt er weiterhin an die angeklickte Stelle. Der Nothalt meldet direkt an der Taste, ob er gesendet, von der Zentrale gemeldet oder unbestätigt ist; ohne Verbindung zur Zentrale steht dort der Hinweis, an der Zentrale oder am Handregler anzuhalten.
+
 ## Nutzung
 
 Unter **Verwaltung → Diagnose → Nutzung** lässt sich zählen, welche Bedienelemente wie oft benutzt werden, getrennt nach Handy, Tablet und PC. Die Zählung ist ab Werk aus. Die Seite zeigt den Anteil von Fahren, Stellwerk und Übrigem, die Wechsel zwischen Lok und Stellwerk, was erst nach Rollen erreicht wurde und was vermutlich ein Fehlgriff war (innerhalb von drei Sekunden zurückgenommen).
