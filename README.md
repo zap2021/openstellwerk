@@ -6,18 +6,18 @@ Freie Modellbahnsteuerung im Browser für Zentralen mit Z21-LAN-Protokoll: Fahre
 
 [Projektseite](https://openstellwerk.de) · [Hilfe](https://openstellwerk.de/hilfe.html) · [Releases](https://github.com/zap2021/openstellwerk/releases) · [Issues](https://github.com/zap2021/openstellwerk/issues) · <mail@openstellwerk.de>
 
-![Stellwerk von OpenStellwerk im Demo-Modus: Rundkurs mit Fahrstraßen und Zügen im Gleisbild](docs/bilder/stellwerk.webp)
+![Fahren und Stellwerk im Demo-Modus: Lokleiste, Fahrregler und Gleisbild mit einem gestellten Weg](docs/bilder/stellwerk.webp)
 
 ## Was es kann
 
 - **Fahren:** Geschwindigkeit, Richtung und Funktionen, auf Wunsch mit realistischer Beschleunigung, Lok-Bildern und Automatik je Lok
-- **Stellwerk:** eigenes Gleisbild, Blöcke und gesicherte Fahrstraßen, Züge im Gleisbild, Regeln für Rückmelder
+- **Stellwerk:** eigenes Gleisbild, Fahrstraßen durch Antippen von Start und Ziel, Sicherung über Blöcke, Züge im Gleisbild, Regeln für Rückmelder
 - **Fahrplan:** Züge, Takt, Bildfahrplan und Abfahrtstafel für einen zweiten Bildschirm; der Server kann Loks selbst fahren
 - **Licht:** 3D-Plan der Anlage, Räume und Laternen über WLED (ESP32) oder Schaltdecoder
 - **Verwaltung:** CV-Programmierung, Benutzer und Rollen, Datensicherung, Update aus der Oberfläche, Diagnose
 - **Kamera als Melder (Beta):** Anschluss für eine Kamera-Software über den eingebauten MQTT-Broker
 
-Fahrstraßen brauchen Besetztmelder. Fahren, Weichen, Signale und Licht gehen auch ohne.
+Gesicherte Fahrstraßen brauchen Besetztmelder. Ohne Melder stellen Fahrstraßen nur die Weichen, ohne Prüfung und Verriegelung; Fahren, Weichen, Signale und Licht gehen uneingeschränkt.
 
 ## Ausprobieren ohne Hardware
 
