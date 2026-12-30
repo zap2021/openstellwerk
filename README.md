@@ -65,7 +65,7 @@ Bleib beim ersten Versuch mit einer neuen Funktion am Nothalt und beginne mit ni
 
 ## Fehler melden und mitmachen
 
-Fehler und Wünsche bitte als [Issue](https://github.com/zap2021/openstellwerk/issues). Hilfreich sind Version (steht oben in der Kopfzeile), Zentrale und die Schritte bis zum Fehler. Den Text aus „Problem melden“ in der Oberfläche kannst du dafür kopieren.
+Fehler und Wünsche bitte als [Issue](https://github.com/zap2021/openstellwerk/issues). Hilfreich sind Version (steht im Menü der Kopfzeile), Zentrale und die Schritte bis zum Fehler. Den Text aus „Problem melden“ in der Oberfläche kannst du dafür kopieren.
 
 Sicherheitslücken bitte **nicht** öffentlich melden, sondern wie in [SECURITY.md](SECURITY.md) beschrieben.
 

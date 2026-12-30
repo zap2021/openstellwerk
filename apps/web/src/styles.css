@@ -230,7 +230,7 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 /* Alles in einer Zeile; reicht die Breite nicht, rutschen Gleisspannung und Werkzeuge in eine zweite. */
 .app-header { padding: 6px 0; }
 
-.header-row, .header-identity, .header-brand, .header-tools, .connection-status { display: flex; align-items: center; gap: 8px; }
+.header-row, .header-identity, .header-brand, .connection-status { display: flex; align-items: center; gap: 8px; }
 .header-row, .header-identity { flex-wrap: wrap; }
 .header-row { flex: 1 1 100%; min-width: 0; gap: 6px 14px; }
 .header-identity { flex: 0 1 auto; min-width: 0; }
@@ -239,7 +239,6 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 .connection-status { min-width: 0; }
 .connection-status > :nth-child(2) { white-space: nowrap; }
 .connection-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.header-tools { gap: 4px; flex-wrap: wrap; }
 .header-row > .areas { margin: 0 auto 0 8px; }
 .header-row .power { margin-left: 0; }
 .ui-icon { display: block; flex: none; }
@@ -252,7 +251,6 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 .tile-focus { fill: none; stroke: transparent; stroke-width: 3; vector-effect: non-scaling-stroke; pointer-events: none; }
 .tile[role="button"]:focus-visible .tile-focus { stroke: var(--focus); }
 .labeled-icon, .split-nav button { display: inline-flex; align-items: center; gap: 6px; }
-.header-tools .icon-button:not(.active) { background: transparent; }
 .areas { display: inline-flex; gap: 4px; margin: 0; }
 .areas button, .operatenav button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 5px 12px; min-height: 44px; }
 .areas button:not(.active) { background: transparent; }
@@ -261,24 +259,45 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 .header-row .power button .ui-icon { display: none; }
 /* Der Kopf richtet sich nach seiner eigenen Breite, denn neben ihm kann die Kamera stehen. Weggelassene Wörter bleiben für Screenreader. */
 .app-header { container-type: inline-size; }
-@container (max-width: 1360px) { .connection-detail { display: none; } }
-@container (max-width: 1160px) {
-  .header-row { column-gap: 10px; }
-  .header-brand .version, .areas button .ui-icon { display: none; }
+@container (max-width: 1080px) { .connection-detail { display: none; } }
+@container (max-width: 880px) { .header-brand .version, .areas button .ui-icon { display: none; } }
+@container (max-width: 750px) { .connection-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+@container (max-width: 660px) {
+  .header-row { gap: 6px 8px; }
   .header-row .power button { min-width: 44px; justify-content: center; padding-inline: 8px; }
   .header-row .power button .ui-icon { display: block; }
-  .header-tools { gap: 0; }
   .header-row .power button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
-@container (max-width: 1000px) { .connection-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
-@container (max-width: 900px) { .header-brand h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
-@container (max-width: 560px) {
-  .areas button .ui-icon { display: block; }
-  .areas button { min-width: 44px; padding-inline: 8px; }
+/* Handy: oben Name und Menü, darunter Hauptbereiche und Gleisspannung */
+@container (max-width: 640px) {
+  .header-identity { flex: 1 1 calc(100% - 60px); }
+  .connection-text { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .header-row > .areas, .header-row > .power { order: 1; }
   .header-row > .areas { margin-left: 0; }
-  .areas button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .header-tools { margin-left: 0; gap: 4px; }
+  .header-row .power { gap: 6px; }
+  .header-row .power .pill { padding-inline: 7px; font-size: 12px; }
 }
+@container (max-width: 400px) {
+  .header-row { column-gap: 4px; }
+  .areas button { padding-inline: 7px; font-size: 14px; }
+  .header-row .power { gap: 4px; }
+}
+@container (max-width: 325px) {
+  .areas button { min-width: 44px; }
+  .areas button .ui-icon { display: block; }
+  .areas button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* Menü der Kopfzeile: liegt über dem Inhalt, aber unter Nothalt und Dialogen */
+.app-header { position: relative; z-index: 28; }
+.header-menu { position: relative; }
+.header-menu > .icon-button { background: transparent; }
+.header-tools { position: absolute; right: 0; top: calc(100% + 8px); display: grid; gap: 4px; width: max-content; min-width: 230px; max-width: calc(100vw - 32px); padding: 8px; background: var(--field); color: var(--field-fg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 12px 32px rgb(0 0 0 / .45); }
+.header-tools[hidden] { display: none; }
+.header-tools .icon-button { display: flex; align-items: center; gap: 10px; padding: 0 12px; text-align: left; }
+:root .header-row .header-tools .icon-button:not(.active), :root .header-row .header-tools .icon-button[aria-pressed] { background: transparent; border-color: transparent; color: inherit; box-shadow: none; }
+.header-tools .icon-button[aria-pressed]::after { content: "aus"; margin-left: auto; padding-left: 16px; color: var(--muted); }
+.header-tools .icon-button[aria-pressed="true"]::after { content: "an"; color: var(--accent); font-weight: 600; }
+.header-tools .version { padding: 6px 12px 2px; color: var(--muted); }
 .operatenav { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
 @media (max-width: 600px) {
   .operatenav button { flex: 1 1 calc((100% - 12px) / 3); padding-inline: 5px; gap: 4px; }
@@ -694,7 +713,7 @@ dialog:is(.report, .action-dialog)::backdrop { background: rgba(0, 0, 0, .55); }
 .phone-dialog label { display: grid; gap: 4px; max-width: 100%; }
 .qr { width: 240px; max-width: 100%; aspect-ratio: 1; align-self: center; border-radius: 8px; }
 .phone-url { align-self: center; font-weight: 600; font-size: 17px; overflow-wrap: anywhere; user-select: all; }
-@media (max-width: 600px) { .phone-button { display: none; } }
+@media (max-width: 600px) { .header-tools .phone-button { display: none; } }
 
 /* ---- Bildfahrplan: Gelb ist die Uhr, Rot sind Konflikte; Züge bekommen andere Farben und ihren Namen ---- */
 .train-graph { --t0: #7dbbff; --t1: #6fe39a; --t2: #d3aaff; --t3: #dcc09a; --t4: #74dfe3; --t5: #dfe6ec; min-width: 0; grid-column: 1 / -1; }

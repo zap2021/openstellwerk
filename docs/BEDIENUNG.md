@@ -6,9 +6,9 @@
 
 Die Oberfläche ist einem Stelltisch nachempfunden: ein dunkles Pult trägt die Tischfelder mit den Inhalten. Zustände leuchten wie am Gleisbildstellwerk: **gelb** = gestellt oder gewählt, gelb blinkend = wird gestellt, **rot** = belegt oder Störung, **grün** nur für Signal „Fahrt“ und Gleisspannung. Gewählte Tasten sind dunkel mit gelbem Leuchtstreifen, die Fahrstufe erscheint als Leuchtband.
 
-Das Mond-Piktogramm **Nachtschaltung** in der Kopfzeile schaltet die Nachtschaltung (dunkle Felder, Standard) aus und ein; ohne sie sind die Felder hell. Die Wahl bleibt je Browser gespeichert.
+Im Menü rechts in der Kopfzeile stehen Kamera, Darstellung, „Handy verbinden“, „Problem melden“, Profil und Abmelden. **Nachtschaltung** schaltet dort die dunklen Felder (Standard) aus und ein; ohne sie sind die Felder hell. Die Wahl bleibt je Browser gespeichert.
 
-Daneben schaltet das Piktogramm mit den zwei Scheiben das **Glasdesign** aus und ein (Standard: ein): durchscheinende Felder über einer unscharfen Bahnlandschaft, bei Tag und Nacht; gewählte Tasten sind darin ganz gelb. Ausgeschaltet erscheint das klassische Pult, auch als sparsamere Wahl für ältere Tablets. Verlangt das Betriebssystem weniger Transparenz, sind die Felder deckend. Die Regeln stehen in `apps/web/src/glass.css`.
+**Glasdesign** im selben Menü (Standard: ein): durchscheinende Felder über einer unscharfen Bahnlandschaft, bei Tag und Nacht; gewählte Tasten sind darin ganz gelb. Ausgeschaltet erscheint das klassische Pult, auch als sparsamere Wahl für ältere Tablets. Verlangt das Betriebssystem weniger Transparenz, sind die Felder deckend. Die Regeln stehen in `apps/web/src/glass.css`.
 
 Schrift ist Barlow (SIL Open Font License), sie wird mit der App ausgeliefert und braucht kein Internet. Auf schmalen Bildschirmen bleibt der Nothalt am unteren Rand stehen. Farben und Maße stehen als Variablen am Anfang von `apps/web/src/styles.css`.
 
@@ -47,7 +47,7 @@ Die Sicherung braucht Belegtmelder. Ohne sie lassen sich Fahrstraßen nicht eins
 
 ## Problem melden
 
-In der Kopfzeile jeder Seite öffnet „Problem melden“ einen Dialog: Fehler oder Wunsch, Titel, Beschreibung, auf Wunsch der eigene Name als Absender. Die Vorschau zeigt genau den Text, der gesendet wird; es wird nichts automatisch erfasst. **Am einfachsten:** „Text kopieren“ und als [Issue auf GitHub](https://github.com/zap2021/openstellwerk/issues) einstellen. „Senden“ braucht eine Forgejo-Instanz und ein Token des Betreibers (siehe [Betrieb](BETRIEB.md#version-und-update)) und legt das Issue dort an (Token `OPENSTELLWERK_FEEDBACK_TOKEN`, höchstens eine Meldung je 20 s und Person; Label `bug` oder `enhancement`, wenn es existiert). Ohne Token oder ohne Schreibrecht erklärt der Dialog das, und „Text kopieren“ bleibt möglich.
+Im Menü der Kopfzeile öffnet „Problem melden“ einen Dialog: Fehler oder Wunsch, Titel, Beschreibung, auf Wunsch der eigene Name als Absender. Die Vorschau zeigt genau den Text, der gesendet wird; es wird nichts automatisch erfasst. **Am einfachsten:** „Text kopieren“ und als [Issue auf GitHub](https://github.com/zap2021/openstellwerk/issues) einstellen. „Senden“ braucht eine Forgejo-Instanz und ein Token des Betreibers (siehe [Betrieb](BETRIEB.md#version-und-update)) und legt das Issue dort an (Token `OPENSTELLWERK_FEEDBACK_TOKEN`, höchstens eine Meldung je 20 s und Person; Label `bug` oder `enhancement`, wenn es existiert). Ohne Token oder ohne Schreibrecht erklärt der Dialog das, und „Text kopieren“ bleibt möglich.
 
 ## Sicherung bei Störungen
 
@@ -89,9 +89,9 @@ Unter **Bedienen → Fahren** lässt sich zu jeder Lok ein kleines Bild hinzufü
 
 **Funktionssymbole.** Die Funktionstasten unter „Fahren“ zeigen ein Piktogramm statt des Namens; der Name erscheint beim Überfahren der Taste (Hover) und als Beschriftung für Screenreader, die F-Nummer steht klein in der Ecke. Für die Namen aus den Funktionsvorlagen und gängige Bezeichnungen (Licht, Horn, Pfeife, Kuppeln, Lüfter, Bremse, Sanden …) wird das Symbol automatisch aus dem Namen gewählt. Unter **Fahren → Einstellungen → Funktionen beschriften** lässt es sich je Funktion ändern („Auto“ = Vorschlag aus dem Namen, „Kein“ = keine Symbolanzeige). Die Wahl gehört zur Lok, steht in `garage.json` (`functionIcons`) und ist Teil der Datensicherung; eine übernommene Vorlage setzt die eigene Auswahl zurück.
 
-**Fahren + Stellwerk.** Ist ein Gleisbild vorhanden, gibt es unter „Bedienen“ den Reiter „Fahren + Stellwerk“: ab 1100 Pixel Breite stehen Lok und Stellwerk nebeneinander, auf schmaleren Bildschirmen schaltet „Lok | Stellwerk“ zwischen beiden um (die Wahl merkt sich der Browser).
+**Fahren + Stellwerk.** Ist ein Gleisbild vorhanden, gibt es unter „Bedienen“ den Reiter „Fahren + Stellwerk“: ab 1100 Pixel Breite stehen Lok und Stellwerk nebeneinander, darüber die Loks als Leiste (entfernen kannst du eine Lok nur unter „Fahren“), auf schmaleren Bildschirmen schaltet „Lok | Stellwerk“ zwischen beiden um (die Wahl merkt sich der Browser).
 
-**Kamera zuschalten.** Die Kamera steht nicht mehr standardmäßig neben den Bedienfeldern. In der Kopfzeile von „Bedienen“ blendet der Schalter „Kamera“ sie ein und aus; die Einstellung merkt sich der Browser je Gerät, Standard ist aus. Der Schalter erscheint, wenn eine Kamera eingerichtet ist oder die Demo läuft, für Administratoren immer (Einrichtung unter Verwaltung → Anlage → Kameras einrichten).
+**Kamera zuschalten.** Die Kamera steht nicht mehr standardmäßig neben den Bedienfeldern. Unter „Bedienen“ blendet „Kamera“ im Menü der Kopfzeile sie ein und aus; die Einstellung merkt sich der Browser je Gerät, Standard ist aus. Der Schalter erscheint, wenn eine Kamera eingerichtet ist oder die Demo läuft, für Administratoren immer (Einrichtung unter Verwaltung → Anlage → Kameras einrichten).
 
 ## CV-Werte einer Lok sichern
 

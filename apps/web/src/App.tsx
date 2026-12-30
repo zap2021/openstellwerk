@@ -12,7 +12,7 @@ import { DisplayView, LayoutTab } from "./layout";
 import { CameraSidebar, CameraToggle, useCameraColumn, useCameras } from "./camera";
 import { TimetableOperate } from "./timetable";
 import { useRoute, type OperatePage, type Route } from "./route";
-import { FullscreenButton, GlassButton, MacroBar, NightButton } from "./system";
+import { FullscreenButton, GlassButton, HeaderMenu, MacroBar, NightButton } from "./system";
 import { ReportButton } from "./feedback";
 import { PhoneButton } from "./phone";
 import { UiIcon } from "./ui-icon";
@@ -127,21 +127,20 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
               <button type="button" className="update-badge" onClick={() => go({ area: "admin", page: "update" })} title="Zur Update-Seite">Update v{state.update.latest}</button>
             )}
             {connected && kind !== "decoder" && state && <PowerBar state={state} fresh={fresh} run={run} />}
-            <div className="header-tools" role="group" aria-label="Werkzeuge und Konto">
+            <HeaderMenu>{(close) => <>
               {!admin && !profile && camAvailable && <CameraToggle on={cam.on} toggle={cam.toggle} />}
-              <ReportButton by={user?.displayName} emergencyStop={emergencyStop} />
-              <PhoneButton emergencyStop={emergencyStop} />
               <NightButton />
               <GlassButton />
               <FullscreenButton />
+              <PhoneButton emergencyStop={emergencyStop} />
+              <ReportButton by={user?.displayName} emergencyStop={emergencyStop} />
               {user && (
-                <button type="button" className={`icon-button${profile ? " active" : ""}`} onClick={() => go({ area: "profile" })}
-                  aria-current={profile ? "page" : undefined} aria-label={profileLabel} title={profileLabel}><UiIcon name="profile" /></button>
+                <button type="button" className={`icon-button${profile ? " active" : ""}`} onClick={() => { close(); go({ area: "profile" }); }}
+                  aria-current={profile ? "page" : undefined} title={profileLabel}><UiIcon name="profile" /><span>{user.displayName}: Profil und Erfolge</span></button>
               )}
-              {logout && (
-                <button type="button" className="icon-button" onClick={logout} aria-label="Abmelden" title="Abmelden"><UiIcon name="logout" /></button>
-              )}
-            </div>
+              {logout && <button type="button" className="icon-button" onClick={() => { close(); logout(); }}><UiIcon name="logout" /><span>Abmelden</span></button>}
+              {version && <small className="version">Version {version}</small>}
+            </>}</HeaderMenu>
           </div>
         </header>
         {!fresh && state && <p className="stale-state" role="status">

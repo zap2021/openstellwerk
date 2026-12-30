@@ -47,7 +47,7 @@ export function PhoneButton({ emergencyStop }: { emergencyStop?: ReactNode }) {
   const close = () => { setOpen(false); requestAnimationFrame(() => trigger.current?.focus()); };
   return (
     <>
-      <button ref={trigger} type="button" className="icon-button phone-button" onClick={() => setOpen(true)} aria-label="Handy verbinden" title="Handy verbinden" aria-haspopup="dialog"><UiIcon name="phone" /></button>
+      <button ref={trigger} type="button" className="icon-button phone-button" onClick={() => setOpen(true)} aria-label="Handy verbinden" title="Handy verbinden" aria-haspopup="dialog"><UiIcon name="phone" /><span>Handy verbinden</span></button>
       {open && <PhoneDialog close={close} emergencyStop={emergencyStop} />}
     </>
   );

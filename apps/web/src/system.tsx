@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { saveGlass, saveTheme, storedGlass, storedTheme, type Theme } from "./theme";
 import { api, type StationState } from "./api";
 import { ifSure } from "./confirm";
@@ -126,6 +126,33 @@ export function MacroBar({ state, run }: { state: StationState; run: Run }) {
   );
 }
 
+/**
+ * Menü rechts in der Kopfzeile. Der Inhalt bleibt eingehängt, auch wenn es zu ist: Die Dialoge und Schalter darin merken sich ihren Stand.
+ * Schalter lassen es offen, damit die Wirkung zu sehen ist; ein Tipp daneben oder Escape schließt es.
+ */
+export function HeaderMenu({ children }: { children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || document.querySelector("dialog[open]")) return;
+      setOpen(false); trigger.current?.focus();
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("focusin", outside); document.removeEventListener("keydown", key); };
+  }, [open]);
+  return (
+    <div className="header-menu" ref={box}>
+      <button ref={trigger} type="button" className="icon-button" aria-label="Menü" title="Menü" aria-expanded={open} aria-controls="header-menu" onClick={() => setOpen(!open)}><UiIcon name={open ? "close" : "menu"} /></button>
+      <div id="header-menu" className="header-tools" role="group" aria-label="Werkzeuge und Konto" hidden={!open}>{children(() => setOpen(false))}</div>
+    </div>
+  );
+}
+
 /** Nachtschaltung ein/aus: dunkle oder helle Tischfelder. */
 export function NightButton() {
   const [theme, setTheme] = useState<Theme>(storedTheme);
@@ -134,7 +161,7 @@ export function NightButton() {
   return (
     <button type="button" className={`icon-button${night ? " active" : ""}`} onClick={toggle} aria-pressed={night}
       aria-label="Nachtschaltung" title={night ? "Nachtschaltung ausschalten (helle Felder)" : "Nachtschaltung einschalten (dunkle Felder)"}>
-      <UiIcon name="night" />
+      <UiIcon name="night" /><span>Nachtschaltung</span>
     </button>
   );
 }
@@ -146,7 +173,7 @@ export function GlassButton() {
   return (
     <button type="button" className={`icon-button${glass ? " active" : ""}`} onClick={toggle} aria-pressed={glass}
       aria-label="Glasdesign" title={glass ? "Glasdesign ausschalten (klassisches Pult)" : "Glasdesign einschalten"}>
-      <UiIcon name="glass" />
+      <UiIcon name="glass" /><span>Glasdesign</span>
     </button>
   );
 }
@@ -163,6 +190,6 @@ export function FullscreenButton() {
   const toggle = () => { void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => undefined); };
   return (
     <button type="button" className="icon-button" onClick={toggle} aria-label="Vollbild"
-      title={on ? "Vollbild beenden" : "Vollbild"} aria-pressed={on}><UiIcon name={on ? "exitFullscreen" : "fullscreen"} /></button>
+      title={on ? "Vollbild beenden" : "Vollbild"} aria-pressed={on}><UiIcon name={on ? "exitFullscreen" : "fullscreen"} /><span>Vollbild</span></button>
   );
 }

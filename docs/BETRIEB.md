@@ -61,7 +61,7 @@ Verwaltung → Verbindung → Systemstatus (nur Admin) zeigt den Zustand des Rec
 
 ### Version und Update
 
-Die installierte Version steht oben in der Kopfzeile neben „OpenStellwerk“ (z. B. `v0.16.1`) und über `GET /api/version`. Sie kommt aus dem `version`-Feld der `package.json`; Releases sind Git-Tags der Form `vX.Y.Z` mit einem GitHub-Release im öffentlichen Repository `zap2021/openstellwerk`.
+Die installierte Version steht im Menü der Kopfzeile, auf breiten Bildschirmen auch neben „OpenStellwerk“ (z. B. `v0.16.1`) und über `GET /api/version`. Sie kommt aus dem `version`-Feld der `package.json`; Releases sind Git-Tags der Form `vX.Y.Z` mit einem GitHub-Release im öffentlichen Repository `zap2021/openstellwerk`.
 
 **Update aus der Oberfläche** (Verwaltung → Verbindung → Update, nur Admin). Der Server fragt GitHub alle 12 Stunden nach dem neuesten Release; Admins sehen dann oben „Update vX.Y.Z“. Die Seite zeigt die Release-Notizen und spielt die Version auf Knopfdruck ein:
 
@@ -111,9 +111,9 @@ sudo systemctl start openstellwerk && sudo journalctl -u openstellwerk -n 20 --n
 
 ### Als App auf dem Handy oder Tablet
 
-Am Rechner öffnet das Handy-Piktogramm in der Kopfzeile **Handy verbinden**: ein QR-Code mit der Adresse der Oberfläche. Er enthält nur die Adresse, nie Passwort oder Anmeldung, und entsteht im Browser. Das Handy muss im selben Netz sein. Lauscht der Server nur auf dem eigenen Rechner (`HOST=127.0.0.1`), steht dort stattdessen ein Hinweis.
+Am Rechner öffnet das Menü rechts in der Kopfzeile **Handy verbinden**: ein QR-Code mit der Adresse der Oberfläche. Er enthält nur die Adresse, nie Passwort oder Anmeldung, und entsteht im Browser. Das Handy muss im selben Netz sein. Lauscht der Server nur auf dem eigenen Rechner (`HOST=127.0.0.1`), steht dort stattdessen ein Hinweis.
 
-Die Seite bringt ein App-Icon und ein Web-Manifest mit. Auf **iOS/iPadOS** in Safari „Teilen → Zum Home-Bildschirm“: Die Oberfläche startet dann ohne Browserleisten, auch ohne HTTPS. Unter **Android** legt Chrome ohne HTTPS nur ein Lesezeichen mit Icon an; als eigenständige App lässt sie sich erst mit HTTPS und einem gültigen Zertifikat installieren (siehe „HTTPS“ oben, am einfachsten mit Caddy). In jedem Browser schaltet das Vollbild-Piktogramm in der Kopfzeile auf **Vollbild**.
+Die Seite bringt ein App-Icon und ein Web-Manifest mit. Auf **iOS/iPadOS** in Safari „Teilen → Zum Home-Bildschirm“: Die Oberfläche startet dann ohne Browserleisten, auch ohne HTTPS. Unter **Android** legt Chrome ohne HTTPS nur ein Lesezeichen mit Icon an; als eigenständige App lässt sie sich erst mit HTTPS und einem gültigen Zertifikat installieren (siehe „HTTPS“ oben, am einfachsten mit Caddy). In jedem Browser schaltet das Menü der Kopfzeile auf **Vollbild**.
 
 ### Zugriff und Diagnose
 

@@ -17,7 +17,7 @@ export function ReportButton({ by, emergencyStop }: { by?: string; emergencyStop
   return (
     <>
       <button ref={trigger} type="button" className="icon-button" onClick={() => setOpen(true)} aria-label="Problem melden"
-        title="Problem melden" aria-haspopup="dialog"><UiIcon name="report" /></button>
+        title="Problem melden" aria-haspopup="dialog"><UiIcon name="report" /><span>Problem melden</span></button>
       {open && <ReportDialog by={by} close={close} emergencyStop={emergencyStop} />}
     </>
   );

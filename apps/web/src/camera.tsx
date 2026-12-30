@@ -36,7 +36,7 @@ export function useCameraColumn(available: boolean): { on: boolean; shown: boole
 export function CameraToggle({ on, toggle }: { on: boolean; toggle: () => void }) {
   return (
     <button type="button" className={`icon-button${on ? " active" : ""}`} onClick={toggle} aria-pressed={on}
-      aria-label="Kamera" title={on ? "Kamera ausblenden" : "Kamera einblenden"}><UiIcon name="camera" /></button>
+      aria-label="Kamera" title={on ? "Kamera ausblenden" : "Kamera einblenden"}><UiIcon name="camera" /><span>Kamera</span></button>
   );
 }
 
