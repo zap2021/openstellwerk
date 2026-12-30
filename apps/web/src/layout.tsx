@@ -253,9 +253,10 @@ function Operate({ layout, state, run, toAdmin, fresh, slim }: { layout: Layout;
   };
   const picker = useLiveRoute(state, run, fresh);
   // Gesicherte „Von – Nach“-Wege stehen bei den Fahrstraßen, bis der Zug am Ziel ist.
-  const safe: { id: string; name: string }[] = [...picker.live.filter((l) => l.secured), ...layout.routes.filter((r) => isSafeRoute(layout, r))];
+  const safe: { id: string; name: string }[] = [...picker.live.filter((l) => l.secured), ...layout.routes.filter((r) => isSafeRoute(layout, r))]
+    .filter((r) => !picker.plan || il.has(r.id)); // beim Wählen nur, was gerade gestellt ist: Der Plan braucht den Platz
   const loose = picker.live.filter((l) => !l.secured);
-  const plain = layout.routes.filter((r) => !isSafeRoute(layout, r));
+  const plain = picker.plan ? [] : layout.routes.filter((r) => !isSafeRoute(layout, r));
   return (
     <section className={picker.plan ? "live-picking" : undefined}>
       {picker.bar}
