@@ -111,16 +111,16 @@ function Main({ logout, user, refresh }: { logout?: () => void; user?: SessionUs
               </div>
               <span className="connection-status" role="status" title={station}>
                 <span className={`dot ${fresh && connected ? "ok" : online ? "warn" : "bad"}`} aria-hidden="true" />
-                <span>{connection}</span>
+                <span className="connection-text">{connection}</span>
                 {station && !state?.demo && <span className="connection-detail">· {station}</span>}
               </span>
             </div>
             <nav className="areas" aria-label="Hauptbereiche">
               <button type="button" className={!admin && !profile ? "active" : ""} aria-current={!admin && !profile ? "page" : undefined}
-                onClick={() => go({ area: "operate", page: lastOperate.current })}><UiIcon name="operate" />Bedienen</button>
+                onClick={() => go({ area: "operate", page: lastOperate.current })} title="Bedienen"><UiIcon name="operate" /><span>Bedienen</span></button>
               {isAdmin && (
                 <button type="button" className={admin ? "active" : ""} aria-current={admin ? "page" : undefined}
-                  onClick={() => go({ area: "admin" })}><UiIcon name="settings" />Verwaltung</button>
+                  onClick={() => go({ area: "admin" })} title="Verwaltung"><UiIcon name="settings" /><span>Verwaltung</span></button>
               )}
             </nav>
             {isAdmin && state?.update?.available && (
@@ -280,7 +280,7 @@ function PowerBar({ state, fresh, run }: { state: StationState; fresh: boolean; 
   return (
     <div className="power">
       <span className={`pill ${fresh ? state.power ?? "" : "warn"}`}>{fresh ? POWER[state.power ?? ""] ?? "Zustand unbekannt" : "Gleisspannung unbekannt"}</span>
-      <button type="button" disabled={!fresh || locked} onClick={() => run(post("/api/power", { on: !on }))}>{on ? "Ausschalten" : "Einschalten"}</button>
+      <button type="button" disabled={!fresh || locked} title={on ? "Gleisspannung ausschalten" : "Gleisspannung einschalten"} onClick={() => run(post("/api/power", { on: !on }))}><UiIcon name="power" /><span>{on ? "Ausschalten" : "Einschalten"}</span></button>
     </div>
   );
 }

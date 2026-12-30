@@ -239,7 +239,9 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 .connection-status { min-width: 0; }
 .connection-status > :nth-child(2) { white-space: nowrap; }
 .connection-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.header-tools { gap: 4px; flex-wrap: wrap; margin-left: auto; }
+.header-tools { gap: 4px; flex-wrap: wrap; }
+.header-row > .areas { margin: 0 auto 0 8px; }
+.header-row .power { margin-left: 0; }
 .ui-icon { display: block; flex: none; }
 .icon-button { display: inline-grid; place-items: center; padding: 0; min-width: 44px; min-height: 44px; }
 .command-surface { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
@@ -255,16 +257,29 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 .areas button, .operatenav button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 5px 12px; min-height: 44px; }
 .areas button:not(.active) { background: transparent; }
 .header-row .power { flex-wrap: wrap; }
-.header-row .areas { margin-left: 6px; }
-@media (min-width: 1180px) { .header-row .power + .header-tools { margin-left: 0; } }
-@media (max-width: 1399px) { .connection-detail { display: none; } }
+.header-row .power button { display: inline-flex; align-items: center; gap: 6px; }
+.header-row .power button .ui-icon { display: none; }
+/* Der Kopf richtet sich nach seiner eigenen Breite, denn neben ihm kann die Kamera stehen. Weggelassene Wörter bleiben für Screenreader. */
+.app-header { container-type: inline-size; }
+@container (max-width: 1360px) { .connection-detail { display: none; } }
+@container (max-width: 1160px) {
+  .header-row { column-gap: 10px; }
+  .header-brand .version, .areas button .ui-icon { display: none; }
+  .header-row .power button { min-width: 44px; justify-content: center; padding-inline: 8px; }
+  .header-row .power button .ui-icon { display: block; }
+  .header-tools { gap: 0; }
+  .header-row .power button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@container (max-width: 900px) { .header-brand h1, .connection-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+@container (max-width: 560px) {
+  .areas button .ui-icon { display: block; }
+  .areas button { min-width: 44px; padding-inline: 8px; }
+  .header-row > .areas { margin-left: 0; }
+  .areas button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .header-tools { margin-left: 0; gap: 4px; }
+}
 .operatenav { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
 @media (max-width: 600px) {
-  .header-identity { flex-basis: 100%; }
-  .header-tools { margin-left: 0; }
-  .header-row .areas { margin-left: 0; }
-  .header-row .power { flex: 1 1 100%; margin-left: 0; }
-  .header-row .power .pill { margin-right: auto; }
   .operatenav button { flex: 1 1 calc((100% - 12px) / 3); padding-inline: 5px; gap: 4px; }
   .operatenav .ui-icon { width: 17px; height: 17px; }
 }
