@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
 import { Z21Simulator } from "@openstellwerk/simulator";
-import type { Layout } from "@openstellwerk/protocol";
+import type { Layout, Route } from "@openstellwerk/protocol";
 import { DEMO_REFUSES, type SignalBox } from "./layout.js";
 import type { Station } from "./station.js";
 import type { TimetableRunner } from "./timetable.js";
@@ -129,13 +129,13 @@ export class Demo {
 
   private async drive(routeId: string, session: number) {
     const layout = this.box.get();
-    const route = layout.routes.find((x) => x.id === routeId);
+    const route = this.box.route(routeId);
     if (!route) return;
     // The train only runs while its route is still requested: released or replaced routes end it.
     const alive = () => session === this.session && !!this.sim && !!this.station.snapshot().interlocking?.some((r) => r.routeId === routeId);
     const wait = async (ms: number) => { await sleep(ms / this.pace); return alive(); };
     // Block order along the route: start block, blocks in between, target block.
-    const path = [route.from, ...routeBlocks(layout, routeId), route.to].filter((b, i, a): b is string => !!b && a.indexOf(b) === i);
+    const path = [route.from, ...routeBlocks(layout, route), route.to].filter((b, i, a): b is string => !!b && a.indexOf(b) === i);
     let prev: string | undefined;
     try {
       if (!(await wait(2500))) return;
@@ -164,8 +164,7 @@ export class Demo {
 }
 
 /** Blocks between start and target: the ones the route names, then those found through its turnouts. */
-function routeBlocks(layout: Layout, routeId: string): string[] {
-  const route = layout.routes.find((r) => r.id === routeId)!;
+function routeBlocks(layout: Layout, route: Route): string[] {
   const tiles = new Set([...route.steps, ...(route.flank ?? [])].map((s) => s.tileId));
   const derived = (layout.blocks ?? []).filter((b) => b.tileIds.some((t) => tiles.has(t))).map((b) => b.id);
   return [...new Set([...(route.blocks ?? []), ...derived])].filter((b) => b !== route.from && b !== route.to);

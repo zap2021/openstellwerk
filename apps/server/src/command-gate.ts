@@ -45,5 +45,5 @@ export function movesSomething(method: string, route: string, body: unknown): bo
   const b = (body && typeof body === "object" ? body : {}) as { speed?: unknown; on?: unknown };
   if (route === "/api/loco/:addr/drive") return Number(b.speed) !== 0;
   if (route === "/api/power") return b.on !== false;
-  return /^\/api\/(loco\/:addr\/function\/:fn|turnout\/:addr|accessory\/:addr|interlocking\/:id\/request|layout\/route\/:id\/run|layout\/tile\/:id\/set|layout-rules\/:id\/run|journeys)$/.test(route);
+  return /^\/api\/(loco\/:addr\/function\/:fn|turnout\/:addr|accessory\/:addr|interlocking\/:id\/request|live-routes|layout\/route\/:id\/run|layout\/tile\/:id\/set|layout-rules\/:id\/run|journeys)$/.test(route);
 }

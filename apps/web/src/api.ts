@@ -78,6 +78,8 @@ export interface StationState {
   update?: { current: string; latest?: string; available: boolean };
   /** Die Nutzung der Bedienelemente wird gezählt (usage.ts) */
   usage?: boolean;
+  /** im Betrieb gestellte „Von – Nach“-Wege (Spiegel von LiveRoute in apps/server/src/layout.ts) */
+  liveRoutes?: LiveRoute[];
   /** Abläufe mit Taster: Regeln der Anlage mit Auslöser „von Hand“ */
   macros?: { id: string; name: string }[];
   /** Stand des Plans der Anlage; ändert er sich, lädt der Browser den Plan neu */
@@ -107,6 +109,11 @@ export interface StationState {
 /** Identität im letzten Zustandsabzug. Ein Wechsel darf keine wartenden Aktionen übernehmen. */
 export function stationKey(state?: StationState) {
   return state?.connected ? `${state.host}/${state.lastPort}/${state.serial}/${!!state.demo}` : undefined;
+}
+
+export interface LiveRoute {
+  id: string; name: string; from: string; to: string; secured: boolean;
+  steps: { tileId: string; state: number }[]; passes: [tileId: string, path: number][];
 }
 
 export interface Journey {

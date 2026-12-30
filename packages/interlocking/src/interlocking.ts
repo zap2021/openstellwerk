@@ -96,6 +96,11 @@ export class Interlocking {
     this.hold = opts.releaseHold ?? 0;
   }
 
+  /** Makes a route known that is not part of the diagram ("from – to" set on the fly). It is checked and locked like any other. */
+  offer(route: Route) { this.routes.set(route.id, route); }
+  /** Forgets an offered route again; an active one stays until it ends. */
+  forget(routeId: string) { if (!this.active.has(routeId) && !this.layout.routes.some((r) => r.id === routeId)) this.routes.delete(routeId); }
+
   /** Status of every route that is not idle. */
   states(): RouteState[] {
     return [...this.active.values()].map(({ routeId, status, since, message }) => ({ routeId, status, since, ...(message ? { message } : {}) }));

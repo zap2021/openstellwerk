@@ -9,6 +9,7 @@ import {
 } from "@openstellwerk/protocol";
 import { Z21Client } from "./z21-client.js";
 import type { AchievementView } from "./achievements.js";
+import type { LiveRoute } from "./layout.js";
 import type { Journey } from "./journeys.js";
 import type { DriveResult, DriveView } from "./auto-drive.js";
 import type { Calibration, MeasureView } from "./calibration.js";
@@ -140,6 +141,8 @@ export interface StationState {
   zonesRev?: number;
   /** Die Nutzung der Bedienelemente wird gezählt (usage.ts) */
   usage?: boolean;
+  /** im Betrieb gestellte „Von – Nach“-Wege (layout.ts) */
+  liveRoutes?: LiveRoute[];
   /** Zonen der Kameras und die Programme, die sie melden (vision.ts); fehlt ohne Zonen und Quellen. */
   cameraZones?: CameraZoneState[];
   visionSources?: SourceView[];

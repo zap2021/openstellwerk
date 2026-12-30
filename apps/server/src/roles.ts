@@ -11,6 +11,7 @@ const USER_ROUTES: [method: string, pattern: RegExp][] = [
   ["POST", /^\/api\/(estop|accessory-estop|power|turnout\/\d+|accessory\/\d+)$/],
   ["POST", /^\/api\/loco\/\d+\/(drive|stop|estop|function\/\d+|function-group|binary-state)$/],
   ["POST", /^\/api\/interlocking\/[^/]+\/(request|release)$/],
+  ["POST", /^\/api\/live-routes(\/[^/]+\/clear)?$/],
   ["POST", /^\/api\/layout\/(route\/[^/]+\/run|tile\/[^/]+\/set)$/],
   ["POST", /^\/api\/timetable\/instances\/[^/]+\/cancel$/],
   ["POST", /^\/api\/journeys(\/[^/]+\/cancel)?$/],

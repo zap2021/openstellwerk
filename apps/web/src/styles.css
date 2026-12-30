@@ -423,9 +423,18 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
 .route-plan .tile { cursor: pointer; } .route-plan .tile.wanted .trk { animation: none; }
 .way-overlay { pointer-events: none; } .way-overlay path { fill: none; stroke-width: 9; stroke-linejoin: round; }
 .way-overlay { --way-from: #2f9e5e; --way-to: #2f7fd6; --way: #d99400; } .way-overlay path.way-from { stroke: var(--way-from); } .way-overlay path.way-to { stroke: var(--way-to); } .way-overlay path.way-line { stroke: var(--way); }
-.route-plan .lbl:not(.big):not(.sig) { display: none; } .way-name { fill: var(--fg); font: 600 19px/1 var(--narrow); text-anchor: middle; paint-order: stroke; stroke: var(--field, var(--surface)); stroke-width: 4px; stroke-linejoin: round; }
+:is(.route-plan, .live-picking) .lbl:not(.big):not(.sig) { display: none; } .way-name { fill: var(--fg); font: 600 19px/1 var(--narrow); text-anchor: middle; paint-order: stroke; stroke: var(--field, var(--surface)); stroke-width: 4px; stroke-linejoin: round; }
 .way-badge circle { stroke: #fff; stroke-width: 2; } .way-badge text { fill: #fff; font: 700 17px/1 var(--narrow); text-anchor: middle; }
 .way-badge.way-from circle { fill: #1d7743; } .way-badge.way-to circle { fill: #1f62ab; } .way-badge.way-turnout circle { fill: #1b1400; stroke: var(--way); } .way-badge.way-end circle { fill: #b3121b; }
+/* „Von – Nach“ im Stellwerk */
+.live-bar { margin: 0 0 10px; padding: 10px 14px; } .live-ask { margin: 0 0 8px; max-width: none; } .live-bar .hint { max-width: none; margin: 6px 0; }
+.live-pick { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; } .live-pick label { flex: 0 1 200px; } .live-pick select { width: 100%; min-height: 44px; } .live-pick button { min-height: 44px; }
+.live-bar .row { margin: 10px 0 0; } .live-bar .row button { min-height: 48px; } .live-set { min-width: 160px; }
+.live-picking { --plan-height: max(260px, calc(100dvh - 350px)); } .live-picking .zoombar { margin-bottom: 4px; } .live-bar { scroll-margin-top: 8px; min-height: 196px; box-sizing: border-box; }
+.live-open { min-height: 44px; align-self: start; }
+.live-glow { pointer-events: none; } .live-glow path { fill: none; stroke-width: 18; stroke-linejoin: round; stroke: #d99400; opacity: .45; } .live-glow path.secured { opacity: .7; }
+
+@media (max-width: 600px) { .live-pick { display: grid; grid-template-columns: 1fr 1fr; } .live-pick button { grid-column: 1 / 3; } .live-bar { min-height: 262px; } .live-picking { --plan-height: max(240px, calc(100dvh - 420px)); } .live-picking .zoombar { display: none; } }
 @media (max-width: 1000px) {
   .route-editor { --plan-height: 42dvh; grid-template-columns: minmax(0, 1fr); }
   .route-side { max-height: none; } .route-side .route-scroll { overflow: visible; }

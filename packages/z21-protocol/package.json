@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./layout": "./src/layout.ts",
+    "./route-finder": "./src/route-finder.ts",
     "./zone-shape": "./src/zone-shape.ts"
   }
 }

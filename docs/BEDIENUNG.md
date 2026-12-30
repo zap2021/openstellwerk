@@ -25,6 +25,17 @@ Unter **Verwaltung → Anlage → Fahrstraßen** tippst du im Gleisbild den Star
 
 Jede Fahrstraße wird einzeln gespeichert. In der Demo ist das Speichern gesperrt.
 
+## Von – Nach: einen Weg im Betrieb stellen
+
+Im Stellwerk (auch in „Fahren + Stellwerk“) stellt **Von – Nach** einen Weg, ohne dass es dafür eine Fahrstraße geben muss: Startblock und Zielblock antippen, den angezeigten Weg prüfen, **Stellen**. Führen mehrere Wege zum Ziel, wechselt „Anderer Weg“ oder das Antippen einer Weiche. Gespeichert wird nichts.
+
+- **Alle Blöcke haben Melder:** Der Weg läuft durch die Sicherung wie jede gesicherte Fahrstraße: Prüfung auf frei, Verriegelung, Signal zuletzt, Auflösung nach der Fahrt.
+- **Mindestens ein Block ohne Melder:** Es werden nur die Weichen gestellt, **ohne Verriegelung**. Meldet ein Block auf dem Weg belegt oder hält eine gesicherte Fahrstraße einen Teil davon, wird der Weg abgelehnt. Ob er sonst frei ist, prüfst du selbst.
+- **Anzeige:** Der gestellte Weg ist im Gleisbild gelb hinterlegt. „Verstellt“ heißt, dass eine seiner Weichen inzwischen anders liegt. „Aufheben“ nimmt ihn aus der Anzeige, die Weichen bleiben stehen. Ein neuer Weg über dieselben Gleise ersetzt ihn.
+- **Weichen ohne Adresse** nennt die Auswahl; sie sind von Hand zu stellen.
+
+REST: `POST /api/live-routes` mit `from`, `to` (Block-Kennungen) und wahlweise `way`; `POST /api/live-routes/:id/clear`.
+
 ## Gesicherte Fahrstraßen und Anzeige
 
 Im Gleisbild-Editor fasst du Gleisfelder zu **Blöcken** zusammen; ein Block gilt als belegt, sobald einer seiner Melder belegt meldet. Eine Fahrstraße mit Start- oder Ziel-Block ist **gesichert**. Blöcke dazwischen übernimmt der Editor aus dem gefundenen Weg; legst du eine Fahrstraße von Hand fest, trägst du sie selbst ein, sonst werden sie weder geprüft noch verriegelt. Schritte einer Fahrstraße müssen schaltbare Felder sein (Weiche, Signal):

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { isSafeRoute, validateLayout, type Layout, type Tile } from "@openstellwerk/protocol/layout";
-import { buildRoute, findWays, guardedBlocks, otherBranch, reverseWay, routeName, sameRoute, withoutAddress } from "./route-finder";
+import { isSafeRoute, validateLayout, type Layout, type Tile } from "./layout.js";
+import { buildRoute, findWays, guardedBlocks, otherBranch, reverseWay, routeName, sameRoute, withoutAddress } from "./route-finder.js";
 
 const example = (f: string): Layout => { const l = JSON.parse(readFileSync(new URL(`../../../docs/${f}.json`, import.meta.url), "utf8")); return validateLayout(l.layout ?? l); };
 const steps = (l: Layout, s: { tileId: string; state: number }[]) => s.filter((x) => l.tiles.find((t) => t.id === x.tileId)!.kind !== "signal").map((x) => `${x.tileId}=${x.state}`).sort();

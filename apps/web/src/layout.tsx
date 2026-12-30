@@ -7,6 +7,7 @@ import {
 } from "@openstellwerk/protocol/layout";
 import { api, stationKey, type StationState } from "./api";
 import { AchievementBanner } from "./achievements";
+import { liveStatus, useLiveRoute } from "./live-route";
 import { useModelTime } from "./model-time";
 import { DepartureBoard, formatHMS } from "./timetable";
 import { MOVING_W, SIGN_H, signWidth, TILE, trainMarks, trainsText, VEC, type TrainMark } from "./train-marks";
@@ -144,7 +145,7 @@ function loadZoom(): Zoom {
   } catch { return "auto"; }
 }
 
-export function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCell, keyboard, trains = false, zoomable = true, overlay, whole }: {
+export function Diagram({ layout, live, grid, selected, hint, routeSteps, marked, onCell, keyboard, trains = false, zoomable = true, overlay, underlay, whole }: {
   layout: Layout; live: StationState; grid?: boolean; selected?: string; hint?: boolean;
   /** show the zoom buttons (off for the read-only second screen) */
   zoomable?: boolean;
@@ -158,6 +159,8 @@ export function Diagram({ layout, live, grid, selected, hint, routeSteps, marked
   keyboard?: boolean;
   /** zusätzliche Zeichnung über den Feldern (Fahrstraßen-Editor) */
   overlay?: React.ReactNode;
+  /** Zeichnung unter den Feldern */
+  underlay?: React.ReactNode;
   /** beim Öffnen ganz sichtbar, auch in der Höhe; der Zoom wird nicht gemerkt */
   whole?: boolean;
 }) {
@@ -203,6 +206,7 @@ export function Diagram({ layout, live, grid, selected, hint, routeSteps, marked
             <rect width="100%" height="100%" fill="url(#grid)" />
           </>
         )}
+        {underlay}
         {layout.tiles.map((t) => (
           <TileView
             key={t.id}
@@ -247,12 +251,27 @@ function Operate({ layout, state, run, toAdmin, fresh, slim }: { layout: Layout;
     const next = cur === undefined ? 0 : (cur + 1) % stateCount(tile);
     void run(api("POST", `/api/layout/tile/${tile.id}/set`, { state: next }));
   };
-  const safe = layout.routes.filter((r) => isSafeRoute(layout, r));
+  const picker = useLiveRoute(state, run, fresh);
+  // Gesicherte „Von – Nach“-Wege stehen bei den Fahrstraßen, bis der Zug am Ziel ist.
+  const safe: { id: string; name: string }[] = [...picker.live.filter((l) => l.secured), ...layout.routes.filter((r) => isSafeRoute(layout, r))];
+  const loose = picker.live.filter((l) => !l.secured);
   const plain = layout.routes.filter((r) => !isSafeRoute(layout, r));
   return (
-    <section>
-      {safe.length > 0 && (
+    <section className={picker.plan ? "live-picking" : undefined}>
+      {picker.bar}
+      {(safe.length > 0 || loose.length > 0 || picker.button) && (
         <div className={`routes${slim ? " slim" : ""}`}>
+          {picker.button}
+          {loose.map((l) => {
+            const status = liveStatus(layout, l, state, running?.routeId === l.id);
+            return (
+              <div key={l.id} className={`route live ${status === "verstellt" ? "fault" : "set"}`}>
+                <strong>{l.name}</strong>
+                <span className="status">{status}, ohne Sicherung</span>
+                <button type="button" data-use="von-nach-aufheben" title="Aus der Anzeige nehmen; die Weichen bleiben stehen" onClick={() => run(api("POST", `/api/live-routes/${l.id}/clear`))}>Aufheben</button>
+              </div>
+            );
+          })}
           {safe.map((r) => {
             const s = il.get(r.id);
             if (slim && !s) return <button key={r.id} type="button" data-use="fahrstrasse" title={`Fahrstraße „${r.name}“ einstellen`} onClick={() => run(api("POST", `/api/interlocking/${r.id}/request`))}>{r.name}</button>;
@@ -294,7 +313,7 @@ function Operate({ layout, state, run, toAdmin, fresh, slim }: { layout: Layout;
             {toAdmin && <button className="active" onClick={() => toAdmin("layout")}>Gleisbild bearbeiten</button>}
           </div>
         )
-        : <Diagram layout={layout} live={state} onCell={fresh ? click : undefined} keyboard={fresh} trains />}
+        : <Diagram key={picker.plan ? "wahl" : "betrieb"} layout={layout} live={state} trains underlay={picker.glow} {...(picker.plan && fresh ? picker.plan : { onCell: fresh ? click : undefined, keyboard: fresh })} />}
       <p className="hint">
         Weichen und Signale lassen sich per Klick, Eingabe- oder Leertaste umschalten. Felder in einer eingestellten Fahrstraße sind verriegelt.
         Gelb = gestellter Weg, rot = belegt, gestrichelt = Lage oder Belegung nicht gemeldet.

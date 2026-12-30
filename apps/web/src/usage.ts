@@ -125,7 +125,7 @@ const LABELS: Record<string, [string, Group]> = {
   "lok-wahl": ["Lok wählen", 1], regler: ["Fahrregler", 1], stufen: ["Tasten −10 bis +10", 1], richtung: ["Richtung", 1], stopp: ["Stopp", 1], "lok-nothalt": ["Lok-Nothalt", 1],
   nothalt: ["Nothalt", 1], "lok-adresse": ["Adresse eingeben", 1], "lok-entfernen": ["Lok entfernen", 1], "lok-fahren": ["Lok: Fahren", 1], "lok-automatik": ["Lok: Automatik", 1], "lok-einstellungen": ["Lok: Einstellungen", 1],
   "seite-drive": ["Register Fahren", 1], "teil-lok": ["Umschalter Lok", 1],
-  weiche: ["Weiche im Gleisbild", 2], signal: ["Signal im Gleisbild", 2], fahrstrasse: ["Fahrstraße einstellen", 2], "fahrstrasse-aufloesen": ["Fahrstraße auflösen", 2], notaufloesung: ["Notauflösung", 2],
+  weiche: ["Weiche im Gleisbild", 2], signal: ["Signal im Gleisbild", 2], fahrstrasse: ["Fahrstraße einstellen", 2], "fahrstrasse-aufloesen": ["Fahrstraße auflösen", 2], notaufloesung: ["Notauflösung", 2], "von-nach": ["Von – Nach öffnen", 2], "von-nach-auswahl": ["Von – Nach: Auswahl", 2], "von-nach-stellen": ["Von – Nach: Stellen", 2], "von-nach-aufheben": ["Von – Nach: Aufheben", 2],
   "stoerung-quittieren": ["Störung quittieren", 2], zoom: ["Zoom", 2], "seite-layout": ["Register Stellwerk", 2], "teil-stellwerk": ["Umschalter Stellwerk", 2],
   "seite-split": ["Register Fahren + Stellwerk", 3], "seite-timetable": ["Register Fahrplan", 3], "seite-turnouts": ["Register Weichen", 3], "seite-signals": ["Register Signale", 3], "seite-light": ["Register Licht", 3],
   "bereich-bedienen": ["Bedienen", 3], "bereich-verwaltung": ["Verwaltung", 3], gleisspannung: ["Gleisspannung schalten", 3], menue: ["Menü", 3], "menue-inhalt": ["Eintrag im Menü", 3], kamera: ["Kamera ein/aus", 3], ablauf: ["Ablauf auslösen", 3],

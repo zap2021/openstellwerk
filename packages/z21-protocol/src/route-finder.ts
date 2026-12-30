@@ -1,9 +1,12 @@
-import { activePaths, CENTER, hasTrack, isSwitchable, stateCount, tileCommands, tilePaths, type Dir, type Layout, type Route, type RouteStep, type Tile } from "@openstellwerk/protocol/layout";
-import { VEC } from "./train-marks";
+import { activePaths, cameraZone, CENTER, hasTrack, isSwitchable, stateCount, tileCommands, tilePaths, type Block, type Dir, type Layout, type LayoutLiveState, type Route, type RouteStep, type Tile } from "./layout.js";
 
 /*
- * Sucht im Gleisbild die Wege von Block zu Block samt Weichenlagen, für den Fahrstraßen-Editor. Reine Rechnung, ohne Zustand der Anlage.
+ * Sucht im Gleisbild die Wege von Block zu Block samt Weichenlagen, für den Fahrstraßen-Editor und für „Von – Nach“ im Stellwerk.
+ * Reine Rechnung; Server und Browser kommen so auf denselben Weg.
  */
+
+/** Richtungen 0..7 als Schritte im Raster (y nach unten) */
+const VEC: [number, number][] = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
 
 /** Ein überfahrenes Feld: welches Gleis darin (Index in tilePaths) und in welcher Richtung */
 interface Pass { tile: Tile; path: number; enter: Dir; exit: Dir }
@@ -164,6 +167,15 @@ export interface RouteDraft { from: string; to: string; steps: RouteStep[]; bloc
 export function guardedBlocks(layout: Layout, d: Pick<RouteDraft, "from" | "to" | "steps" | "blocks">): string[] {
   const tiles = new Set(d.steps.map((s) => s.tileId));
   return [...new Set([d.from, ...d.blocks, d.to, ...(layout.blocks ?? []).filter((b) => b.tileIds.some((t) => tiles.has(t))).map((b) => b.id)])];
+}
+
+/** Meldet in diesem Block etwas, ob er belegt ist? Kamerazonen, die nur Loks erkennen, sagen darüber nichts. */
+export const blockWatched = (layout: Layout, block: Block, live: LayoutLiveState): boolean =>
+  layout.tiles.some((t) => t.feedback && block.tileIds.includes(t.id) && cameraZone(t, live)?.mode !== "identity" && !(t.feedback.bus === "camera" && !t.feedback.zone));
+
+/** Blöcke auf dem Weg ohne Melder. Mit nur einem davon lehnt die Sicherung jede Anforderung ab. */
+export function unwatchedBlocks(layout: Layout, d: Pick<RouteDraft, "from" | "to" | "steps" | "blocks">, live: LayoutLiveState): Block[] {
+  return guardedBlocks(layout, d).flatMap((id) => { const b = layout.blocks?.find((q) => q.id === id); return b && !blockWatched(layout, b, live) ? [b] : []; });
 }
 
 /** Gesichert: mit Blöcken und Signalen. Ungesichert: reine Schaltliste der Weichen, der Weg ist nur vermerkt. */

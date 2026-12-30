@@ -262,7 +262,7 @@ station.on("state", (st) => {
 /* ---------- signal box: track diagram, routes ---------- */
 const box = new SignalBox(station, path.join(dataDir, "layout.json"));
 registerLayoutRoutes(app, box);
-const routeName = (id: string) => box.get().routes.find((r) => r.id === id)?.name ?? id;
+const routeName = (id: string) => box.route(id)?.name ?? id;
 const ENDED = { completed: "Zug angekommen, aufgelöst", released: "aufgelöst", forced: "Notauflösung", fault: "nach Störung aufgelöst" } as const;
 box.onEnded((e) => history.add("fahrstrasse", `„${routeName(e.routeId)}“: ${ENDED[e.reason]}`, e.reason === "completed" || e.reason === "released"));
 

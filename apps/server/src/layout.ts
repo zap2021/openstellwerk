@@ -1,8 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import {
-  EMPTY_LAYOUT, feedbackBuses, isSafeRoute, routeCommands, stateCount, tileCommands, turnoutAddresses, validateLayout,
-  type Layout, type LayoutCommand,
+  blockOccupied, EMPTY_LAYOUT, feedbackBuses, isSafeRoute, routeCommands, stateCount, tileCommands, turnoutAddresses, validateLayout,
+  type Layout, type LayoutCommand, type Route, type RouteStep,
 } from "@openstellwerk/protocol";
+import { buildRoute, findWays, guardedBlocks, routeName, unwatchedBlocks, wayKey, withoutAddress } from "@openstellwerk/protocol/route-finder";
 import { Interlocking, type EndedRoute, type RouteState } from "@openstellwerk/interlocking";
 import { JsonFile } from "./json-file.js";
 import type { RouteRun, Station } from "./station.js";
@@ -23,6 +24,16 @@ const usedAddresses = (layout: Layout) => new Set(allCommands(layout.tiles).map(
  */
 /** So lange nach einem Schaltbefehl gilt eine gemeldete Weichenlage als womöglich veraltet. */
 const RECENT_MS = 1000;
+
+/** „Von – Nach“: ein Weg, der im Betrieb gesucht und sofort gestellt wurde. Er steht nicht im Gleisbild und wird nicht gespeichert. */
+export interface LiveRoute {
+  id: string; name: string; from: string; to: string;
+  /** über die Sicherung gestellt; sonst wurden nur die Weichen geschaltet */
+  secured: boolean;
+  steps: RouteStep[];
+  /** befahrene Gleise für die Anzeige: Feld und Index in tilePaths */
+  passes: [tileId: string, path: number][];
+}
 
 export const DEMO_REFUSES = "In der Demo wird nichts gespeichert, damit deine eigenen Daten bleiben, wie sie sind. Beende zuerst die Demo.";
 
@@ -54,8 +65,9 @@ export class SignalBox {
     this.unknown = this.file.damaged;
     this.used = usedAddresses(this.layout);
     this.il = new Interlocking(this.layout, { releaseHold: this.releaseHoldMs });
-    station.addExtra(() => ({ layout: this.layout, routeRun: this.routeRun, interlocking: this.il.states() }));
+    station.addExtra(() => ({ layout: this.layout, routeRun: this.routeRun, interlocking: this.il.states(), ...(this.live.size ? { liveRoutes: [...this.live.values()].map((l) => l.shown) } : {}) }));
     station.on("connected", () => {
+      for (const [id, l] of this.live) if (!l.shown.secured) this.live.delete(id); // was die Weichen inzwischen taten, ist unbekannt
       this.sync();
       // every connect, not only the first: it may be another station (demo, then real) or the last Halt may not have arrived
       this.haltRouteSignals();
@@ -67,6 +79,13 @@ export class SignalBox {
   }
 
   get(): Layout { return this.layout; }
+
+  /** „Von – Nach“-Wege, die gerade gestellt sind */
+  private live = new Map<string, { shown: LiveRoute; route: Route }>();
+  private liveCount = 0;
+
+  /** Eine Fahrstraße des Gleisbilds oder ein gerade gestellter „Von – Nach“-Weg */
+  route(id: string): Route | undefined { return this.layout.routes.find((r) => r.id === id) ?? this.live.get(id)?.route; }
 
   /** „turnout:5“, „ext:7“: alle Adressen, die das Gleisbild schaltet. */
   addresses(): ReadonlySet<string> { return this.used; }
@@ -112,6 +131,7 @@ export class SignalBox {
     this.layout = next;
     this.collectEnded(); // a route that just completed must not get lost with the old interlocking
     this.il = new Interlocking(this.layout, { releaseHold: this.releaseHoldMs });
+    this.live.clear();
     this.used = usedAddresses(this.layout);
     this.unknown = false;
     for (const key of this.used) this.lamps.delete(key);
@@ -233,7 +253,7 @@ export class SignalBox {
   async setTile(id: string, state: number) {
     const tile = this.layout.tiles.find((t) => t.id === id) ?? (() => { throw httpError(404, "Feld nicht gefunden"); })();
     const holder = this.il.lockedBy(id);
-    if (holder) throw httpError(409, `Feld ist durch Fahrstraße „${this.layout.routes.find((r) => r.id === holder)?.name ?? holder}“ verriegelt`);
+    if (holder) throw httpError(409, `Feld ist durch Fahrstraße „${this.route(holder)?.name ?? holder}“ verriegelt`);
     let commands: LayoutCommand[];
     try { commands = tileCommands(tile, state); } catch (e) { throw httpError(400, (e as Error).message); }
     if (commands.length === 0) throw httpError(409, "Dieses Feld ist noch mit keiner Adresse verknüpft");
@@ -255,7 +275,7 @@ export class SignalBox {
       if (!locked.has(t.id)) continue;
       const uses = Array.from({ length: stateCount(t) }, (_, i) => tileCommands(t, i)).flat().some((c) => c.type === type && c.address === address);
       if (uses) {
-        const route = this.layout.routes.find((r) => r.id === this.il.lockedBy(t.id));
+        const route = this.route(this.il.lockedBy(t.id)!);
         throw httpError(409, `Adresse ${address} ist durch Fahrstraße „${route?.name ?? "?"}“ verriegelt`);
       }
     }
@@ -316,6 +336,7 @@ export class SignalBox {
     if (!ended.length) return;
     this.endedBuffer.push(...ended);
     for (const e of ended) for (const l of this.endedListeners) { try { l(e); } catch (err) { console.error("Fahrstraßen-Ende:", (err as Error).message); } }
+    for (const e of ended) if (this.live.delete(e.routeId)) this.il.forget(e.routeId); // erst jetzt: die Zuhörer fragen noch nach dem Namen
   }
 
   /** Routes that ended since the last call, with the reason. */
@@ -387,6 +408,58 @@ export class SignalBox {
   }
   private stopTicker() { clearInterval(this.ticker); this.ticker = undefined; }
 
+  /**
+   * „Von – Nach“: sucht den Weg und stellt ihn sofort. Haben alle Blöcke Melder, geht er durch die Sicherung wie jede gesicherte
+   * Fahrstraße. Sonst werden nur die Weichen gestellt; was sich trotzdem prüfen lässt (gemeldete Belegung, Verriegelungen), wird geprüft.
+   * `key` wählt einen bestimmten Weg (wayKey); den Weg selbst berechnet immer der Server.
+   */
+  requestLive(from: string, to: string, key?: string): { ok: true; id: string; secured: boolean; byHand: string[] } {
+    const block = (id: string) => this.layout.blocks?.find((b) => b.id === id) ?? (() => { throw httpError(404, "Block nicht gefunden"); })();
+    const names = [block(from).name, block(to).name];
+    if (!this.station.client.connected) throw httpError(409, "Keine Verbindung zur Zentrale");
+    const { ways } = findWays(this.layout, from, to);
+    if (!ways.length) throw httpError(409, `Kein Weg von „${names[0]}“ nach „${names[1]}“`);
+    const way = key === undefined ? ways[0]! : ways.find((w) => wayKey(w) === key) ?? (() => { throw httpError(409, "Das Gleisbild wurde inzwischen geändert. Bitte den Weg neu wählen."); })();
+    const live = this.station.snapshot();
+    const draft = { from, to, steps: way.steps, blocks: way.blocks, signals: way.signals };
+    const secured = unwatchedBlocks(this.layout, draft, live).length === 0;
+    const id = `live-${Date.now().toString(36)}-${++this.liveCount}`;
+    const route = buildRoute(id, routeName(this.layout, from, to, []), draft, secured);
+    const entry = { route, shown: { id, name: route.name, from, to, secured, steps: way.steps, passes: way.passes.map((p): [string, number] => [p.tile.id, p.path]) } };
+    const byHand = withoutAddress(this.layout, way.steps).map((t) => t.label ?? `Weiche in Spalte ${t.x + 1}, Zeile ${t.y + 1}`);
+    if (secured) {
+      this.il.offer(route);
+      this.live.set(id, entry);
+      const out = this.tryRequestRoute(id);
+      if (!out.ok) { this.live.delete(id); this.il.forget(id); throw httpError(409, out.reason); }
+      this.station.notify();
+      return { ok: true, id, secured, byHand };
+    }
+    const held = this.il.lockedBlocks();
+    for (const b of guardedBlocks(this.layout, draft).map(block)) {
+      if (held.has(b.id)) throw httpError(409, `Block „${b.name}“ gehört zu einer gesicherten Fahrstraße`);
+      if (b.id !== from && blockOccupied(this.layout, b, live) === true) throw httpError(409, `Block „${b.name}“ ist besetzt`);
+    }
+    if (!way.steps.length) throw httpError(409, "Auf diesem Weg liegt keine Weiche, es ist nichts zu stellen");
+    if (way.steps.some((s) => this.il.lockedBy(s.tileId))) throw httpError(409, "Eine Weiche des Wegs ist durch eine gesicherte Fahrstraße verriegelt");
+    this.runList(route);
+    // Der neueste Weg gilt: Ältere, die ihn berühren, sind damit überholt.
+    const tiles = new Set(entry.shown.passes.map(([t]) => t));
+    for (const [other, l] of this.live) if (!l.shown.secured && l.shown.passes.some(([t]) => tiles.has(t))) this.live.delete(other);
+    this.live.set(id, entry);
+    this.station.notify();
+    return { ok: true, id, secured, byHand };
+  }
+
+  /** Nimmt einen ungesicherten Weg aus der Anzeige; die Weichen bleiben, wie sie sind. Gesicherte werden aufgelöst. */
+  clearLive(id: string) {
+    const l = this.live.get(id) ?? (() => { throw httpError(404, "Dieser Weg ist nicht mehr gestellt"); })();
+    if (l.shown.secured) return this.releaseRoute(id);
+    this.live.delete(id);
+    this.station.notify();
+    return { ok: true };
+  }
+
   /** Starts a route; switching continues in the background, progress is part of the state. */
   runRoute(id: string) {
     const route = this.layout.routes.find((r) => r.id === id) ?? (() => { throw httpError(404, "Fahrstraße nicht gefunden"); })();
@@ -394,12 +467,17 @@ export class SignalBox {
     if (isSafeRoute(this.layout, route)) throw httpError(409, "Gesicherte Fahrstraße: bitte über die Sicherung anfordern, nicht als Schaltliste");
     const locked = route.steps.find((s) => this.il.lockedBy(s.tileId));
     if (locked) throw httpError(409, "Ein Feld der Fahrstraße ist durch eine gesicherte Fahrstraße verriegelt");
+    return this.runList(route);
+  }
+
+  /** Schaltet die Felder einer Liste nacheinander, ohne Sicherung. */
+  private runList(route: Route) {
     if (this.routeRun?.running) throw httpError(409, "Es wird gerade eine Fahrstraße gestellt");
     if (!this.station.client.connected) throw httpError(409, "Keine Verbindung zur Zentrale");
     const commands = routeCommands(this.layout, route);
     if (commands.length === 0) throw httpError(409, "Die Fahrstraße enthält keine verknüpften Felder");
     for (const c of commands) this.assertAddressFree(c.type, c.address); // another tile may show the same turnout
-    const run: RouteRun = (this.routeRun = { routeId: id, done: 0, total: commands.length, running: true });
+    const run: RouteRun = (this.routeRun = { routeId: route.id, done: 0, total: commands.length, running: true });
     this.station.notify();
     const finished = this.enqueue(commands, (done) => { run.done = done; this.station.notify(); })
       .catch((e: Error) => { run.error = e.message; })
@@ -408,10 +486,16 @@ export class SignalBox {
   }
 }
 
+/** Prüft eine Block-Kennung aus einer Anfrage. */
+const blockId = (v: unknown, what: string) => (typeof v === "string" && v ? v : (() => { throw httpError(400, `${what} fehlt`); })());
+
 export function registerLayoutRoutes(app: FastifyInstance, box: SignalBox) {
   app.get("/api/layout", async () => box.get());
   app.put("/api/layout", async (req) => box.save(req.body));
   app.post<{ Params: { id: string }; Body: { state: number } }>("/api/layout/tile/:id/set", async (req) => box.setTile(req.params.id, Number(req.body?.state)));
+  app.post<{ Body: { from?: unknown; to?: unknown; way?: unknown } }>("/api/live-routes", async (req) =>
+    box.requestLive(blockId(req.body?.from, "Start"), blockId(req.body?.to, "Ziel"), typeof req.body?.way === "string" ? req.body.way : undefined));
+  app.post<{ Params: { id: string } }>("/api/live-routes/:id/clear", async (req) => box.clearLive(req.params.id));
   app.get("/api/interlocking", async () => box.routeStates());
   app.post<{ Params: { id: string } }>("/api/interlocking/:id/request", async (req) => box.requestRoute(req.params.id));
   app.post<{ Params: { id: string }; Body: { force?: boolean } }>("/api/interlocking/:id/release", async (req) => box.releaseRoute(req.params.id, req.body?.force === true));
