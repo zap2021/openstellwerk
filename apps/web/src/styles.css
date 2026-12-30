@@ -270,7 +270,8 @@ fieldset.between { border: 1px solid var(--line); border-radius: var(--radius); 
   .header-tools { gap: 0; }
   .header-row .power button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
-@container (max-width: 900px) { .header-brand h1, .connection-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+@container (max-width: 1000px) { .connection-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+@container (max-width: 900px) { .header-brand h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
 @container (max-width: 560px) {
   .areas button .ui-icon { display: block; }
   .areas button { min-width: 44px; padding-inline: 8px; }
